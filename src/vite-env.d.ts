@@ -127,6 +127,7 @@ interface Window {
         getCachedHashes: (paths: string[]) => Promise<{ known: Record<string, string>; stamps: Record<string, string> }>;
         putCachedHashes: (entries: { path: string; stamp: string; hash: string }[]) => Promise<number>;
         getFileInfo: (paths: string[]) => Promise<Record<string, { size: number; mtimeMs: number }>>;
+        getFileDimensions: (paths: string[]) => Promise<Record<string, { w: number; h: number }>>;
         on: (channel: string, listener: (event: any, ...args: any[]) => void) => () => void;
     }
 }

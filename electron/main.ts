@@ -27,6 +27,7 @@ import { openStampedCacheFile } from './stampedCache'
 import { lookupDates, DATE_CACHE_VERSION } from './dateTaken'
 import { lookupHashes, storeHashes, isHash, HASH_CACHE_VERSION } from './perceptualHashCache'
 import { decodeHeicImage } from './lazyDeps'
+import { inspectHeifStructure } from './heifStructure'
 import ExifReader from 'exifreader';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -1045,6 +1046,34 @@ ipcMain.handle('files:getInfo', async (_event, paths: string[]) => {
     try {
       const stat = await fs.stat(p);
       result[p] = { size: stat.size, mtimeMs: stat.mtimeMs };
+    } catch {
+      // unreadable — leave out
+    }
+  }));
+  return result;
+});
+
+// --------- Original dimensions (the duplicate review's best pick) ---------
+// From headers, never a decode: the grid asks this for a whole group at once,
+// and the thumbnails it shows are display-sized variants whose dimensions say
+// nothing about the original. A HEIC goes through the box reader, since the
+// prebuilt sharp cannot open one; a file neither can read is left out, and the
+// pick then falls through to file size.
+const DIMENSIONED_IMAGE = /\.(jpe?g|png|gif|webp|avif|tiff?)$/i;
+ipcMain.handle('files:getDimensions', async (_event, paths: string[]) => {
+  const result: Record<string, { w: number; h: number }> = {};
+  await Promise.all(filterAllowedPaths(paths).map(async (p) => {
+    try {
+      if (/\.(heic|heif)$/i.test(p)) {
+        const structure = await inspectHeifStructure(p, (await fs.stat(p)).size);
+        if (structure.kind === 'intact') result[p] = { w: structure.width, h: structure.height };
+        return;
+      }
+      if (!DIMENSIONED_IMAGE.test(p)) return;
+      const { width, height, orientation } = await sharp(p).metadata();
+      if (!width || !height) return;
+      // Orientations 5-8 turn the photo on its side: shown as it will look.
+      result[p] = orientation !== undefined && orientation >= 5 ? { w: height, h: width } : { w: width, h: height };
     } catch {
       // unreadable — leave out
     }

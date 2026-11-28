@@ -1,12 +1,13 @@
 import { useState, useEffect, useRef } from 'react';
-import { FiX, FiCheck } from 'react-icons/fi';
+import { FiX, FiCheck, FiMaximize2 } from 'react-icons/fi';
 import { bmvbhash } from 'blockhash-core';
-import { getFileUrl, formatBytes } from '../utils';
+import { getFileUrl, getDisplayUrl, formatBytes } from '../utils';
+import { pickBest, splitGroup, bytesOf, groupMaxima, gridKeyAction } from '../dedupeBest';
 import { groupSimilar } from '../similarity';
 import { splitKnown, inScanOrder, withStamps, scanStatus, type PathHash } from '../hashReuse';
 import {
     type DedupeHistory, type FileStat,
-    loadHistory, recordGroup, recordPair, undecidedFrom,
+    loadHistory, recordGroup, undecidedFrom,
 } from '../dedupeHistory';
 import type { PHashMessage, PHashRequest } from '../workers/phashWorker';
 
@@ -55,62 +56,37 @@ const STRICTNESS_LEVELS = [
     },
 ];
 
-// Exact duplicates can be videos; render those with a real video element
-function MediaPreview({ path, alt, onDimensions }: {
+/**
+ * Tiles show a display-sized variant, never the original: a group can be a
+ * burst of thirty, and thirty full-resolution camera photos is several
+ * gigabytes of decoded bitmap for a grid of 200px squares. Videos show their
+ * first frame at their own size, which is also where their dimensions come
+ * from — a video is never scaled, so what the element reports is the original.
+ */
+const TILE_DIM = 512;
+const PREVIEW_DIM = 2048;
+
+function TileMedia({ path, onVideoDimensions }: {
     path: string;
-    alt: string;
-    onDimensions: (path: string, dims: Dimensions) => void;
+    onVideoDimensions: (path: string, dims: Dimensions) => void;
 }) {
     if (isVideoFile(path)) {
         return (
             <video
                 src={getFileUrl(path)}
                 muted
-                controls
-                loop
                 preload="metadata"
-                onLoadedMetadata={e => onDimensions(path, { w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
+                onLoadedMetadata={e => onVideoDimensions(path, { w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
             />
         );
     }
-    return (
-        <img
-            src={getFileUrl(path)}
-            alt={alt}
-            onLoad={e => onDimensions(path, { w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
-        />
-    );
+    return <img src={getDisplayUrl(path, TILE_DIM)} alt="" loading="lazy" />;
 }
 
-// Filename, folder, size, and dimensions — the facts needed to pick a
-// winner. Whichever side is bigger/higher-res gets highlighted.
-function FileMeta({ path, info, dims, otherInfo, otherDims }: {
-    path: string;
-    info?: FileInfo;
-    dims?: Dimensions;
-    otherInfo?: FileInfo;
-    otherDims?: Dimensions;
-}) {
+function splitPath(path: string) {
     const parts = path.split(/[/\\]/);
-    const name = parts.pop();
-    const folder = parts.join('/');
-    const sizeBetter = !!(info && otherInfo && info.size > otherInfo.size);
-    const resBetter = !!(dims && otherDims && dims.w * dims.h > otherDims.w * otherDims.h);
-
-    return (
-        <div className="file-meta">
-            <div className="file-meta-name" title={path}>{name}</div>
-            <div className="file-meta-path" title={folder}>{folder}</div>
-            <div className="file-meta-stats">
-                <span className={sizeBetter ? 'meta-better' : ''}>
-                    {info ? formatBytes(info.size) : '…'}
-                </span>
-                <span className={resBetter ? 'meta-better' : ''}>
-                    {dims ? `${dims.w}×${dims.h}` : '…'}
-                </span>
-            </div>
-        </div>
-    );
+    const name = parts.pop() ?? path;
+    return { name, folder: parts.join('/') };
 }
 
 export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: DedupeModalProps) {
@@ -129,26 +105,33 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     const [suppressed, setSuppressed] = useState(0);
     const [decisionCount, setDecisionCount] = useState(0);
 
-    // Files of the current group still in contention. We always compare the
-    // first two: the "keeper" (left) vs the next challenger (right). Whoever
-    // survives keeps facing the rest of the group, so groups of any size get
-    // fully reviewed.
+    /**
+     * The group on screen, all of it at once. The review used to walk a group
+     * pairwise — keeper against each challenger in turn — which made a burst
+     * of twelve eleven decisions. Now it is one: the grid shows the group with
+     * the best file already picked (see dedupeBest.ts), Enter keeps the
+     * selection and trashes the rest.
+     */
     const [groupFiles, setGroupFiles] = useState<string[]>([]);
+    /** What the user wants to keep. Starts as the pre-pick; never empty when applied. */
+    const [keep, setKeep] = useState<Set<string>>(new Set());
+    const [best, setBest] = useState<string | null>(null);
+    /** The pre-pick is not offered until the group has been measured, or Enter could act on a guess. */
+    const [measured, setMeasured] = useState(false);
+    const [preview, setPreview] = useState<string | null>(null);
+    const [hovered, setHovered] = useState<number | null>(null);
+    const [busy, setBusy] = useState(false);
+    /** Bytes this review has actually sent to the Trash — the number the user came for. */
+    const [freedBytes, setFreedBytes] = useState(0);
+    const [trashedCount, setTrashedCount] = useState(0);
 
-    // Compare-card metadata (sizes from the main process, dimensions from
-    // the loaded media elements)
+    // Sizes come from one `files:getInfo` batch when the review starts;
+    // original dimensions from `files:getDimensions` per group (headers only),
+    // and for videos from the element itself.
     const [fileInfos, setFileInfos] = useState<Record<string, FileInfo>>({});
     const [dimensions, setDimensions] = useState<Record<string, Dimensions>>({});
 
     const workerRef = useRef<Worker | null>(null);
-    /**
-     * Paths already asked about. `files:getInfo` omits anything it cannot stat
-     * — a file deleted since the scan, most obviously — and the effect below
-     * used to key off `fileInfos`, which it also replaced with a fresh object
-     * every time. A path that never came back therefore re-triggered the
-     * effect forever: measured at ~2,700 IPC calls a second.
-     */
-    const requestedInfoRef = useRef<Set<string>>(new Set());
     /** Files the review tried to trash but couldn't, reported at the end. */
     const failedDeletesRef = useRef<string[]>([]);
     /**
@@ -176,7 +159,9 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             setScanRoots(rootPaths);
             setFileInfos({});
             setDimensions({});
-            requestedInfoRef.current.clear();
+            setFreedBytes(0);
+            setTrashedCount(0);
+            setPreview(null);
             failedDeletesRef.current = [];
             statsRef.current = {};
             setSuppressed(0);
@@ -223,20 +208,31 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         }
     }, [step, currentGroupIndex, groups]);
 
-    const leftImage = groupFiles[0] ?? '';
-    const rightImage = groupFiles[1] ?? '';
-
-    // Fetch sizes for the pair on display
+    /**
+     * Measure the group, then pre-pick. The thumbnails are display-sized, so
+     * their pixels say nothing about the originals; main reads the real
+     * dimensions from each file's header. Cancelled on a group change, or a
+     * slow answer for the last group would pick a file that is not on screen.
+     */
     useEffect(() => {
-        const missing = [leftImage, rightImage].filter(p => p && !requestedInfoRef.current.has(p));
-        if (missing.length === 0) return;
-        missing.forEach(p => requestedInfoRef.current.add(p));
-        window.api.getFileInfo(missing).then(info => {
-            if (Object.keys(info).length > 0) setFileInfos(prev => ({ ...prev, ...info }));
+        if (step !== 'review' || groupFiles.length === 0) return;
+        let cancelled = false;
+        setMeasured(false);
+        setPreview(null);
+        setHovered(null);
+        const images = groupFiles.filter(p => !isVideoFile(p));
+        void window.api.getFileDimensions(images).catch(() => ({})).then(found => {
+            if (cancelled) return;
+            setDimensions(prev => ({ ...prev, ...found }));
+            const pick = pickBest(groupFiles, statsRef.current, found);
+            setBest(pick);
+            setKeep(new Set(pick ? [pick] : []));
+            setMeasured(true);
         });
-    }, [leftImage, rightImage]);
+        return () => { cancelled = true; };
+    }, [step, groupFiles]);
 
-    const recordDimensions = (path: string, dims: Dimensions) => {
+    const recordVideoDimensions = (path: string, dims: Dimensions) => {
         setDimensions(prev => (prev[path]?.w === dims.w && prev[path]?.h === dims.h ? prev : { ...prev, [path]: dims }));
     };
 
@@ -256,7 +252,6 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         // the file as it is now. It also pre-fills the compare cards' sizes.
         const paths = [...new Set(found.flatMap(g => g.files))];
         statsRef.current = await window.api.getFileInfo(paths).catch(() => ({}));
-        paths.forEach(p => requestedInfoRef.current.add(p));
         setFileInfos(statsRef.current);
 
         const open: DuplicateGroup[] = [];
@@ -425,45 +420,105 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         const outcome = await window.api.deleteFile(path);
         if (outcome.ok) onFilesDeleted?.([path]);
         // A file that couldn't be trashed still leaves the review — repeating
-        // the same pair would just trap the user — but saying nothing would
+        // the same group would just trap the user — but saying nothing would
         // leave them believing it was deleted.
         else failedDeletesRef.current.push(path);
         return outcome.ok;
     };
 
-    const resolveConflict = async (keep: 'left' | 'right' | 'both' | 'skip') => {
-        if (keep === 'skip') {
-            // Every pair still in contention, not just the one on screen: the
-            // review walks a group pairwise, so recording one pair would
-            // leave a three-file group asking about its third file next time,
-            // which is not what skipping it looked like.
-            saveHistory(recordGroup(historyRef.current, groupFiles, 'skipped', statsRef.current));
+    /**
+     * Every non-destructive answer goes through here, and so into the store.
+     * A group is recorded as all of its pairs: groups are not stable between
+     * scans, pairs are (dedupeHistory.ts).
+     */
+    const remember = (files: string[], verdict: 'kept' | 'skipped') => {
+        if (files.length >= 2) saveHistory(recordGroup(historyRef.current, files, verdict, statsRef.current));
+    };
+
+    const resolveGroup = async (action: 'apply' | 'keepAll' | 'skip') => {
+        if (busy || !measured) return;
+        if (action === 'skip') {
+            remember(groupFiles, 'skipped');
             nextGroup();
             return;
         }
-
-        let remaining: string[];
-        if (keep === 'left') {
-            await deleteFile(rightImage);
-            remaining = [leftImage, ...groupFiles.slice(2)];
-        } else if (keep === 'right') {
-            await deleteFile(leftImage);
-            remaining = groupFiles.slice(1);
-        } else {
-            // Keep both: the challenger is safe; the keeper faces the next one
-            saveHistory(recordPair(historyRef.current, leftImage, rightImage, 'kept', statsRef.current));
-            remaining = [leftImage, ...groupFiles.slice(2)];
-        }
-
-        // A deletion can uncover a pair that was answered in an earlier scan,
-        // so the remainder goes through the same filter the groups did.
-        const next = undecidedFrom(remaining, historyRef.current, statsRef.current);
-        if (next) {
-            setGroupFiles(next);
-        } else {
+        if (action === 'keepAll') {
+            remember(groupFiles, 'kept');
             nextGroup();
+            return;
         }
+        const { kept, trash } = splitGroup(groupFiles, keep);
+        // Nothing kept would trash the whole group, which is never what a
+        // duplicate review means; the button is disabled, and so is this.
+        if (kept.length === 0) return;
+        setBusy(true);
+        try {
+            let freed = 0;
+            let count = 0;
+            for (const path of trash) {
+                if (await deleteFile(path)) {
+                    freed += bytesOf([path], statsRef.current);
+                    count++;
+                }
+            }
+            setFreedBytes(prev => prev + freed);
+            setTrashedCount(prev => prev + count);
+            // Two or more kept on purpose are a decision about those files too.
+            remember(kept, 'kept');
+        } finally {
+            setBusy(false);
+        }
+        nextGroup();
     };
+
+    const toggleKeep = (path: string) => {
+        setKeep(prev => {
+            const next = new Set(prev);
+            if (next.has(path)) next.delete(path); else next.add(path);
+            return next;
+        });
+    };
+
+    /**
+     * The modal owns the keyboard while it is open. App's handler listens on
+     * the window too, and without this a digit meant to toggle a tile also
+     * quick-moved the slide behind the modal, and Backspace trashed it.
+     * Capture phase, so this runs first and the slideshow never sees the key.
+     */
+    const keyStateRef = useRef({ step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, onClose });
+    useEffect(() => {
+        keyStateRef.current = { step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, onClose };
+    });
+    useEffect(() => {
+        if (!isOpen) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.metaKey || e.ctrlKey) return; // menu chords stay the menu's
+            e.stopPropagation();
+            const k = keyStateRef.current;
+            const target = e.target as HTMLElement | null;
+            if (['INPUT', 'SELECT', 'TEXTAREA'].includes(target?.tagName ?? '')) return;
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                if (k.preview) setPreview(null); else k.onClose();
+                return;
+            }
+            if (k.step !== 'review') return;
+            const action = gridKeyAction(e.key);
+            if (!action) return;
+            e.preventDefault();
+            if (action.kind === 'toggle') {
+                const path = k.groupFiles[action.index];
+                if (path) k.toggleKeep(path);
+            } else if (action.kind === 'preview') {
+                setPreview(k.preview ? null : (k.groupFiles[k.hovered ?? -1] ?? k.best));
+            } else {
+                setPreview(null);
+                void k.resolveGroup(action.kind);
+            }
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+    }, [isOpen]);
 
     if (!isOpen) return null;
 
@@ -554,65 +609,100 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                         </div>
                     )}
 
-                    {step === 'review' && (
+                    {step === 'review' && (() => {
+                        const { kept, trash } = splitGroup(groupFiles, keep);
+                        const trashBytes = bytesOf(trash, fileInfos);
+                        const maxima = groupMaxima(groupFiles, fileInfos, dimensions);
+                        return (
                         <div className="step-review">
                             <div className="progress-indicator">
-                                Reviewing Group {currentGroupIndex + 1} / {groups.length}
-                                {groupFiles.length > 2 && ` — ${groupFiles.length} files in group`}
+                                Group {currentGroupIndex + 1} / {groups.length} — {groupFiles.length} files
                                 {suppressed > 0 && ` (${suppressed} already decided)`}
+                                {freedBytes > 0 && <span className="dedupe-freed"> · {formatBytes(freedBytes)} freed</span>}
                             </div>
 
-                            <div className="compare-container">
-                                {/* LEFT */}
-                                <div className="compare-card">
-                                    <div className="img-wrapper">
-                                        <MediaPreview path={leftImage} alt="Left" onDimensions={recordDimensions} />
-                                    </div>
-                                    <FileMeta
-                                        path={leftImage}
-                                        info={fileInfos[leftImage]}
-                                        dims={dimensions[leftImage]}
-                                        otherInfo={fileInfos[rightImage]}
-                                        otherDims={dimensions[rightImage]}
-                                    />
-                                    <div className="card-actions">
-                                        <button className="keep-btn" onClick={() => resolveConflict('left')}>
-                                            <FiCheck /> KEEP THIS
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* RIGHT */}
-                                <div className="compare-card">
-                                    <div className="img-wrapper">
-                                        <MediaPreview path={rightImage} alt="Right" onDimensions={recordDimensions} />
-                                    </div>
-                                    <FileMeta
-                                        path={rightImage}
-                                        info={fileInfos[rightImage]}
-                                        dims={dimensions[rightImage]}
-                                        otherInfo={fileInfos[leftImage]}
-                                        otherDims={dimensions[leftImage]}
-                                    />
-                                    <div className="card-actions">
-                                        <button className="keep-btn" onClick={() => resolveConflict('right')}>
-                                            <FiCheck /> KEEP THIS
-                                        </button>
-                                    </div>
-                                </div>
+                            <div className="dedupe-grid">
+                                {groupFiles.map((path, i) => {
+                                    const { name, folder } = splitPath(path);
+                                    const info = fileInfos[path];
+                                    const dims = dimensions[path];
+                                    const isKept = keep.has(path);
+                                    return (
+                                        <div
+                                            key={path}
+                                            className={`dedupe-tile ${isKept ? 'kept' : 'trashed'}`}
+                                            onClick={() => toggleKeep(path)}
+                                            onMouseEnter={() => setHovered(i)}
+                                            onMouseLeave={() => setHovered(h => (h === i ? null : h))}
+                                            title={path}
+                                        >
+                                            <div className="dedupe-tile-media">
+                                                <TileMedia path={path} onVideoDimensions={recordVideoDimensions} />
+                                                {i < 10 && <span className="dedupe-tile-key">{i === 9 ? 0 : i + 1}</span>}
+                                                {path === best && measured && <span className="dedupe-tile-best">BEST</span>}
+                                                <span className="dedupe-tile-verdict">{isKept ? <><FiCheck /> KEEP</> : 'TRASH'}</span>
+                                                <button
+                                                    className="dedupe-tile-zoom"
+                                                    title="Look closer (Space)"
+                                                    onClick={e => { e.stopPropagation(); setPreview(path); }}
+                                                >
+                                                    <FiMaximize2 />
+                                                </button>
+                                            </div>
+                                            <div className="file-meta">
+                                                <div className="file-meta-name">{name}</div>
+                                                <div className="file-meta-path" title={folder}>{folder}</div>
+                                                <div className="file-meta-stats">
+                                                    <span className={info && info.size === maxima.size ? 'meta-better' : ''}>
+                                                        {info ? formatBytes(info.size) : '…'}
+                                                    </span>
+                                                    <span className={dims && dims.w * dims.h === maxima.pixels ? 'meta-better' : ''}>
+                                                        {dims ? `${dims.w}×${dims.h}` : (measured ? '?' : '…')}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
                             </div>
 
                             <div className="group-actions">
-                                <button className="text-btn" onClick={() => resolveConflict('both')}>Keep Both</button>
-                                <button className="text-btn" onClick={() => resolveConflict('skip')}>Skip Group</button>
+                                <button
+                                    className="retro-button primary dedupe-apply"
+                                    disabled={!measured || busy || kept.length === 0}
+                                    onClick={() => resolveGroup('apply')}
+                                >
+                                    {trash.length === 0
+                                        ? 'KEEP ALL (ENTER)'
+                                        : `KEEP ${kept.length}, TRASH ${trash.length} · ${formatBytes(trashBytes)} (ENTER)`}
+                                </button>
+                                <button className="text-btn" disabled={!measured || busy} onClick={() => resolveGroup('keepAll')}>Keep All (K)</button>
+                                <button className="text-btn" disabled={!measured || busy} onClick={() => resolveGroup('skip')}>Skip Group (S)</button>
                             </div>
+                            <div className="dedupe-hint">Click or press 1–9 to keep or trash a file · Space to look closer</div>
+
+                            {preview && (
+                                <div className="dedupe-preview" onClick={() => setPreview(null)}>
+                                    {isVideoFile(preview)
+                                        ? <video src={getFileUrl(preview)} muted controls autoPlay loop onClick={e => e.stopPropagation()} />
+                                        : <img src={getDisplayUrl(preview, PREVIEW_DIM)} alt="" />}
+                                    <div className="dedupe-preview-name">{splitPath(preview).name} — Esc to close</div>
+                                </div>
+                            )}
                         </div>
-                    )}
+                        );
+                    })()}
 
                     {step === 'done' && (
                         <div className="step-done">
                             <FiCheck size={64} color="#00ff00" />
                             <h3>{statusMsg}</h3>
+                            {trashedCount > 0 && (
+                                <p className="dedupe-done-note">
+                                    {trashedCount} file{trashedCount > 1 ? 's' : ''} moved to the Trash, {formatBytes(freedBytes)}.
+                                    Empty the Trash to get the space back.
+                                </p>
+                            )}
                             {suppressed > 0 && (
                                 <p className="dedupe-done-note">
                                     {suppressed} group{suppressed > 1 ? 's' : ''} weren't shown — you'd already

@@ -265,28 +265,27 @@ describe('the review actually consults and feeds the history', () => {
         expect(body).toMatch(/undecidedFrom\(group\.files, historyRef\.current/);
     });
 
-    it('filters the remainder of a group after a deletion', () => {
-        const body = source.slice(source.indexOf('const resolveConflict'));
-        expect(body).toMatch(/undecidedFrom\(remaining, historyRef\.current/);
-    });
-
-    it('records keep-both as a pair and skip as the whole group', () => {
-        const body = source.slice(source.indexOf('const resolveConflict'));
-        expect(body).toMatch(/recordGroup\(historyRef\.current, groupFiles, 'skipped'/);
-        expect(body).toMatch(/recordPair\(historyRef\.current, leftImage, rightImage, 'kept'/);
+    /**
+     * The grid decides a whole group at once, so every answer is a group of
+     * files and is recorded as all of its pairs: skip and keep-all over the
+     * group on screen, and the files kept on purpose when some were trashed.
+     */
+    it('records skip, keep-all and a kept selection as groups', () => {
+        const body = source.slice(source.indexOf('const resolveGroup'));
+        expect(body).toMatch(/remember\(groupFiles, 'skipped'\)/);
+        expect(body).toMatch(/remember\(groupFiles, 'kept'\)/);
+        expect(body).toMatch(/remember\(kept, 'kept'\)/);
     });
 
     /**
-     * Both record sites go through `saveHistory`, which is the only thing
-     * that writes to the store — a decision kept only in the ref is forgotten
-     * the moment the modal closes, and nothing on screen would say so.
+     * One record site, and it goes through `saveHistory`, which is the only
+     * thing that writes to the store — a decision kept only in the ref is
+     * forgotten the moment the modal closes, and nothing on screen would say so.
      */
     it('persists every decision it records', () => {
         const records = [...source.matchAll(/record(?:Pair|Group)\(/g)];
-        expect(records.length).toBe(2);
-        for (const m of records) {
-            expect(source.slice(Math.max(0, m.index - 40), m.index)).toContain('saveHistory(');
-        }
+        expect(records.length).toBe(1);
+        expect(source.slice(Math.max(0, records[0].index - 40), records[0].index)).toContain('saveHistory(');
         expect(source).toMatch(/setStore\('dedupeDecisions'/);
         expect((source.match(/setStore\(/g) ?? []).length).toBe(1);
     });
@@ -309,7 +308,7 @@ describe('the review actually consults and feeds the history', () => {
      * Trash would not take was permanently zero.
      */
     it('reads the trash outcome rather than its truthiness', () => {
-        const body = source.slice(source.indexOf('const deleteFile'), source.indexOf('const resolveConflict'));
+        const body = source.slice(source.indexOf('const deleteFile'), source.indexOf('const resolveGroup'));
         expect(body).toMatch(/await window\.api\.deleteFile\(path\)/);
         expect(body).toMatch(/if \(outcome\.ok\)/);
         expect(body).toMatch(/return outcome\.ok;/);

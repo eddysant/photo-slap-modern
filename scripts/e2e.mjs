@@ -737,15 +737,37 @@ try {
         await sleep(100);
         btnByText('START SCAN').click();
         for (let i = 0; i < 120 && !document.querySelector('.step-review, .step-done'); i++) await sleep(250);
+        // The grid pre-picks once the group is measured; wait for that.
+        for (let i = 0; i < 40 && !document.querySelector('.dedupe-tile-best'); i++) await sleep(100);
+        await sleep(300);
         const header = document.querySelector('.progress-indicator')?.textContent ?? '';
-        await sleep(600); // let the compare cards load their metadata
-        const metaName = document.querySelector('.file-meta-name')?.textContent ?? '';
-        const metaStats = document.querySelector('.file-meta-stats')?.textContent ?? '';
+        const tiles = () => [...document.querySelectorAll('.dedupe-tile')];
+        const tileNames = tiles().map(t => t.querySelector('.file-meta-name')?.textContent ?? '');
+        const bestName = document.querySelector('.dedupe-tile-best')?.closest('.dedupe-tile')
+            ?.querySelector('.file-meta-name')?.textContent ?? '';
+        const keptBefore = tiles().filter(t => t.classList.contains('kept')).length;
+        const small = tiles().find(t => t.querySelector('.file-meta-name')?.textContent === 'a-small.jpg');
+        const smallStats = small?.querySelector('.file-meta-stats')?.textContent ?? '';
+        const applyLabel = document.querySelector('.dedupe-apply')?.textContent ?? '';
+        // Keys are sent to the page the way a real key arrives, not to the
+        // window: '1' toggles the first tile here, and in the slideshow behind
+        // the modal it quick-moves the photo on screen into Keep/.
+        const press = key => document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+        const slideBehind = document.querySelector('.file-info')?.textContent;
+        const firstWasKept = tiles()[0]?.classList.contains('kept');
+        press('1');
+        await sleep(150);
+        const afterToggle = tiles()[0]?.classList.contains('kept');
+        press('1');
+        await sleep(600);
+        const slideAfterKeys = document.querySelector('.file-info')?.textContent;
         for (let guard = 0; guard < 10 && document.querySelector('.step-review'); guard++) {
-            document.querySelectorAll('.keep-btn')[0].click();
-            await sleep(700);
+            for (let i = 0; i < 40 && document.querySelector('.dedupe-apply')?.disabled; i++) await sleep(100);
+            press('Enter');
+            await sleep(900);
         }
         const done = !!document.querySelector('.step-done');
+        const doneNote = document.querySelector('.dedupe-done-note')?.textContent ?? '';
         btnByText('CLOSE')?.click();
         await sleep(400);
         // What the scan hashed should now be on offer to the next one. Asked
@@ -753,19 +775,32 @@ try {
         const survivors = (await window.api.getAutoOpen())?.files.map(f => f.path) ?? [];
         const remembered = await window.api.getCachedHashes(survivors);
         return JSON.stringify({
-            before, header, metaName, metaStats, done, after: document.querySelector('.file-info')?.textContent,
+            before, header, tileNames, bestName, keptBefore, smallStats, applyLabel,
+            firstWasKept, afterToggle, slideBehind, slideAfterKeys, done, doneNote,
+            after: document.querySelector('.file-info')?.textContent,
             survivors: survivors.length,
             hashed: Object.keys(remembered.known).length,
             stamped: Object.keys(remembered.stamps).length,
         });
     })()`).then(JSON.parse);
-    check('similar scan found the 3-file group', dedupe.header.includes('3 files in group'), dedupe.header);
-    if (hasVideos) {
-        check('re-encoded video pair grouped by frame match', dedupe.header.includes('/ 2'), dedupe.header);
-    }
-    check('compare card shows filename', /\.(jpg|png)$/.test(dedupe.metaName), dedupe.metaName);
-    check('compare card shows size and dimensions', /B/.test(dedupe.metaStats) && /×/.test(dedupe.metaStats), dedupe.metaStats);
-    check('review flow completed', dedupe.done);
+    check('similar scan shows the 3-file group as one grid', dedupe.header.includes('3 files') && dedupe.tileNames.length === 3,
+        `${dedupe.header} ${JSON.stringify(dedupe.tileNames)}`);
+    /*
+     * The pick has to come from the originals' headers: every tile is a
+     * display-sized variant, so judged by what the grid loaded, the 400x300
+     * copy and the full-size photo would look the same.
+     */
+    check('the best pick is a full-size copy, not the smaller one',
+        ['a.jpg', 'a-copy.jpg'].includes(dedupe.bestName) && dedupe.keptBefore === 1, `${dedupe.bestName}, ${dedupe.keptBefore} kept`);
+    check('tiles show the original dimensions, not the thumbnail\'s', /400×300/.test(dedupe.smallStats), dedupe.smallStats);
+    check('the apply button says what it will trash and how much', /KEEP 1, TRASH 2 · .*B/.test(dedupe.applyLabel), dedupe.applyLabel);
+    check('a digit toggles a tile', dedupe.afterToggle === !dedupe.firstWasKept, `${dedupe.firstWasKept} -> ${dedupe.afterToggle}`);
+    const keepDirAfterKeys = await fs.readdir(quickMoveDir);
+    check('and never reaches the slideshow behind the modal',
+        dedupe.slideBehind === dedupe.slideAfterKeys && keepDirAfterKeys.length === 0,
+        `${dedupe.slideBehind} -> ${dedupe.slideAfterKeys}, Keep/ holds ${JSON.stringify(keepDirAfterKeys)}`);
+    check('review flow completed with Enter alone', dedupe.done);
+    check('the final screen says what went to the Trash', /moved to the Trash/.test(dedupe.doneNote), dedupe.doneNote);
     /*
      * The worker's batch message, the preload bridge, the IPC handler and the
      * allowlist, together — the only place they are. A unit test can show the

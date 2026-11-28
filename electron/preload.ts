@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('api', {
   getCachedHashes: (paths: string[]) => ipcRenderer.invoke('dedupe:hashes:get', paths),
   putCachedHashes: (entries: { path: string; stamp: string; hash: string }[]) => ipcRenderer.invoke('dedupe:hashes:put', entries),
   getFileInfo: (paths: string[]) => ipcRenderer.invoke('files:getInfo', paths),
+  getFileDimensions: (paths: string[]) => ipcRenderer.invoke('files:getDimensions', paths),
   showInFolder: (path: string) => ipcRenderer.invoke('file:showInFolder', path),
   getExif: (path: string) => ipcRenderer.invoke('file:getExif', path),
   getAmbientColor: (path: string) => ipcRenderer.invoke('file:getAmbientColor', path),
