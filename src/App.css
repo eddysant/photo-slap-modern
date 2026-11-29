@@ -921,6 +921,82 @@
   margin-top: 8px;
 }
 
+/* Exact duplicates: one summary and one button instead of a group at a time */
+.step-exact {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  max-width: 640px;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.step-exact h3 {
+  margin: 0;
+}
+
+.dedupe-exact-explain {
+  font-size: 0.8rem;
+  color: #888;
+  margin: 0;
+}
+
+.dedupe-exact-prefer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: #bbb;
+}
+
+.dedupe-exact-prefer select {
+  max-width: 100%;
+  background: #111;
+  color: #eee;
+  border: 1px solid #444;
+  padding: 4px 6px;
+  font: inherit;
+}
+
+.dedupe-exact-examples {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  font-size: 0.75rem;
+  text-align: left;
+}
+
+.dedupe-exact-examples li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid #222;
+}
+
+.dedupe-exact-keep {
+  color: #00ff88;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dedupe-exact-trash {
+  color: #888;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dedupe-exact-more {
+  color: #666;
+  justify-content: center !important;
+}
+
 .text-btn:disabled {
   opacity: 0.4;
   cursor: default;

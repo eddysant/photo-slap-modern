@@ -25,7 +25,7 @@ const asDirs = (dirs: string | string[]) => (Array.isArray(dirs) ? dirs : [dirs]
  * lowercases the extension before matching) showed them. Keep this in step
  * with fileScanner.ts.
  */
-const GLOB_OPTIONS = { absolute: true, onlyFiles: true, caseSensitiveMatch: false } as const;
+const GLOB_OPTIONS = { absolute: true, onlyFiles: true, caseSensitiveMatch: false, followSymbolicLinks: false } as const;
 
 /** Hashing reads whole files; a few at once keeps the disk busy without thrashing. */
 const HASH_CONCURRENCY = 8;
@@ -51,8 +51,24 @@ export async function findExactDuplicates(dirs: string | string[], includeVideos
         stats: true,
         objectMode: true,
     })));
+    // One physical file is offered once. A path through a symlinked folder
+    // is not followed at all (above, and the slideshow's scanner never offers
+    // one either), and a hard link is collapsed onto the first name found for
+    // its inode. Both used to come back as "duplicates" of themselves: trash
+    // the symlinked "copy" and the file it points at goes with it, keeper
+    // and all; trash a hard link and nothing is freed.
     const seen = new Set<string>();
-    const entries = perDir.flat().filter(e => !seen.has(e.path) && seen.add(e.path));
+    const inodes = new Set<string>();
+    const entries = perDir.flat().filter(e => {
+        if (seen.has(e.path)) return false;
+        seen.add(e.path);
+        const st = e.stats;
+        if (!st || !st.ino) return true;
+        const id = `${st.dev}:${st.ino}`;
+        if (inodes.has(id)) return false;
+        inodes.add(id);
+        return true;
+    });
 
     // Group by size
     const sizeMap = new Map<number, string[]>();

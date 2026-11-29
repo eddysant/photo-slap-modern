@@ -3,6 +3,7 @@ import { FiX, FiCheck, FiMaximize2 } from 'react-icons/fi';
 import { bmvbhash } from 'blockhash-core';
 import { getFileUrl, getDisplayUrl, formatBytes } from '../utils';
 import { pickBest, splitGroup, bytesOf, groupMaxima, gridKeyAction } from '../dedupeBest';
+import { planExactClear, confirmPlan, displayPath, duplicateFolders } from '../exactClear';
 import { groupSimilar } from '../similarity';
 import { splitKnown, inScanOrder, withStamps, scanStatus, type PathHash } from '../hashReuse';
 import {
@@ -90,7 +91,17 @@ function splitPath(path: string) {
 }
 
 export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: DedupeModalProps) {
-    const [step, setStep] = useState<'intro' | 'scanning' | 'review' | 'done'>('intro');
+    const [step, setStep] = useState<'intro' | 'scanning' | 'exactSummary' | 'clearing' | 'review' | 'done'>('intro');
+    /**
+     * Exact groups can be cleared in one step (exactClear.ts): every copy is
+     * the same bytes, so the grid could only ever say "keep one". The folder
+     * whose copies should win, when copies are spread across folders.
+     */
+    const [preferFolder, setPreferFolder] = useState<string | null>(null);
+    const [clearProgress, setClearProgress] = useState({ done: 0, total: 0 });
+    /** Files the clear left alone because they changed after the scan compared them. */
+    const [clearSkipped, setClearSkipped] = useState(0);
+    const cancelClearRef = useRef(false);
     const [strictness, setStrictness] = useState(0);
     const [includeVideos, setIncludeVideos] = useState(true);
     const [progress, setProgress] = useState(0);
@@ -162,6 +173,9 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             setFreedBytes(0);
             setTrashedCount(0);
             setPreview(null);
+            setPreferFolder(null);
+            setClearSkipped(0);
+            cancelClearRef.current = false;
             failedDeletesRef.current = [];
             statsRef.current = {};
             setSuppressed(0);
@@ -269,7 +283,77 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
 
         setGroups(open);
         setCurrentGroupIndex(0);
-        setStep('review');
+        // Exact groups stop at a summary first: clearing them all is the
+        // common answer, and the one-by-one review is still a click away.
+        setStep(open[0].type === 'exact' ? 'exactSummary' : 'review');
+    };
+
+    /**
+     * Keeps one copy of every exact group and trashes the rest. The plan is
+     * re-checked against the disk first (confirmPlan): a keeper that has
+     * changed or gone since the scan takes its whole group out of the plan,
+     * so no photo can lose its last copy here. Trashing goes one file at a
+     * time through the same `file:delete` as everything else, and the
+     * slideshow is told in batches — once per file would re-derive a 50,000
+     * photo list thousands of times.
+     */
+    const clearExact = async () => {
+        const planned = planExactClear(groups.map(g => g.files), preferFolder);
+        const paths = [...new Set(planned.flatMap(p => [p.keep, ...p.trash]))];
+        const now = await window.api.getFileInfo(paths).catch(() => ({}));
+        const plan = confirmPlan(planned, statsRef.current, now);
+        const total = plan.reduce((n, p) => n + p.trash.length, 0);
+        setClearSkipped(planned.reduce((n, p) => n + p.trash.length, 0) - total);
+
+        cancelClearRef.current = false;
+        setClearProgress({ done: 0, total });
+        setStep('clearing');
+
+        let pending: string[] = [];
+        const flush = () => {
+            if (pending.length > 0) onFilesDeleted?.(pending);
+            pending = [];
+        };
+        let done = 0;
+        let freed = 0;
+        let count = 0;
+        outer: for (const { trash } of plan) {
+            for (const path of trash) {
+                if (cancelClearRef.current) break outer;
+                const outcome = await window.api.deleteFile(path).catch(() => ({ ok: false }));
+                if (outcome.ok) {
+                    pending.push(path);
+                    freed += bytesOf([path], statsRef.current);
+                    count++;
+                } else {
+                    failedDeletesRef.current.push(path);
+                }
+                done++;
+                if (pending.length >= 200) flush();
+                if (done % 10 === 0 || done === total) {
+                    setClearProgress({ done, total });
+                    setFreedBytes(freed);
+                    setTrashedCount(count);
+                }
+            }
+        }
+        flush();
+        setFreedBytes(freed);
+        setTrashedCount(count);
+
+        const failed = failedDeletesRef.current.length;
+        setStatusMsg(cancelClearRef.current
+            ? `Stopped after ${done} of ${total} copies.`
+            : failed === 0
+                ? 'Exact duplicates cleared!'
+                : `Exact duplicates cleared — but ${failed} file${failed > 1 ? 's' : ''} could not be moved to Trash.`);
+        setStep('done');
+    };
+
+    /** Closing mid-clear stops it: nothing should keep trashing behind a closed window. */
+    const close = () => {
+        cancelClearRef.current = true;
+        onClose();
     };
 
     // Perceptual hash of a sampled video frame (~1s in, to skip black intro
@@ -485,9 +569,9 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
      * quick-moved the slide behind the modal, and Backspace trashed it.
      * Capture phase, so this runs first and the slideshow never sees the key.
      */
-    const keyStateRef = useRef({ step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, onClose });
+    const keyStateRef = useRef({ step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, onClose: close });
     useEffect(() => {
-        keyStateRef.current = { step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, onClose };
+        keyStateRef.current = { step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, onClose: close };
     });
     useEffect(() => {
         if (!isOpen) return;
@@ -529,7 +613,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             <div className="dedupe-modal">
                 <div className="dedupe-header">
                     <span>DUPLICATE FINDER</span>
-                    <button className="close-btn" onClick={onClose}><FiX /></button>
+                    <button className="close-btn" onClick={close}><FiX /></button>
                 </div>
 
                 <div className="dedupe-content">
@@ -606,6 +690,78 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                                     <div className="progress-bar" style={{ width: `${progress}%` }}></div>
                                 </div>
                             )}
+                        </div>
+                    )}
+
+                    {step === 'exactSummary' && (() => {
+                        const groupLists = groups.map(g => g.files);
+                        const plan = planExactClear(groupLists, preferFolder);
+                        const trash = plan.flatMap(p => p.trash);
+                        const folders = duplicateFolders(groupLists, scanRoots);
+                        return (
+                        <div className="step-exact">
+                            <h3>
+                                {groups.length.toLocaleString()} file{groups.length > 1 ? 's have' : ' has'} identical
+                                copies — {trash.length.toLocaleString()} extra cop{trash.length > 1 ? 'ies' : 'y'},{' '}
+                                {formatBytes(bytesOf(trash, fileInfos))}
+                            </h3>
+                            <p className="dedupe-exact-explain">
+                                Every copy is byte-for-byte the same file, so nothing is lost by keeping just one.
+                                The rest go to the Trash, where Finder's Put Back can still return them.
+                                {suppressed > 0 && ` ${suppressed} group${suppressed > 1 ? 's' : ''} you'd already answered ${suppressed > 1 ? 'are' : 'is'} left alone.`}
+                            </p>
+
+                            {folders.length > 0 && (
+                                <label className="dedupe-exact-prefer">
+                                    When copies are in different folders, keep the one in
+                                    <select
+                                        value={preferFolder ?? ''}
+                                        onChange={e => setPreferFolder(e.target.value || null)}
+                                    >
+                                        <option value="">any folder — the name without "copy"</option>
+                                        {folders.map(f => (
+                                            <option key={f.folder} value={f.folder}>
+                                                {displayPath(f.folder, scanRoots) || '(top level)'} — {f.files.toLocaleString()} duplicate{f.files > 1 ? 's' : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </label>
+                            )}
+
+                            <ul className="dedupe-exact-examples">
+                                {plan.slice(0, 5).map(p => (
+                                    <li key={p.keep}>
+                                        <span className="dedupe-exact-keep"><FiCheck /> {displayPath(p.keep, scanRoots)}</span>
+                                        <span className="dedupe-exact-trash">
+                                            trash {displayPath(p.trash[0], scanRoots)}
+                                            {p.trash.length > 1 && ` +${p.trash.length - 1} more`}
+                                        </span>
+                                    </li>
+                                ))}
+                                {plan.length > 5 && <li className="dedupe-exact-more">…and {(plan.length - 5).toLocaleString()} more</li>}
+                            </ul>
+
+                            <div className="group-actions">
+                                <button className="retro-button primary dedupe-clear-all" onClick={clearExact} disabled={trash.length === 0}>
+                                    KEEP ONE OF EACH, TRASH {trash.length.toLocaleString()}
+                                </button>
+                                <button className="text-btn" onClick={() => setStep('review')}>Review one by one</button>
+                            </div>
+                        </div>
+                        );
+                    })()}
+
+                    {step === 'clearing' && (
+                        <div className="step-scanning">
+                            <div className="spinner"></div>
+                            <h3>
+                                Moving copies to the Trash — {clearProgress.done.toLocaleString()} / {clearProgress.total.toLocaleString()}
+                                {freedBytes > 0 && ` · ${formatBytes(freedBytes)}`}
+                            </h3>
+                            <div className="progress-bar-container">
+                                <div className="progress-bar" style={{ width: `${clearProgress.total ? (clearProgress.done / clearProgress.total) * 100 : 0}%` }}></div>
+                            </div>
+                            <button className="text-btn" onClick={() => { cancelClearRef.current = true; }}>Stop</button>
                         </div>
                     )}
 
@@ -701,6 +857,12 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                                 <p className="dedupe-done-note">
                                     {trashedCount} file{trashedCount > 1 ? 's' : ''} moved to the Trash, {formatBytes(freedBytes)}.
                                     Empty the Trash to get the space back.
+                                </p>
+                            )}
+                            {clearSkipped > 0 && (
+                                <p className="dedupe-done-note">
+                                    {clearSkipped} cop{clearSkipped > 1 ? 'ies were' : 'y was'} left alone — the
+                                    file{clearSkipped > 1 ? 's' : ''} changed after the scan compared them.
                                 </p>
                             )}
                             {suppressed > 0 && (

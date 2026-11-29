@@ -32,7 +32,7 @@ electron/                 Main & preload (bundled to dist-electron/)
   heifStructure.ts        HEIC dimensions + integrity without a decode
   videoStructure.ts       mp4/mov integrity without a decode
   matroskaStructure.ts    webm/mkv integrity without a decode
-  dedupe.ts               Exact duplicates (size grouping + SHA-256)
+  dedupe.ts               Exact duplicates (size grouping + SHA-256, one entry per inode)
   remoteServer.ts         LAN remote: transport, browse/queue, reactions, uploads
   remoteGuard.ts          Session token, auth throttle, upload budget
   guestUpload.ts          Filename sanitizing and collision-free naming
@@ -61,6 +61,8 @@ src/                      React renderer
   similarity.ts           Transitive perceptual-hash grouping (union-find)
   hashReuse.ts            Which files a duplicate scan still has to hash
   dedupeHistory.ts        Pairs the duplicate review has already been told about
+  dedupeBest.ts           What the duplicate grid pre-picks
+  exactClear.ts           Which copy of an exact duplicate stays, re-checked before trashing
   transitions.ts          Transition variants, the star wipe, random selection
   gridFilters.ts          Composable grid filters
   settingsPresets.ts      Photo Frame / Party / Culling / TV presets
@@ -246,6 +248,11 @@ Every handler that touches a path runs it through `assertAllowedPath` / `assertA
   - **The modal owns the keyboard while it is open.** App's handler is on the window, where `1`–`3` quick-move the slide on screen and Backspace trashes it — so a digit meant for a tile filed away the photo behind the modal. The modal listens in the capture phase and stops every key there. This also fixed keys reaching the slideshow behind the old pairwise review, which nobody had noticed. The e2e sends keys to the page, as a real key arrives, and checks that `Keep/` stays empty.
   - **Every answer is a group, recorded as all its pairs**, through one `remember` → `saveHistory` site: skip and keep-all over the group, and the files kept on purpose when some were trashed.
   - **It counts what it freed** — the button says how much the selection will trash, the header keeps a running total, and the final screen says the space comes back once the Trash is emptied, since a file in the Trash still fills the drive.
+- **Exact duplicates are cleared in one step** (`src/exactClear.ts`). Byte-identical copies need no looking at — the grid could only ever say "keep one" — so an exact scan stops at a summary instead: how many files have copies, how many copies and how much space, five examples of what stays and what goes, and one button that keeps one of each and trashes the rest. "Review one by one" still leads to the grid. Four things it rests on:
+  - **Which copy stays is about where it sits, not what it is.** The default keeps the name without a file manager's copy marker (` copy`, ` copy 2`, ` (1)`, `Copy of `), then the first by path. Deliberately not `-1` or `_2`: cameras number their own files that way. The user can name a top-level folder whose copies win; only folders that some group's copies are actually spread across are offered.
+  - **The plan is checked against the disk again before anything moves** (`confirmPlan`). A keeper that has changed or gone since the scan takes its whole group out of the plan, so no photo can lose its last copy; a copy whose size or mtime moved is left alone, and the final screen counts those. A file that cannot be stat'd counts as changed.
+  - **One file under two names is not a duplicate** (`electron/dedupe.ts`). The exact scanner followed symlinked folders and listed hard links separately, so a file reached through `Alias/` came back as a copy of itself — and trashing that "copy" trashes the file it points at, keeper included. Measured before the fix: one file in a folder with a symlink and a hard link to it was reported as **five** copies of itself. This was reachable from the pairwise review long before one-click clearing existed. The glob no longer follows symlinks (matching `fileScanner`, which never offers a file through one) and paths sharing a `dev:ino` collapse onto the first; `tests/dedupe.test.ts` fails on the old scanner both ways.
+  - **The slideshow is told in batches of 200**, not per file: `onFilesDeleted` re-derives the playable list, and thousands of those over a 50,000-photo library would be the slow part. Closing the modal stops the clear between files; what was already trashed is still reported.
 - **A re-scan does not re-ask what you have already answered** (`src/dedupeHistory.ts`, persisted as `dedupeDecisions` in electron-store). Running the finder again found the same pairs again and walked you back through every one you had deliberately kept, which is what made the second scan of a library worse than useless. Six things this had to get right:
   - **The unit is a pair, not a group.** Groups are not stable between scans — a different strictness, one file added or deleted, and the same photos fall into a differently-shaped group — but "I looked at these two and they are both staying" is a fact about two files and nothing else. A deletion needs no record: the file is gone.
   - **A decided pair is dropped exactly the way "Keep Both" drops a challenger** (`undecidedFrom`): the keeper stays and faces the next file. Any second rule here could disagree with the live review about which file survives, and then the history would be deciding something the user never did.

@@ -68,3 +68,42 @@ describe('uppercase extensions', () => {
         expect(grouped).toEqual([['CLIP.MOV', 'copy.MOV'], ['IMG_0001.JPG', 'IMG_0002.JPG']]);
     });
 });
+
+/**
+ * A duplicate is a second copy of the bytes, and trashing it must leave the
+ * first one standing. One file reached by two paths is not that: through a
+ * symlinked folder, trashing "the copy" trashes the file itself, and the
+ * keeper vanishes with it. A hard link is the same file twice over, so
+ * trashing one name frees nothing. Neither may be offered as a duplicate.
+ */
+describe('one file under two names is not a duplicate', () => {
+    let linkDir: string;
+
+    beforeAll(async () => {
+        linkDir = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-dedupe-links-'));
+        await fs.mkdir(path.join(linkDir, 'A'));
+        await fs.writeFile(path.join(linkDir, 'A', 'x.jpg'), 'only-one-copy-of-these-bytes');
+        await fs.symlink('A', path.join(linkDir, 'linkA'));
+        await fs.link(path.join(linkDir, 'A', 'x.jpg'), path.join(linkDir, 'A', 'hard.jpg'));
+    });
+
+    afterAll(async () => {
+        await fs.rm(linkDir, { recursive: true, force: true });
+    });
+
+    it('finds no duplicates in a folder holding a single file', async () => {
+        expect(await findExactDuplicates(linkDir)).toEqual([]);
+    });
+
+    it('still finds a real copy sitting beside the links', async () => {
+        await fs.writeFile(path.join(linkDir, 'real-copy.jpg'), 'only-one-copy-of-these-bytes');
+        try {
+            const groups = await findExactDuplicates(linkDir);
+            expect(groups).toHaveLength(1);
+            expect(groups[0].files).toHaveLength(2);
+            expect(groups[0].files.some(f => f.includes(`${path.sep}linkA${path.sep}`))).toBe(false);
+        } finally {
+            await fs.rm(path.join(linkDir, 'real-copy.jpg'));
+        }
+    });
+});

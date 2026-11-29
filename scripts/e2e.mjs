@@ -288,6 +288,7 @@ let shuffleFixture = null;
 let sidecarFixture = null;
 let deepFixture = null;
 let trashFailFixture = null;
+let exactFixture = null;
 try {
     const page = await waitForPage();
     cdp = await connect(page);
@@ -1506,6 +1507,127 @@ try {
         stillThere.length === 4 && refused.after.pos.endsWith('/ 4'),
         `${stillThere.length} files, counter ${refused.after.pos}`);
 
+
+    console.log('clearing exact duplicates in one step');
+    cdp.close();
+    cdp = null;
+    await shutdownApp(child);
+    // Photos/ and Backup/ hold the same p1 three times over; Inbox/ has a
+    // "(1)" copy of p2. Alias/ is a symlink to Photos/ and Backup/hard.jpg a
+    // hard link to Photos/p2.jpg: one file under two names each, which must
+    // never be offered as a copy — trashing the symlinked "copy" of a file
+    // trashes the file itself, keeper and all.
+    exactFixture = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-exact-'));
+    const ex = (...p) => path.join(exactFixture, ...p);
+    for (const d of ['Photos', 'Backup', 'Inbox']) await fs.mkdir(ex(d));
+    const exactJpeg = async hue => sharp(Buffer.from(`<svg width="320" height="240" xmlns="http://www.w3.org/2000/svg"><rect width="320" height="240" fill="hsl(${hue} 70% 50%)"/><circle cx="${hue % 300}" cy="120" r="40" fill="white"/></svg>`)).jpeg().toBuffer();
+    const p1 = await exactJpeg(30);
+    const p2 = await exactJpeg(150);
+    await fs.writeFile(ex('Photos', 'p1.jpg'), p1);
+    await fs.writeFile(ex('Backup', 'p1.jpg'), p1);
+    await fs.writeFile(ex('Backup', 'p1 copy.jpg'), p1);
+    await fs.writeFile(ex('Photos', 'p2.jpg'), p2);
+    await fs.writeFile(ex('Inbox', 'p2 (1).jpg'), p2);
+    await fs.writeFile(ex('u.jpg'), await exactJpeg(270));
+    await fs.symlink('Photos', ex('Alias'));
+    await fs.link(ex('Photos', 'p2.jpg'), ex('Backup', 'hard.jpg'));
+    await fs.writeFile(cfg, JSON.stringify({
+        transitionStyle: 'fade', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
+        isKenBurns: false, isExifEnabled: false, isSmart: false, slideDuration: 600000,
+        remoteEnabled: false,
+        metadataStorage: 'memory',
+        dedupeDecisions: {},
+    }));
+    child = launchApp(exactFixture);
+    cdp = await attach();
+
+    let exactShow = '';
+    for (let i = 0; i < 40; i++) {
+        exactShow = await cdp.evaluate(`document.querySelector('.file-info')?.textContent ?? ''`);
+        if (exactShow.includes('/ 7')) break;
+        await sleep(500);
+    }
+    check('relaunched into a library of scattered copies', exactShow.includes('/ 7'), exactShow);
+
+    const summary = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const btnByText = txt => [...document.querySelectorAll('button')]
+            .find(b => b.textContent.toUpperCase().includes(txt.toUpperCase()));
+        document.querySelector('button[title="Settings"]').click();
+        await sleep(500);
+        btnByText('FIND DUPLICATES').click();
+        await sleep(300);
+        btnByText('START SCAN').click();
+        for (let i = 0; i < 80 && !document.querySelector('.step-exact, .step-review, .step-done'); i++) await sleep(250);
+        const shown = !!document.querySelector('.step-exact');
+        const select = document.querySelector('.dedupe-exact-prefer select');
+        const options = select ? [...select.options].map(o => o.textContent) : [];
+        // Photos/, not Backup/: by name order the default rule already keeps
+        // Backup/p1.jpg, so only a preference for Photos/ can show it working.
+        const before = [...document.querySelectorAll('.dedupe-exact-examples li')].map(li => li.textContent.trim());
+        const photos = select ? [...select.options].find(o => o.textContent.startsWith('Photos')) : null;
+        if (photos) {
+            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, photos.value);
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            await sleep(300);
+        }
+        return JSON.stringify({
+            shown,
+            heading: document.querySelector('.step-exact h3')?.textContent ?? '',
+            options,
+            before,
+            examples: [...document.querySelectorAll('.dedupe-exact-examples li')].map(li => li.textContent.trim()),
+            button: document.querySelector('.dedupe-clear-all')?.textContent ?? '',
+        });
+    })()`).then(JSON.parse);
+    check('an exact scan stops at a summary rather than a group at a time', summary.shown, JSON.stringify(summary));
+    check('it counts one file under two names as one file, not a copy',
+        /^2 files have identical copies — 3 extra copies/.test(summary.heading), summary.heading);
+    check('it offers the folders the copies are spread across',
+        summary.options.some(o => o.startsWith('Photos')) && summary.options.some(o => o.startsWith('Backup')),
+        JSON.stringify(summary.options));
+    check('by default it keeps the copy without "copy" in its name',
+        summary.before.some(e => e.startsWith('Backup/p1.jpg') && /\+1 more/.test(e)), JSON.stringify(summary.before));
+    check('choosing a folder makes its copy the one kept',
+        summary.examples.some(e => e.startsWith('Photos/p1.jpg') && /\+1 more/.test(e)), JSON.stringify(summary.examples));
+    check('the button says how many it will trash', /TRASH 3/.test(summary.button), summary.button);
+
+    // A copy that changes after the scan compared it is no longer known to
+    // be a copy of anything, and must be left where it is.
+    const later = new Date(Date.now() + 60_000);
+    await fs.utimes(ex('Inbox', 'p2 (1).jpg'), later, later);
+
+    const cleared = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        document.querySelector('.dedupe-clear-all').click();
+        for (let i = 0; i < 80 && !document.querySelector('.step-done'); i++) await sleep(250);
+        const notes = [...document.querySelectorAll('.dedupe-done-note')].map(n => n.textContent);
+        const status = document.querySelector('.step-done h3')?.textContent ?? '';
+        [...document.querySelectorAll('button')].find(b => b.textContent === 'CLOSE')?.click();
+        await sleep(800);
+        return JSON.stringify({ status, notes, after: document.querySelector('.file-info')?.textContent ?? '' });
+    })()`).then(JSON.parse);
+    const exists = async (...p) => fs.access(ex(...p)).then(() => true, () => false);
+    const onDisk = {
+        keeper: await exists('Photos', 'p1.jpg'),
+        trashedBackup: !(await exists('Backup', 'p1.jpg')),
+        trashedCopy: !(await exists('Backup', 'p1 copy.jpg')),
+        edited: await exists('Inbox', 'p2 (1).jpg'),
+        p2: await exists('Photos', 'p2.jpg'),
+        hard: await exists('Backup', 'hard.jpg'),
+        unique: await exists('u.jpg'),
+    };
+    check('one click kept one copy and trashed the rest', onDisk.keeper && onDisk.trashedBackup && onDisk.trashedCopy,
+        JSON.stringify(onDisk));
+    check('the keeper is still the photo it was', (await fs.readFile(ex('Photos', 'p1.jpg'))).equals(p1));
+    check('a copy edited after the scan was left alone, and the final screen says so',
+        onDisk.edited && cleared.notes.some(n => /1 copy was left alone/.test(n)), JSON.stringify(cleared.notes));
+    check('the hard-linked file and its other name both survive', onDisk.p2 && onDisk.hard && onDisk.unique,
+        JSON.stringify(onDisk));
+    check('the final screen says what went to the Trash', cleared.notes.some(n => /^2 files moved to the Trash/.test(n)),
+        JSON.stringify(cleared));
+    check('the slideshow dropped the trashed copies', cleared.after.endsWith('/ 5'), cleared.after);
+
 } catch (e) {
     failures++;
     console.error('✗ E2E aborted:', e.message);
@@ -1521,6 +1643,7 @@ try {
     if (shuffleFixture) await fs.rm(shuffleFixture, { recursive: true, force: true });
     if (sidecarFixture) await fs.rm(sidecarFixture, { recursive: true, force: true });
     if (deepFixture) await fs.rm(deepFixture, { recursive: true, force: true });
+    if (exactFixture) await fs.rm(exactFixture, { recursive: true, force: true });
     if (trashFailFixture) {
         // Put the permissions back or the cleanup cannot remove it either.
         await fs.chmod(trashFailFixture, 0o700).catch(() => {});
