@@ -26,7 +26,15 @@ export function isolatedUserData(label) {
     const cleanup = () => {
         if (removed) return;
         removed = true;
-        fs.rmSync(dir, { recursive: true, force: true });
+        // The app may still be flushing its caches on the way out, which
+        // races the removal (ENOTEMPTY, seen in CI once every check had
+        // passed). A temp folder left behind is harmless; failing a green
+        // run over it is not.
+        try {
+            fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+        } catch (e) {
+            console.warn(`Left the run's settings folder behind (${e.code ?? e.message}): ${dir}`);
+        }
     };
     process.on('exit', cleanup);
     return {
