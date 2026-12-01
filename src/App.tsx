@@ -1090,6 +1090,7 @@ function App() {
         <AnimatePresence mode={presenceModeFor(activeTransition)} custom={direction}>
           <motion.div
             key={currentFile.path}
+            className="slide-frame"
             custom={direction}
             variants={currentTransition.variants}
             initial="enter"

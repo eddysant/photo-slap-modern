@@ -1,6 +1,8 @@
 import type { Variants, Transition } from 'framer-motion';
 
-export type TransitionStyle = 'fade' | 'slide' | 'zoom' | 'flip' | 'star' | 'crt' | 'random';
+export type TransitionStyle =
+    | 'fade' | 'slide' | 'zoom' | 'flip' | 'star' | 'crt'
+    | 'crtOff' | 'vhs' | 'iris' | 'blinds' | 'random';
 
 /** The concrete styles — everything `random` can actually pick from. */
 export type ConcreteTransitionStyle = Exclude<TransitionStyle, 'random'>;
@@ -15,6 +17,48 @@ const STAR_POINTS = [
 // scale 4 = big enough that the star's inner edges clear the screen corners.
 export const starPolygon = (scale: number) =>
     `polygon(${STAR_POINTS.map(([x, y]) => `${50 + (x - 50) * scale}% ${50 + (y - 50) * scale}%`).join(', ')})`;
+
+/**
+ * Venetian blinds: `count` horizontal slats, each open to `open` (0..1) of
+ * its height, as one polygon. Every slat is four points and they are joined
+ * along the left edge by zero-width runs, so the point count never changes —
+ * which is what lets framer-motion interpolate one state into the other, the
+ * same way the star's polygon does. Fully open, each slat overlaps the next
+ * by a hair, or the seams show as lines of the slide underneath.
+ */
+export const BLIND_COUNT = 8;
+export const blindsPolygon = (open: number, count = BLIND_COUNT) => {
+    const pitch = 100 / count;
+    const height = open >= 1 ? pitch + 0.2 : pitch * open;
+    const points: string[] = [];
+    for (let i = 0; i < count; i++) {
+        const top = i * pitch;
+        const bottom = Math.min(100, top + height);
+        points.push(`0% ${top}%`, `100% ${top}%`, `100% ${bottom}%`, `0% ${bottom}%`);
+    }
+    return `polygon(${points.join(', ')})`;
+};
+
+/**
+ * Iris: a circle from the centre. A circle's percentage radius is measured
+ * against the box's diagonal over root two, so the corners sit at 70.7%;
+ * 72% clears them with nothing to spare.
+ */
+export const irisCircle = (radius: number) => `circle(${radius}% at 50% 50%)`;
+export const IRIS_OPEN = 72;
+
+/**
+ * The outgoing slide of a reveal (star, iris, blinds) stays fully visible
+ * underneath while the new one is uncovered over it, and disappears only
+ * once covered. `hideAfter` must outlast the reveal; tests hold every style
+ * to that at every speed, because a slide hidden early turns any reveal
+ * into a crossfade.
+ */
+const stayUnderneath = (hideAfter: number) => ({
+    zIndex: 1,
+    opacity: 0,
+    transition: { duration: 0.01, delay: hideAfter },
+});
 
 export interface SlideTransition {
     variants: Variants;
@@ -73,6 +117,92 @@ export const slideTransitions: Record<ConcreteTransitionStyle, SlideTransition> 
             exit: { scaleY: 0.004, scaleX: 1.4, opacity: 0, boxShadow: '0px 0px 70px 30px rgba(255,255,255,0.9)' },
         },
         transition: { duration: 0.42, ease: [0.16, 1, 0.3, 1] },
+    },
+    /*
+     * CRT power-off, the other half of the tube: the old picture is pulled
+     * into a bright line, the line into a dot, and the dot goes out; then the
+     * next picture flickers on. Keyframes rather than three variants, because
+     * the line and the dot are moments in one exit, not states to rest in.
+     * Not directional.
+     */
+    crtOff: {
+        variants: {
+            enter: { opacity: 0, scaleX: 1, scaleY: 1, '--crt-flash': 0 },
+            center: {
+                opacity: [0, 1, 0.35, 1],
+                scaleX: 1,
+                scaleY: 1,
+                transition: { duration: 0.3, times: [0, 0.3, 0.55, 1], ease: 'linear' },
+            },
+            exit: {
+                scaleY: [1, 0.006, 0.006],
+                scaleX: [1, 1, 0],
+                opacity: [1, 1, 0],
+                // The picture burns out to white as it collapses, so the line
+                // and the dot are bright rather than a sliver of the photo.
+                // A white layer (.slide-frame::after in App.css) reads this;
+                // a box-shadow glow does not work here, because the squash
+                // scales the shadow down to nothing along with the slide.
+                '--crt-flash': [0, 1, 1],
+                transition: { duration: 0.42, times: [0, 0.55, 1], ease: 'easeIn' },
+            },
+        },
+        transition: { duration: 0.3 },
+    },
+    /*
+     * VHS tracking glitch: the new picture arrives in torn horizontal bands
+     * that jump about before the tape locks on. The bands are clip-path
+     * insets, and the tear is a sideways jitter with a skew. A colour fringe
+     * would have been the obvious touch, but a box-shadow fringe on a slide
+     * that fills the window sits entirely off-screen, and `filter` does not
+     * animate here (see the CRT note in CLAUDE.md). Not directional.
+     */
+    vhs: {
+        variants: {
+            enter: { opacity: 0, x: 0, skewX: 0, clipPath: 'inset(0% 0% 0% 0%)' },
+            center: {
+                opacity: [0, 1, 1, 1, 1, 1],
+                x: [-40, 26, -14, 8, -3, 0],
+                skewX: [14, -9, 6, -3, 1, 0],
+                clipPath: [
+                    'inset(38% 0% 44% 0%)',
+                    'inset(8% 0% 62% 0%)',
+                    'inset(55% 0% 12% 0%)',
+                    'inset(0% 0% 35% 0%)',
+                    'inset(0% 0% 6% 0%)',
+                    'inset(0% 0% 0% 0%)',
+                ],
+                transition: { duration: 0.5, ease: 'linear' },
+            },
+            exit: { opacity: 0, x: 24, skewX: -10, transition: { duration: 0.12 } },
+        },
+        transition: { duration: 0.5 },
+    },
+    /*
+     * Iris: the silent-film circle, opening from the middle over the old
+     * slide. A reveal like the star: both slides mounted (presenceModeFor),
+     * the old one held underneath until covered. Not directional.
+     */
+    iris: {
+        variants: {
+            enter: { clipPath: irisCircle(0), zIndex: 2 },
+            center: { clipPath: irisCircle(IRIS_OPEN), zIndex: 2 },
+            exit: stayUnderneath(0.6),
+        },
+        transition: { duration: 0.55, ease: 'easeInOut' },
+    },
+    /*
+     * Venetian blinds: the slats open together over the old slide. A reveal,
+     * like the iris. Not directional — blinds open the same way whichever way
+     * you came.
+     */
+    blinds: {
+        variants: {
+            enter: { clipPath: blindsPolygon(0), zIndex: 2 },
+            center: { clipPath: blindsPolygon(1), zIndex: 2 },
+            exit: stayUnderneath(0.6),
+        },
+        transition: { duration: 0.55, ease: 'easeInOut' },
     },
     // Star wipe: the incoming slide is revealed through a growing star
     // while the outgoing slide stays fully visible underneath. Requires
@@ -197,5 +327,26 @@ export function resolveTransition(
  * growing clip-path; everything else reads better with the outgoing slide
  * gone first ("wait").
  */
+export const REVEAL_TRANSITIONS: readonly ConcreteTransitionStyle[] = ['star', 'iris', 'blinds'];
 export const presenceModeFor = (style: ConcreteTransitionStyle): 'sync' | 'wait' =>
-    (style === 'star' ? 'sync' : 'wait');
+    (REVEAL_TRANSITIONS.includes(style) ? 'sync' : 'wait');
+
+/**
+ * How each style reads in the options panel, in the order it is offered.
+ * Here rather than in the component for the same reasons as the speeds, and
+ * so a style cannot be added without being offered: the menu is built from
+ * this, and a test holds it to every style there is.
+ */
+export const TRANSITION_LABELS: Record<TransitionStyle, string> = {
+    fade: 'Fade',
+    slide: 'Slide',
+    zoom: 'Zoom',
+    flip: 'Flip',
+    star: 'Star Wipe',
+    iris: 'Iris',
+    blinds: 'Venetian Blinds',
+    crt: 'CRT Power-On',
+    crtOff: 'CRT Power-Off',
+    vhs: 'VHS Glitch',
+    random: 'Surprise Me',
+};

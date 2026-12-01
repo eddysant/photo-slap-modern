@@ -3,7 +3,7 @@ import { FiActivity, FiFolder, FiLayers, FiPieChart, FiX } from 'react-icons/fi'
 import { SETTINGS_PRESETS, type SettingsPresetName } from '../settingsPresets';
 import type { MetadataStorage } from '../hooks/useLibraryMeta';
 import {
-    TRANSITION_SPEED_LABELS, TRANSITION_SPEED_NAMES,
+    TRANSITION_LABELS, TRANSITION_SPEED_LABELS, TRANSITION_SPEED_NAMES,
     type TransitionSpeed, type TransitionStyle,
 } from '../transitions';
 
@@ -160,7 +160,9 @@ export function SettingsMenu(props: SettingsMenuProps) {
                         <div className="settings-grid">
                             <label className="setting-item"><span className="setting-label">Transition</span>
                                 <select className="setting-control" value={props.transitionStyle} onChange={e => props.onTransitionChange(e.target.value as TransitionStyle)}>
-                                    <option value="fade">Fade</option><option value="slide">Slide</option><option value="zoom">Zoom</option><option value="flip">Flip</option><option value="star">Star Wipe</option><option value="crt">CRT Power-On</option><option value="random">Surprise Me</option>
+                                    {(Object.keys(TRANSITION_LABELS) as TransitionStyle[]).map(style => (
+                                        <option key={style} value={style}>{TRANSITION_LABELS[style]}</option>
+                                    ))}
                                 </select>
                             </label>
                             <label className="setting-item"><span className="setting-label">Transition speed</span>

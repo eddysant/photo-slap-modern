@@ -482,6 +482,84 @@ try {
     check('forward exit slides left', Math.min(...dir.forward) < -50, `min x=${Math.min(...dir.forward).toFixed(0)}`);
     check('backward exit slides right (reversed)', Math.max(...dir.backward) > 50, `max x=${Math.max(...dir.backward).toFixed(0)}`);
 
+    console.log('the newer transitions');
+    /*
+     * Measured on real frames, not trusted from the variants: framer-motion
+     * does not tween `filter` here, and these lean on what it does tween —
+     * clip-path shapes, transforms, and a CSS variable feeding a layer. Each
+     * style gets a forward step to arm it (the style applies to the *next*
+     * change) and a sampled step back, so the slideshow ends where it began.
+     */
+    const transitionsSeen = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const choose = async style => {
+            document.querySelector('button[title="Settings"]').click();
+            await sleep(400);
+            const select = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'star'));
+            Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(select, style);
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            await sleep(200);
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+            await sleep(400);
+        };
+        const out = {};
+        for (const style of ['iris', 'blinds', 'crtOff', 'vhs', 'crt']) {
+            await choose(style);
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+            await sleep(1400);
+            const samples = [];
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+            for (let i = 0; i < 30; i++) {
+                await sleep(30);
+                const slides = [...document.querySelectorAll('.viewer-container > .slide-frame')];
+                samples.push(slides.map(el => ({
+                    clip: getComputedStyle(el).clipPath,
+                    tf: getComputedStyle(el).transform,
+                    sy: new DOMMatrix(getComputedStyle(el).transform).d,
+                    flash: parseFloat(getComputedStyle(el, '::after').opacity),
+                })));
+            }
+            await sleep(800);
+            const rest = [...document.querySelectorAll('.viewer-container > .slide-frame')]
+                .map(el => ({ clip: getComputedStyle(el).clipPath, tf: getComputedStyle(el).transform, flash: getComputedStyle(el, '::after').opacity }));
+            out[style] = { samples, rest };
+        }
+        // Its opacity can animate perfectly while the photo paints over it —
+        // measured at 0.77 in a frame that showed no white at all. Painting
+        // order is the other half of the claim.
+        const frame = document.querySelector('.viewer-container > .slide-frame');
+        out.layering = {
+            layer: parseInt(getComputedStyle(frame, '::after').zIndex, 10),
+            photo: parseInt(getComputedStyle(frame.querySelector('.media-element')).zIndex, 10),
+        };
+        await choose('slide'); // as the directional check left it
+        return JSON.stringify(out);
+    })()`).then(JSON.parse);
+    for (const style of ['iris', 'blinds']) {
+        const both = transitionsSeen[style].samples.filter(s => s.length === 2);
+        const shapes = new Set(both.map(s => s[1].clip));
+        check(`${style}: the new slide is revealed over the old one`, both.length >= 5, `${both.length}/30 samples with both mounted`);
+        check(`${style}: the reveal is animated, not a cut`, shapes.size >= 5, `${shapes.size} distinct shapes`);
+        check(`${style}: the old slide is gone afterwards`, transitionsSeen[style].rest.length === 1, JSON.stringify(transitionsSeen[style].rest));
+    }
+    const off = transitionsSeen.crtOff.samples.flat();
+    const offFlash = off.map(s => s.flash);
+    const offScaleY = off.map(s => s.sy);
+    check('CRT power-off burns the picture out to white', Math.max(...offFlash) > 0.9 && new Set(offFlash.map(f => f.toFixed(2))).size >= 4,
+        `peak ${Math.max(...offFlash).toFixed(2)}, ${new Set(offFlash.map(f => f.toFixed(2))).size} levels`);
+    check('and collapses it to a line', Math.min(...offScaleY) < 0.05, `min scaleY ${Math.min(...offScaleY).toFixed(3)}`);
+    check('and the next slide arrives with no white on it', transitionsSeen.crtOff.rest.every(r => r.flash === '0'), JSON.stringify(transitionsSeen.crtOff.rest));
+    const vhsClips = new Set(transitionsSeen.vhs.samples.flat().map(s => s.clip));
+    check('VHS glitch tears the picture into moving bands', vhsClips.size >= 5, `${vhsClips.size} distinct bands`);
+    check('and locks on cleanly — no skew or band left behind',
+        transitionsSeen.vhs.rest.length === 1 && transitionsSeen.vhs.rest[0].tf === 'none' && /^inset\(0(%|px)?\)$/.test(transitionsSeen.vhs.rest[0].clip),
+        JSON.stringify(transitionsSeen.vhs.rest));
+    check('and the white paints over the photo, not under it',
+        transitionsSeen.layering.layer > transitionsSeen.layering.photo, JSON.stringify(transitionsSeen.layering));
+    // The burn-out layer is on every slide; nothing but the power-off may light it.
+    check('the CRT power-on is untouched by the burn-out layer',
+        transitionsSeen.crt.samples.flat().every(s => s.flash === 0), `peak ${Math.max(...transitionsSeen.crt.samples.flat().map(s => s.flash))}`);
+
     console.log('date sort');
     const sortResult = await cdp.evaluate(`(async () => {
         const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1562,7 +1640,7 @@ try {
         return JSON.stringify({ before, after: { pos: pos(), name: name() } });
     })()`).then(JSON.parse);
     check('the review trashed three copies, one after another', kept.after.pos.endsWith('/ 7'), JSON.stringify(kept));
-    check('and the photo on screen stayed on screen — not slide 1',
+    check('and the same photo stayed on screen',
         kept.before.name.startsWith('u') && kept.after.name === kept.before.name, JSON.stringify(kept));
 
     // Backspace, then watch: through the undo window, the moment the file
@@ -1572,6 +1650,7 @@ try {
         const pos = () => (document.querySelector('.file-info')?.textContent ?? '').trim().split(/\\s+/).slice(0, 3).join(' ');
         const name = () => document.querySelector('.title-bar')?.textContent ?? '';
         const deleted = name();
+        const from = pos();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
         await sleep(1000);
         const landed = { pos: pos(), name: name() };
@@ -1581,12 +1660,20 @@ try {
             const now = pos() + ' ' + name();
             if (seen[seen.length - 1] !== now) seen.push(now);
         }
-        return JSON.stringify({ deleted, landed, seen });
+        return JSON.stringify({ deleted, from, landed, seen });
     })()`).then(JSON.parse);
     const placeLeft = (await fs.readdir(placeFixture)).filter(n => n.endsWith('.jpg'));
-    check('a delete moves to the next photo, not slide 1',
-        watched.landed.pos.endsWith('/ 6') && !watched.landed.pos.startsWith('1 /') && watched.landed.name !== watched.deleted,
-        JSON.stringify(watched.landed));
+    // Same slide number, different photo: the next one moved up into the
+    // place of the one deleted. Not "anything but slide 1" — under shuffle the
+    // photo can legitimately be on slide 1 already (the copies trashed above
+    // may all have come before it), and that check then failed at random.
+    const slideNo = p => Number(p.split(' / ')[0]);
+    const total = p => Number(p.split(' / ')[1]);
+    const expectedSlide = Math.min(slideNo(watched.from), total(watched.from) - 1);
+    check('a delete moves to the next photo, keeping the slide number',
+        total(watched.landed.pos) === total(watched.from) - 1 && slideNo(watched.landed.pos) === expectedSlide
+            && watched.landed.name !== watched.deleted,
+        `${watched.from} ${watched.deleted} -> ${watched.landed.pos} ${watched.landed.name}`);
     check('and stays there through the undo window, the trash and the folder watcher',
         watched.seen.length === 1 && watched.seen[0] === `${watched.landed.pos} ${watched.landed.name}`,
         JSON.stringify(watched.seen));

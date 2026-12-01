@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { SettingsMenu } from '../src/components/SettingsMenu';
-import { TRANSITION_SPEED_LABELS, TRANSITION_SPEED_NAMES } from '../src/transitions';
+import { TRANSITION_LABELS, TRANSITION_SPEED_LABELS, TRANSITION_SPEED_NAMES } from '../src/transitions';
 
 const noop = () => {};
 
@@ -42,6 +42,14 @@ describe('options menu organization', () => {
 });
 
 describe('metadata storage control', () => {
+    it('offers every transition style, by name', () => {
+        const html = render();
+        for (const [style, label] of Object.entries(TRANSITION_LABELS)) {
+            expect(html, style).toContain(`<option value="${style}"`);
+            expect(html, style).toContain(`>${label}</option>`);
+        }
+    });
+
     it('offers both places metadata can live', () => {
         const html = render();
         expect(html).toContain('Save tags &amp; favorites');

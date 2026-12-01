@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
     starPolygon, slideTransitions, resolveTransition, presenceModeFor, CONCRETE_TRANSITIONS,
     scaleSlideTransition, TRANSITION_SPEEDS, TRANSITION_SPEED_NAMES, type TransitionSpeed,
+    blindsPolygon, BLIND_COUNT, irisCircle, IRIS_OPEN, REVEAL_TRANSITIONS, TRANSITION_LABELS,
+    type TransitionStyle,
 } from '../src/transitions';
 
 const parsePoints = (polygon: string): [number, number][] => {
@@ -135,11 +137,11 @@ describe('resolveTransition', () => {
 });
 
 describe('presenceModeFor', () => {
-    it('keeps both slides mounted only for the star wipe', () => {
+    it('keeps both slides mounted only for the reveals', () => {
         // sync is what lets the outgoing slide stay visible under the clip-path
-        expect(presenceModeFor('star')).toBe('sync');
-        for (const style of CONCRETE_TRANSITIONS.filter(s => s !== 'star')) {
-            expect(presenceModeFor(style)).toBe('wait');
+        expect([...REVEAL_TRANSITIONS].sort()).toEqual(['blinds', 'iris', 'star']);
+        for (const style of CONCRETE_TRANSITIONS) {
+            expect(presenceModeFor(style), style).toBe(REVEAL_TRANSITIONS.includes(style) ? 'sync' : 'wait');
         }
     });
 
@@ -187,11 +189,30 @@ describe('transition speed', () => {
      * without scaling that delay would uncover the slide underneath mid-wipe,
      * which is exactly the crossfade the star variant exists to avoid.
      */
-    it('keeps the star wipe covered before the old slide disappears', () => {
-        for (const speed of TRANSITION_SPEED_NAMES) {
-            const star = scaleSlideTransition(slideTransitions.star, speed);
-            const exit = star.variants.exit as { transition: { delay: number } };
-            expect(exit.transition.delay, speed).toBeGreaterThanOrEqual(star.transition.duration as number);
+    it('keeps every reveal covered before the old slide disappears', () => {
+        for (const style of REVEAL_TRANSITIONS) {
+            for (const speed of TRANSITION_SPEED_NAMES) {
+                const t = scaleSlideTransition(slideTransitions[style], speed);
+                const exit = t.variants.exit as { transition: { delay: number } };
+                expect(exit.transition.delay, `${style} at ${speed}`).toBeGreaterThanOrEqual(t.transition.duration as number);
+            }
+        }
+    });
+
+    /**
+     * The two keyframed styles carry their own timing inside the variant.
+     * If speed did not reach it, "Nearly instant" would still collapse the
+     * tube at its full 0.42s — the setting would silently do nothing for them.
+     */
+    it('retimes the keyframed styles too', () => {
+        for (const style of ['crtOff', 'vhs'] as const) {
+            const base = slideTransitions[style];
+            const fast = scaleSlideTransition(base, 'instant');
+            for (const name of ['center', 'exit']) {
+                const b = (base.variants[name] as { transition: { duration: number } }).transition.duration;
+                const f = (fast.variants[name] as { transition: { duration: number } }).transition.duration;
+                expect(f, `${style}.${name}`).toBeCloseTo(b * TRANSITION_SPEEDS.instant);
+            }
         }
     });
 
@@ -210,5 +231,43 @@ describe('transition speed', () => {
     it('still produces a usable transition for an unknown speed', () => {
         const base = slideTransitions.fade;
         expect(scaleSlideTransition(base, 'nonsense' as TransitionSpeed)).toBe(base);
+    });
+});
+
+describe('the reveals', () => {
+    it('blinds start shut and end fully open, with a constant point count', () => {
+        const shut = parsePoints(blindsPolygon(0));
+        const open = parsePoints(blindsPolygon(1));
+        // framer-motion only interpolates between polygons of the same length
+        expect(shut).toHaveLength(BLIND_COUNT * 4);
+        expect(open).toHaveLength(BLIND_COUNT * 4);
+        // shut: every slat has no height
+        for (let i = 0; i < BLIND_COUNT; i++) expect(shut[i * 4 + 2][1]).toBe(shut[i * 4][1]);
+        // open: each slat reaches the next one's top, so no seam shows
+        for (let i = 0; i < BLIND_COUNT - 1; i++) {
+            expect(open[i * 4 + 2][1]).toBeGreaterThanOrEqual(open[(i + 1) * 4][1]);
+        }
+        expect(open[open.length - 2][1]).toBe(100);
+    });
+
+    it('iris opens far enough to clear the corners', () => {
+        // a circle's % radius is against diagonal/sqrt(2); the corners sit at 70.71%
+        expect(IRIS_OPEN).toBeGreaterThan(100 / Math.SQRT2);
+        expect(irisCircle(0)).toBe('circle(0% at 50% 50%)');
+    });
+
+    it('do not fade the incoming slide — a fade turns a reveal into a crossfade', () => {
+        for (const style of REVEAL_TRANSITIONS) {
+            expect(slideTransitions[style].variants.enter, style).not.toHaveProperty('opacity');
+            expect(slideTransitions[style].variants.center, style).not.toHaveProperty('opacity');
+        }
+    });
+});
+
+describe('TRANSITION_LABELS', () => {
+    it('names every style there is, and nothing else', () => {
+        const styles: TransitionStyle[] = [...CONCRETE_TRANSITIONS, 'random'];
+        expect(Object.keys(TRANSITION_LABELS).sort()).toEqual([...styles].sort());
+        for (const label of Object.values(TRANSITION_LABELS)) expect(label.trim()).not.toBe('');
     });
 });

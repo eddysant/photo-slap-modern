@@ -997,6 +997,23 @@
   justify-content: center !important;
 }
 
+/* The slide wrapper. Its ::after is a white layer that is invisible unless a
+   transition drives --crt-flash (CRT Power-Off burns the picture out to a
+   bright line). An animated CSS variable rather than `filter`, which
+   framer-motion does not tween here. */
+.slide-frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  opacity: var(--crt-flash, 0);
+  pointer-events: none;
+  /* Above .media-element (z-index 2), or the photo paints over it and the
+     layer animates unseen — measured at 0.77 opacity in a frame that showed
+     no white at all. */
+  z-index: 3;
+}
+
 /* Space report */
 .space-modal {
   width: min(1100px, 94vw);
