@@ -24,6 +24,11 @@ export function useSlidePosition(files: readonly MediaFile[]) {
     // the playable list.
     const indexRef = useRef(index);
     const filesRef = useRef(files);
+    /**
+     * The last list the derive resolved a position for. The safety net below
+     * is for lists set *outside* the derive, and must leave these alone.
+     */
+    const resolvedListRef = useRef<readonly MediaFile[] | null>(null);
     useEffect(() => {
         indexRef.current = index;
         filesRef.current = files;
@@ -36,10 +41,26 @@ export function useSlidePosition(files: readonly MediaFile[]) {
      * Resolving in an effect instead would render the new list against the
      * old index first, and the viewer would see the wrong slide for a frame.
      */
-    const resolveFor = useCallback((list: readonly MediaFile[]) => {
-        const wanted = pending.current;
+    const resolveFor = useCallback((list: readonly MediaFile[], unasked: 'start' | 'stay' = 'start') => {
+        // Nothing asked for means different things for different rebuilds.
+        // A new folder, a re-sort or a filter starts again; a change to the
+        // library's contents — a delete, a trash, a file arriving — stays on
+        // the file showing. The request slot holds one pin, and two removals
+        // landing before the first rebuild ran shared it: the first rebuild
+        // spent it, and the second, finding nothing asked for, went to slide 1.
+        const showing = filesRef.current[indexRef.current]?.path;
+        const wanted = pending.current
+            ?? (unasked === 'stay' && showing ? { kind: 'path' as const, path: showing } : null);
         pending.current = null;
-        return resolvePosition(wanted, list, indexRef.current);
+        const resolved = resolvePosition(wanted, list, indexRef.current);
+        // Current at once, not when this render's effects run. A removal can
+        // land in between — the duplicate review trashes a group one file
+        // after another — and it has to pin its survivor against the list
+        // on screen, not the one before it.
+        resolvedListRef.current = list;
+        filesRef.current = list;
+        indexRef.current = resolved;
+        return resolved;
     }, []);
 
     /** Jump now: navigation, a grid click, a guest's queued slide. */
@@ -79,10 +100,17 @@ export function useSlidePosition(files: readonly MediaFile[]) {
 
     // A safety net for the few places that set the list directly rather than
     // through the derive (a finished shuffle cycle, an explicit history
-    // reset, un-favouriting under the favourites filter). A no-op whenever
-    // `resolveFor` already consumed the request.
+    // reset, un-favouriting under the favourites filter).
+    //
+    // Never for a list the derive made: that one's position is already
+    // resolved, and a request pending now was made after it, for the next
+    // derive. Taking it here — two removals a few milliseconds apart, the
+    // second landing before the first render's effects ran — spent the
+    // second removal's pin on the first removal's list, and the second
+    // derive, finding nothing asked for, went to slide 1.
     useEffect(() => {
         if (files.length === 0 || pending.current === null) return;
+        if (files === resolvedListRef.current) return;
         setIndex(resolvePosition(pending.current, files, indexRef.current));
         pending.current = null;
     }, [files]);

@@ -1,4 +1,4 @@
-import { FiActivity, FiSettings, FiLayers } from 'react-icons/fi';
+import { FiActivity, FiSettings, FiLayers, FiPieChart } from 'react-icons/fi';
 
 interface IntroScreenProps {
     isLoading: boolean;
@@ -9,9 +9,10 @@ interface IntroScreenProps {
     onOpenSettings: () => void;
     onFindDuplicates: () => void;
     onScanHealth: () => void;
+    onSpaceReport: () => void;
 }
 
-export function IntroScreen({ isLoading, onOpenDirectory, lastDirName, onResume, onOpenSettings, onFindDuplicates, onScanHealth }: IntroScreenProps) {
+export function IntroScreen({ isLoading, onOpenDirectory, lastDirName, onResume, onOpenSettings, onFindDuplicates, onScanHealth, onSpaceReport }: IntroScreenProps) {
     return (
         <div className="intro-container">
             <div className="crt-overlay" />
@@ -41,6 +42,10 @@ export function IntroScreen({ isLoading, onOpenDirectory, lastDirName, onResume,
 
                 <button className="retro-button intro-action-button" onClick={onScanHealth} disabled={isLoading}>
                     <FiActivity /> LIBRARY HEALTH
+                </button>
+
+                <button className="retro-button intro-action-button" onClick={onSpaceReport} disabled={isLoading}>
+                    <FiPieChart /> SPACE REPORT
                 </button>
             </div>
 

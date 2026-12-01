@@ -102,7 +102,7 @@ const QUARANTINE_MANIFEST = '.manifest.json';
  * `SUPPORTED_EXTENSIONS` by hand — `.mov` and `.mkv` moved out of this list
  * when they were shown to play, and a format can only ever be in one of them.
  */
-const UNSUPPORTED_MEDIA_EXTENSIONS = new Set([
+export const UNSUPPORTED_MEDIA_EXTENSIONS = new Set([
     '.avif', '.jfif', '.jxl', '.svg', '.tif', '.tiff',
     '.3gp', '.avi', '.m2ts', '.m4v', '.mts', '.wmv',
     '.cr2', '.cr3', '.dng', '.nef', '.orf', '.raf', '.raw', '.rw2',

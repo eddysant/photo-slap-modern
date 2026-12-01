@@ -12,9 +12,11 @@ describe('landing page actions', () => {
             onOpenSettings={() => {}}
             onFindDuplicates={() => {}}
             onScanHealth={() => {}}
+            onSpaceReport={() => {}}
         />);
-        expect((html.match(/intro-action-button/g) ?? [])).toHaveLength(4);
+        expect((html.match(/intro-action-button/g) ?? [])).toHaveLength(5);
         expect(html).toContain('OPEN FOLDER');
         expect(html).toContain('LIBRARY HEALTH');
+        expect(html).toContain('SPACE REPORT');
     });
 });

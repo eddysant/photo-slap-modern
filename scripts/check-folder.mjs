@@ -22,7 +22,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { guardUserData } from './userDataGuard.mjs';
+import { isolatedUserData } from './testUserData.mjs';
 
 const PORT = 9351;
 const PROJECT_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -94,9 +94,10 @@ function connect(page) {
     });
 }
 
-const cfg = path.join(os.homedir(), 'Library/Application Support/photo-slap/config.json');
-// On disk until restored, so a run that dies cannot lose them (userDataGuard.mjs).
-const userData = guardUserData(path.dirname(cfg), ['config.json', 'deep-verify.json', 'date-taken.json', 'phash-cache.json']);
+// A settings folder of this run's own (testUserData.mjs): the user's real
+// settings and caches are never touched, and their own photo-slap can stay
+// open — the single-instance lock lives in the settings folder too.
+const userData = isolatedUserData('folder');
 
 const before = await fs.readdir(TARGET);
 const mediaExt = /\.(jpg|jpeg|png|gif|webp|bmp|heic|heif|mp4|mov|webm|mkv|ogg)$/i;
@@ -126,6 +127,7 @@ const env = {
     PHOTO_SLAP_DIR: TARGET,
     PHOTO_SLAP_DEBUG_PORT: String(PORT),
     PHOTO_SLAP_UNOBTRUSIVE: '1',
+    ...userData.env,
 };
 
 let child = null, cdp = null, appLog = '';

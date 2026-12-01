@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { FiActivity, FiFolder, FiLayers, FiX } from 'react-icons/fi';
+import { FiActivity, FiFolder, FiLayers, FiPieChart, FiX } from 'react-icons/fi';
 import { SETTINGS_PRESETS, type SettingsPresetName } from '../settingsPresets';
 import type { MetadataStorage } from '../hooks/useLibraryMeta';
 import {
@@ -68,6 +68,7 @@ interface SettingsMenuProps {
     onShowInFinder: () => void;
     onFindDuplicates: () => void;
     onScanHealth: () => void;
+    onSpaceReport: () => void;
 }
 
 const Toggle = ({ checked, onChange, children }: { checked: boolean; onChange: () => void; children: React.ReactNode }) => (
@@ -221,6 +222,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
                             {props.hasFiles && <button className="retro-button compact" onClick={props.onShowInFinder}><FiFolder /> Show in Finder</button>}
                             <button className="retro-button compact" onClick={props.onFindDuplicates}><FiLayers /> Find Duplicates</button>
                             <button className="retro-button compact" onClick={props.onScanHealth}><FiActivity /> Library Health</button>
+                            <button className="retro-button compact" onClick={props.onSpaceReport}><FiPieChart /> Space Report</button>
                         </div>
                     </section>
                 </motion.aside>

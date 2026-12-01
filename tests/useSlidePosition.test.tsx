@@ -134,6 +134,59 @@ describe('useSlidePosition', () => {
     });
 
     /**
+     * Two removals in quick succession — the duplicate review trashing a
+     * group one file after another. The second removal pins its survivor
+     * after the first derive has set its list but before React has run that
+     * render's effects. The safety net then saw "a new list and a pending
+     * pin", used the second removal's pin up on the first removal's list, and
+     * the second derive found nothing pinned and went to slide 1. A list the
+     * derive resolved needs no safety net; the pin is the next derive's.
+     */
+    it('leaves a pin made between a derive and its effects for the next derive', () => {
+        const all = ['a', 'b', 'c', 'd', 'e', 'f'].map(n => file(`${n}.jpg`));
+        const { result, rerender } = mount(all);
+        act(() => { result.current.goTo(3); }); // on d.jpg
+
+        // First removal, of a.jpg: the derive resolves its list...
+        const afterFirst = all.filter(f => f.name !== 'a.jpg');
+        let first = -1;
+        act(() => {
+            result.current.pinPath('/lib/d.jpg');
+            first = result.current.resolveFor(afterFirst);
+            result.current.goTo(first);
+            // ...and the second removal, of b.jpg, lands before the effects.
+            result.current.pinSurvivorOf(['/lib/b.jpg']);
+        });
+        rerender({ f: afterFirst });
+        expect(first).toBe(2);
+
+        // The second derive must still find its pin.
+        const afterSecond = afterFirst.filter(f => f.name !== 'b.jpg');
+        let second = -1;
+        act(() => { second = result.current.resolveFor(afterSecond); });
+        expect(afterSecond[second]?.name).toBe('d.jpg');
+    });
+
+    /**
+     * And the removal in between sees the list the derive just made, not the
+     * one before it: the mirror is updated by an effect, which had not run.
+     */
+    it('pins against the list the derive just resolved, before its effects run', () => {
+        const all = ['a', 'b', 'c', 'd'].map(n => file(`${n}.jpg`));
+        const { result } = mount(all);
+        const reordered = [all[3], all[2], all[1], all[0]]; // a re-sort: d c b a
+        act(() => {
+            result.current.pinIndex(1);                        // land on c.jpg
+            result.current.goTo(result.current.resolveFor(reordered));
+            result.current.pinSurvivorOf(['/lib/c.jpg']);      // delete it at once
+        });
+        let next = -1;
+        act(() => { next = result.current.resolveFor(reordered.filter(f => f.name !== 'c.jpg')); });
+        // c's survivor in the list on screen (d c b a) is b, not d.
+        expect(reordered.filter(f => f.name !== 'c.jpg')[next]?.name).toBe('b.jpg');
+    });
+
+    /**
      * The derive calls these back to back in one batch; the mirror the hook
      * keeps must already be current by then or the clamp above reads a stale
      * position.

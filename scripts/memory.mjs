@@ -18,7 +18,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { guardUserData } from './userDataGuard.mjs';
+import { isolatedUserData } from './testUserData.mjs';
 import sharp from 'sharp';
 
 const PORT = 9334;
@@ -43,13 +43,6 @@ if (!['jpeg', 'heic'].includes(PHOTO_FORMAT)) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const mb = bytes => Math.round(bytes / 1024 / 1024);
-
-const configPath = () => {
-    const home = os.homedir();
-    if (process.platform === 'darwin') return path.join(home, 'Library/Application Support/photo-slap/config.json');
-    if (process.platform === 'win32') return path.join(process.env.APPDATA ?? home, 'photo-slap/config.json');
-    return path.join(home, '.config/photo-slap/config.json');
-};
 
 const args = process.argv.slice(2);
 const appArg = args[args.indexOf('--app') + 1];
@@ -163,10 +156,11 @@ function footprint(rootPid) {
 // ---------- main ----------
 const fixture = await makeFixture();
 
-const cfg = configPath();
-// On disk until restored, so a run that dies cannot lose it (userDataGuard.mjs).
-const userData = guardUserData(path.dirname(cfg), ['config.json']);
-await fs.mkdir(path.dirname(cfg), { recursive: true });
+// A settings folder of this run's own (testUserData.mjs): the user's real
+// settings and caches are never touched, and their own photo-slap can stay
+// open — the single-instance lock lives in the settings folder too.
+const userData = isolatedUserData('memory');
+const cfg = userData.cfg;
 await fs.writeFile(cfg, JSON.stringify({
     transitionStyle: 'fade', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
     isKenBurns: false, isExifEnabled: false, isSmart: false, slideDuration: 3000,
@@ -177,7 +171,7 @@ await fs.writeFile(cfg, JSON.stringify({
 await fs.rm(path.join(path.dirname(cfg), 'image-cache'), { recursive: true, force: true }).catch(() => { });
 
 const child = spawn(binary, [fixture], {
-    env: { ...process.env, PHOTO_SLAP_DEBUG_PORT: String(PORT) },
+    env: { ...process.env, PHOTO_SLAP_DEBUG_PORT: String(PORT), ...userData.env },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
 });

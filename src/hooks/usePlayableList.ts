@@ -100,6 +100,7 @@ export function usePlayableList({
         sort: string,
         dates: Record<string, number> | null,
         shuffleKey: string,
+        unasked: 'start' | 'stay',
     ) => {
         const sorted = sortPlayable(unfiltered, currentFilter, sort, dates);
 
@@ -136,10 +137,19 @@ export function usePlayableList({
         setFiles(sorted);
         // Same batch as the list, so the viewer never sees the new list
         // against the old index.
-        goTo(resolveFor(sorted));
+        goTo(resolveFor(sorted, unasked));
     }, [viewedIn, orderIn, seedFor, setProgress, setViewed, rememberOrder, resolveFor, goTo]);
 
     const shuffleReady = shuffle.ready;
+
+    /**
+     * What the list was last derived under, apart from its contents. A
+     * rebuild under the same settings is a change to the library — a delete,
+     * a trash, a file arriving — and keeps the viewer where it is even when
+     * no one pinned anything. Only a new folder, sort, filter or shuffle
+     * starts at the beginning by default.
+     */
+    const derivedUnderRef = useRef<string | null>(null);
 
     useEffect(() => {
         if (allFiles.length === 0) {
@@ -165,7 +175,11 @@ export function usePlayableList({
             }
             const dates = needsDateLookup(sortOrder, isShuffle) ? await ensureDates(allFiles) : null;
             const shuffleKey = makeShuffleHistoryKey(currentDirs, mediaFilter);
-            if (!cancelled) applyFiltersAndSort(source, mediaFilter, isShuffle, sortOrder, dates, shuffleKey);
+            if (cancelled) return;
+            const settings = JSON.stringify([currentDirs, mediaFilter, isShuffle, sortOrder, favoritesOnly, tagFilter]);
+            const unasked = derivedUnderRef.current === settings ? 'stay' : 'start';
+            derivedUnderRef.current = settings;
+            applyFiltersAndSort(source, mediaFilter, isShuffle, sortOrder, dates, shuffleKey, unasked);
         })();
         return () => { cancelled = true; };
     }, [

@@ -15,7 +15,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { guardUserData } from './userDataGuard.mjs';
+import { isolatedUserData } from './testUserData.mjs';
 import sharp from 'sharp';
 
 const PORT = 9333;
@@ -25,13 +25,6 @@ const PROJECT_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..
 const HEIC_SAMPLE_URL = 'https://nokiatech.github.io/heif/content/images/autumn_1440x960.heic';
 const HEIC_W = 1440;
 const HEIC_H = 960;
-
-const configPath = () => {
-    const home = os.homedir();
-    if (process.platform === 'darwin') return path.join(home, 'Library/Application Support/photo-slap/config.json');
-    if (process.platform === 'win32') return path.join(process.env.APPDATA ?? home, 'photo-slap/config.json');
-    return path.join(home, '.config/photo-slap/config.json');
-};
 
 let failures = 0;
 const check = (name, cond, detail = '') => {
@@ -182,13 +175,11 @@ function connect(page) {
 const { dir: fixture, heicPath, hasVideos } = await makeFixture();
 const fixtureCount = (await fs.readdir(fixture)).length;
 
-// Back up user settings, seed the star wipe
-const cfg = configPath();
-// The settings and the three caches beside them — the deep scan's resume
-// cache, the date-taken cache and the perceptual-hash cache — are this
-// run's to overwrite and the user's to get back. The backup is on disk until
-// restored, so a run that dies cannot lose them (userDataGuard.mjs).
-const userData = guardUserData(path.dirname(cfg), ['config.json', 'deep-verify.json', 'date-taken.json', 'phash-cache.json']);
+// A settings folder of this run's own (testUserData.mjs): the user's real
+// settings and caches are never touched, and their own photo-slap can stay
+// open — the single-instance lock lives in the settings folder too.
+const userData = isolatedUserData('e2e');
+const cfg = userData.cfg;
 await fs.mkdir(path.dirname(cfg), { recursive: true });
 /**
  * A quick-move target inside the library, which is where they usually are.
@@ -223,6 +214,7 @@ function launchApp(dir) {
             PHOTO_SLAP_DIR: dir,
             PHOTO_SLAP_DEBUG_PORT: String(PORT),
             PHOTO_SLAP_UNOBTRUSIVE: '1',
+            ...userData.env,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
@@ -289,6 +281,7 @@ let sidecarFixture = null;
 let deepFixture = null;
 let trashFailFixture = null;
 let exactFixture = null;
+let placeFixture = null;
 try {
     const page = await waitForPage();
     cdp = await connect(page);
@@ -1508,6 +1501,97 @@ try {
         `${stillThere.length} files, counter ${refused.after.pos}`);
 
 
+    console.log('deleting keeps your place, all the way through');
+    cdp.close();
+    cdp = null;
+    await shutdownApp(child);
+    // Six different photos and four identical copies of a seventh, under
+    // shuffle. The duplicate review trashes a group one file after another,
+    // a few milliseconds apart — and a second removal landing before the
+    // first one's rebuild had run its effects lost its pin and threw the
+    // show back to slide 1. A single Backspace never had that timing, which
+    // is why nothing caught it; and the old check read the position once,
+    // 1.5s in, long before the file reached the Trash.
+    placeFixture = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-place-'));
+    const placeJpeg = hue => sharp(Buffer.from(`<svg width="320" height="240" xmlns="http://www.w3.org/2000/svg"><rect width="320" height="240" fill="hsl(${hue} 70% 50%)"/></svg>`)).jpeg().toBuffer();
+    for (let i = 1; i <= 6; i++) await fs.writeFile(path.join(placeFixture, `u${i}.jpg`), await placeJpeg(i * 50));
+    const copy = await placeJpeg(333);
+    for (let i = 1; i <= 4; i++) await fs.writeFile(path.join(placeFixture, `dup${i}.jpg`), copy);
+    await fs.writeFile(cfg, JSON.stringify({
+        transitionStyle: 'fade', isShuffle: true, mediaFilter: 'both', sortOrder: 'name',
+        isKenBurns: false, isExifEnabled: false, isSmart: false, slideDuration: 600000,
+        remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: false,
+    }));
+    child = launchApp(placeFixture);
+    cdp = await attach();
+    let placeShow = '';
+    for (let i = 0; i < 40; i++) {
+        placeShow = await cdp.evaluate(`document.querySelector('.file-info')?.textContent ?? ''`);
+        if (placeShow.includes('/ 10')) break;
+        await sleep(500);
+    }
+    check('relaunched into a shuffled library with a group of copies', placeShow.includes('/ 10'), placeShow);
+
+    const kept = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const btnByText = txt => [...document.querySelectorAll('button')]
+            .find(b => b.textContent.toUpperCase().includes(txt.toUpperCase()));
+        const pos = () => (document.querySelector('.file-info')?.textContent ?? '').trim().split(/\\s+/).slice(0, 3).join(' ');
+        const name = () => document.querySelector('.title-bar')?.textContent ?? '';
+        const press = k => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+        await sleep(1200);
+        // Somewhere other than slide 1, on a photo the review will not touch.
+        for (let i = 0; i < 12 && (pos().startsWith('1 /') || pos().startsWith('2 /') || name().startsWith('dup')); i++) {
+            press('ArrowRight');
+            await sleep(700);
+        }
+        const before = { pos: pos(), name: name() };
+        document.querySelector('button[title="Settings"]').click();
+        await sleep(500);
+        btnByText('FIND DUPLICATES').click();
+        await sleep(300);
+        btnByText('START SCAN').click();
+        for (let i = 0; i < 80 && !document.querySelector('.step-exact, .step-done'); i++) await sleep(250);
+        btnByText('Review one by one')?.click();
+        for (let i = 0; i < 40 && !document.querySelector('.dedupe-tile-best'); i++) await sleep(100);
+        await sleep(300);
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        for (let i = 0; i < 40 && !document.querySelector('.step-done'); i++) await sleep(150);
+        btnByText('CLOSE')?.click();
+        await sleep(800);
+        return JSON.stringify({ before, after: { pos: pos(), name: name() } });
+    })()`).then(JSON.parse);
+    check('the review trashed three copies, one after another', kept.after.pos.endsWith('/ 7'), JSON.stringify(kept));
+    check('and the photo on screen stayed on screen — not slide 1',
+        kept.before.name.startsWith('u') && kept.after.name === kept.before.name, JSON.stringify(kept));
+
+    // Backspace, then watch: through the undo window, the moment the file
+    // reaches the Trash, and the folder watcher noticing — not one look at 1.5s.
+    const watched = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const pos = () => (document.querySelector('.file-info')?.textContent ?? '').trim().split(/\\s+/).slice(0, 3).join(' ');
+        const name = () => document.querySelector('.title-bar')?.textContent ?? '';
+        const deleted = name();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
+        await sleep(1000);
+        const landed = { pos: pos(), name: name() };
+        const seen = [];
+        for (let i = 0; i < 22; i++) {
+            await sleep(500);
+            const now = pos() + ' ' + name();
+            if (seen[seen.length - 1] !== now) seen.push(now);
+        }
+        return JSON.stringify({ deleted, landed, seen });
+    })()`).then(JSON.parse);
+    const placeLeft = (await fs.readdir(placeFixture)).filter(n => n.endsWith('.jpg'));
+    check('a delete moves to the next photo, not slide 1',
+        watched.landed.pos.endsWith('/ 6') && !watched.landed.pos.startsWith('1 /') && watched.landed.name !== watched.deleted,
+        JSON.stringify(watched.landed));
+    check('and stays there through the undo window, the trash and the folder watcher',
+        watched.seen.length === 1 && watched.seen[0] === `${watched.landed.pos} ${watched.landed.name}`,
+        JSON.stringify(watched.seen));
+    check('the deleted photo really did reach the Trash', !placeLeft.includes(watched.deleted), JSON.stringify(placeLeft));
+
     console.log('clearing exact duplicates in one step');
     cdp.close();
     cdp = null;
@@ -1530,6 +1614,10 @@ try {
     await fs.writeFile(ex('Inbox', 'p2 (1).jpg'), p2);
     await fs.writeFile(ex('u.jpg'), await exactJpeg(270));
     await fs.symlink('Photos', ex('Alias'));
+    // Not media and not visible: the space report counts both, apart.
+    await fs.writeFile(ex('notes.txt'), Buffer.alloc(1000));
+    await fs.mkdir(ex('.cache'));
+    await fs.writeFile(ex('.cache', 'blob.bin'), Buffer.alloc(2000));
     await fs.link(ex('Photos', 'p2.jpg'), ex('Backup', 'hard.jpg'));
     await fs.writeFile(cfg, JSON.stringify({
         transitionStyle: 'fade', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
@@ -1628,6 +1716,54 @@ try {
         JSON.stringify(cleared));
     check('the slideshow dropped the trashed copies', cleared.after.endsWith('/ 5'), cleared.after);
 
+    console.log('space report');
+    const space = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const btnByText = txt => [...document.querySelectorAll('button')]
+            .find(b => b.textContent.toUpperCase().includes(txt.toUpperCase()));
+        document.querySelector('button[title="Settings"]').click();
+        await sleep(500);
+        btnByText('Space Report')?.click();
+        for (let i = 0; i < 60 && !document.querySelector('.space-report'); i++) await sleep(250);
+        const heading = document.querySelector('.space-section h4')?.textContent ?? '';
+        const legend = [...document.querySelectorAll('.space-legend-item')].map(e => e.textContent.trim());
+        const folders = [...document.querySelectorAll('.space-row-head .space-row-name')].map(e => e.textContent);
+        const largest = [...document.querySelectorAll('.space-file-row')].map(e => e.getAttribute('title'));
+        const drive = document.querySelector('.space-volume-text')?.textContent ?? '';
+        // Backspace trashes the slide on screen; behind this window it must not.
+        const before = document.querySelector('.file-info')?.textContent ?? '';
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
+        await sleep(800);
+        const afterKey = document.querySelector('.file-info')?.textContent ?? '';
+        // Play the largest photo, and land on it.
+        const row = [...document.querySelectorAll('.space-file-row')].find(r => r.querySelector('.space-play'));
+        const wanted = row?.getAttribute('title')?.split('/').pop() ?? '';
+        row?.querySelector('.space-play')?.click();
+        await sleep(1500);
+        return JSON.stringify({
+            heading, legend, folders, largest, drive, before, afterKey, wanted,
+            open: !!document.querySelector('.space-report'),
+            onScreen: document.querySelector('.title-bar')?.textContent ?? '',
+        });
+    })()`).then(JSON.parse);
+    // Left on disk: Photos/p1.jpg, Photos/p2.jpg (and its hard link, one file),
+    // Inbox/p2 (1).jpg, u.jpg, notes.txt and .cache/blob.bin. Alias/ is a
+    // symlink to Photos/ and counts for nothing.
+    check('the report counts every file once, through the links', /^6 files/.test(space.heading), space.heading);
+    check('it splits photos from everything else, and hidden files apart',
+        space.legend.some(l => /^Photos .*4 files$/.test(l)) && space.legend.some(l => /^Other files .*1 file$/.test(l))
+            && space.legend.some(l => /^Hidden .*1 file$/.test(l)),
+        JSON.stringify(space.legend));
+    check('it adds up by folder', ['Photos', 'Inbox'].every(f => space.folders.includes(f)) && !space.folders.includes('Alias'),
+        JSON.stringify(space.folders));
+    check('the largest files never list a path through the symlink',
+        space.largest.length === 5 && !space.largest.some(p => p.includes('/Alias/')), JSON.stringify(space.largest));
+    check('it says how full the drive is', /free of .* on this drive/.test(space.drive), space.drive);
+    check('a key pressed in the report never reaches the slideshow', space.before === space.afterKey,
+        `${space.before} -> ${space.afterKey}`);
+    check('Play closes the report and shows that file', !space.open && space.onScreen === space.wanted,
+        `wanted ${space.wanted}, showing ${space.onScreen}, report open: ${space.open}`);
+
 } catch (e) {
     failures++;
     console.error('✗ E2E aborted:', e.message);
@@ -1644,6 +1780,7 @@ try {
     if (sidecarFixture) await fs.rm(sidecarFixture, { recursive: true, force: true });
     if (deepFixture) await fs.rm(deepFixture, { recursive: true, force: true });
     if (exactFixture) await fs.rm(exactFixture, { recursive: true, force: true });
+    if (placeFixture) await fs.rm(placeFixture, { recursive: true, force: true });
     if (trashFailFixture) {
         // Put the permissions back or the cleanup cannot remove it either.
         await fs.chmod(trashFailFixture, 0o700).catch(() => {});

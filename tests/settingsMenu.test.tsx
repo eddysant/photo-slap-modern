@@ -23,7 +23,7 @@ const render = (overrides: Partial<Props> = {}) => {
         favoritesOnly: false, onToggleFavoritesOnly: noop, tagFilter: '', onTagFilterChange: noop, tagNames: [],
         cullingMode: false, onToggleCullingMode: noop,
         metadataStorage: 'sidecar', onMetadataStorageChange: noop,
-        onApplyPreset: noop, onShowInFinder: noop, onFindDuplicates: noop, onScanHealth: noop,
+        onApplyPreset: noop, onShowInFinder: noop, onFindDuplicates: noop, onScanHealth: noop, onSpaceReport: () => {},
     };
     return renderToStaticMarkup(<SettingsMenu {...props} {...overrides} />);
 };

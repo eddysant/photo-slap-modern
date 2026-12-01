@@ -22,7 +22,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { guardUserData } from './userDataGuard.mjs';
+import { isolatedUserData } from './testUserData.mjs';
 import sharp from 'sharp';
 
 const PORT = 9346;
@@ -124,25 +124,19 @@ let child = null;
 let cdp = null;
 
 /**
- * The app's own settings, put back afterwards.
+ * The app's own settings — on a folder of this run's own.
  *
  * This launches the real app against a temp fixture, and the app records
  * where it has been: `lastDirs` and a `resumePositions` entry per library.
- * Without this the file filled up with fixture paths that stopped existing
- * when the run finished — and the intro screen's Resume button then offered
- * one of them. `test:e2e` has always restored the config; it restored
- * whatever it found, which by then included everything this script had left.
- * A check the user did not start should leave nothing behind.
+ * Run against the user's settings, that filled them with fixture paths that
+ * stopped existing when the run finished, and the intro screen's Resume
+ * button then offered one of them. A check the user did not start should
+ * leave nothing behind, and the surest way is never to touch their folder.
  */
-const configPath = () => {
-    const home = os.homedir();
-    if (process.platform === 'darwin') return path.join(home, 'Library/Application Support/photo-slap/config.json');
-    if (process.platform === 'win32') return path.join(process.env.APPDATA ?? home, 'photo-slap/config.json');
-    return path.join(home, '.config/photo-slap/config.json');
-};
-const cfg = configPath();
-// On disk until restored, so a run that dies cannot lose them (userDataGuard.mjs).
-const userData = guardUserData(path.dirname(cfg), ['config.json', 'deep-verify.json', 'date-taken.json', 'phash-cache.json']);
+// A settings folder of this run's own (testUserData.mjs): the user's real
+// settings and caches are never touched, and their own photo-slap can stay
+// open — the single-instance lock lives in the settings folder too.
+const userData = isolatedUserData('smoke');
 
 // VITE_DEV_SERVER_URL must not leak in: its presence is what selects the dev
 // server and the relaxed CSP, which would make this test meaningless.
@@ -152,6 +146,7 @@ const env = {
     PHOTO_SLAP_DEBUG_PORT: String(PORT),
     // Don't steal the screen or the keyboard from whoever is working.
     PHOTO_SLAP_UNOBTRUSIVE: '1',
+    ...userData.env,
 };
 delete env.VITE_DEV_SERVER_URL;
 

@@ -253,6 +253,53 @@ describe('the slide position', () => {
         expect(hook.result.current.list.position.index).toBe(2);
     });
 
+    /**
+     * Two removals that reach the derive one at a time, with one pin between
+     * them: the duplicate review trashing a group a file after another, each
+     * landing before the last one's derive ran. The pending request is a
+     * single slot, so the first derive spends it and the second finds nothing
+     * asked for — which used to mean slide 1. A change to the library's
+     * contents never means "start again".
+     */
+    it('keeps its place across a removal that arrives with nothing pinned', async () => {
+        const hook = await mount();
+        await waitFor(() => expect(names(hook)).toHaveLength(4));
+        // On d.jpg, so that slide 1 — c.jpg once a and b are gone — is visibly wrong.
+        act(() => { hook.result.current.list.position.goTo(3); });
+        act(() => { hook.result.current.list.position.pinSurvivorOf(['/lib/a.jpg']); });
+        hook.rerender({ allFiles: four.filter(f => f.name !== 'a.jpg') });
+        await waitFor(() => expect(names(hook)).toHaveLength(3));
+        hook.rerender({ allFiles: four.filter(f => f.name !== 'a.jpg' && f.name !== 'b.jpg') });
+        await waitFor(() => expect(names(hook)).toEqual(['c.jpg', 'd.jpg']));
+        const { files, position } = hook.result.current.list;
+        expect(files[position.index]?.name).toBe('d.jpg');
+    });
+
+    it('does the same under shuffle', async () => {
+        const many = Array.from({ length: 12 }, (_, i) => file(`p${String(i).padStart(2, '0')}.jpg`));
+        const hook = await mount({ allFiles: many, isShuffle: true });
+        await waitFor(() => expect(names(hook)).toHaveLength(12));
+        act(() => { hook.result.current.list.position.goTo(6); });
+        const watching = hook.result.current.list.files[6].name;
+        const others = hook.result.current.list.files.filter(f => f.name !== watching).slice(0, 3).map(f => f.path);
+        act(() => { hook.result.current.list.position.pinSurvivorOf([others[0]]); });
+        hook.rerender({ allFiles: many.filter(f => f.path !== others[0]), isShuffle: true });
+        await waitFor(() => expect(names(hook)).toHaveLength(11));
+        hook.rerender({ allFiles: many.filter(f => !others.includes(f.path)), isShuffle: true });
+        await waitFor(() => expect(names(hook)).toHaveLength(9));
+        const { files, position } = hook.result.current.list;
+        expect(files[position.index]?.name).toBe(watching);
+    });
+
+    it('still starts a re-sort at the beginning', async () => {
+        const hook = await mount();
+        await waitFor(() => expect(names(hook)).toHaveLength(4));
+        act(() => { hook.result.current.list.position.goTo(2); });
+        hook.rerender({ sortOrder: 'date-desc' });
+        await waitFor(() => expect(getDates).toHaveBeenCalled());
+        await waitFor(() => expect(hook.result.current.list.position.index).toBe(0));
+    });
+
     it('starts a new folder at the beginning', async () => {
         const hook = await mount();
         act(() => { hook.result.current.list.position.goTo(3); });

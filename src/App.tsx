@@ -7,6 +7,7 @@ import { FrameOverlay } from './components/FrameOverlay'
 import { GridView } from './components/GridView'
 import { IntroScreen } from './components/IntroScreen'
 import { LibraryHealthModal } from './components/LibraryHealthModal'
+import { SpaceReportModal } from './components/SpaceReportModal'
 import { TagEditor } from './components/TagEditor'
 import { SettingsMenu, MediaFilter, ControlsPosition, SortOrder } from './components/SettingsMenu'
 import { ShortcutsOverlay } from './components/ShortcutsOverlay'
@@ -59,6 +60,8 @@ function App() {
   const [isHealthOpen, setIsHealthOpen] = useState(false)
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false)
   const [healthRoots, setHealthRoots] = useState<string[]>([])
+  const [isSpaceOpen, setIsSpaceOpen] = useState(false)
+  const [spaceRoots, setSpaceRoots] = useState<string[]>([])
 
   const [healthReport, setHealthReport] = useState<LibraryHealthReport | null>(null)
   // Session-only view filters (not persisted — a hidden filter across
@@ -357,6 +360,20 @@ function App() {
     setIsSettingsOpen(false);
     setIsGridOpen(false);
     setIsHealthOpen(true);
+  }, [currentDirs]);
+
+  /** Same folder rule as the health scan: the open library, or one picked now. */
+  const openSpaceReport = useCallback(async () => {
+    let roots = currentDirs;
+    if (roots.length === 0) {
+      const picked = await window.api.pickDirectory();
+      if (!picked) return;
+      roots = [picked];
+    }
+    setSpaceRoots(roots);
+    setIsSettingsOpen(false);
+    setIsGridOpen(false);
+    setIsSpaceOpen(true);
   }, [currentDirs]);
 
   /**
@@ -984,6 +1001,7 @@ function App() {
           setIsDedupeOpen(true);
         }}
         onScanHealth={openHealthScan}
+        onSpaceReport={openSpaceReport}
       />
 
       {currentFile === null ? (
@@ -997,6 +1015,7 @@ function App() {
             onOpenSettings={() => setIsSettingsOpen(true)}
             onFindDuplicates={() => setIsDedupeOpen(true)}
             onScanHealth={openHealthScan}
+            onSpaceReport={openSpaceReport}
           />
         </>
       ) : (
@@ -1272,6 +1291,19 @@ function App() {
         onClose={() => setIsDedupeOpen(false)}
         rootPaths={currentDirs}
         onFilesDeleted={handleFilesDeleted}
+      />
+
+      <SpaceReportModal
+        isOpen={isSpaceOpen}
+        roots={spaceRoots}
+        onClose={() => setIsSpaceOpen(false)}
+        onPlay={(path) => {
+          const i = files.findIndex(f => f.path === path);
+          if (i < 0) return false;
+          setIsSpaceOpen(false);
+          jumpTo(i, currentIndex);
+          return true;
+        }}
       />
 
       <LibraryHealthModal

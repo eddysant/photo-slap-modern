@@ -51,6 +51,21 @@ interface LibraryHealthIssue {
     detail: string;
 }
 
+/** Where a library's space goes (electron/spaceReport.ts). */
+interface SpaceTally { files: number; bytes: number }
+type SpaceKind = 'photo' | 'video' | 'other';
+interface SpaceReport {
+    roots: string[];
+    total: SpaceTally;
+    kinds: Record<SpaceKind, SpaceTally>;
+    hidden: SpaceTally;
+    folders: { folder: string; files: number; bytes: number; photoBytes: number; videoBytes: number }[];
+    extensions: { ext: string; kind: SpaceKind; files: number; bytes: number }[];
+    largest: { path: string; size: number; kind: SpaceKind }[];
+    volumes: { root: string; total: number; free: number }[];
+    unreadable: number;
+}
+
 interface LibraryHealthReport {
     roots: string[];
     scannedFiles: number;
@@ -128,6 +143,7 @@ interface Window {
         putCachedHashes: (entries: { path: string; stamp: string; hash: string }[]) => Promise<number>;
         getFileInfo: (paths: string[]) => Promise<Record<string, { size: number; mtimeMs: number }>>;
         getFileDimensions: (paths: string[]) => Promise<Record<string, { w: number; h: number }>>;
+        spaceReport: (roots: string[]) => Promise<SpaceReport>;
         on: (channel: string, listener: (event: any, ...args: any[]) => void) => () => void;
     }
 }

@@ -11,6 +11,7 @@ import { scanDirectory } from './fileScanner'
 import { EXIF_HEAD_BYTES, shouldReadWholeFile } from './exifRead'
 import { DirectoryWatcher } from './dirWatcher'
 import { findExactDuplicates, scanFiles } from './dedupe'
+import { scanSpace } from './spaceReport'
 import { loadLibraryMeta, saveLibraryMeta, removeOrphanedLibraryMeta, LibraryMeta } from './libraryMeta'
 import {
   scanLibraryHealth, quarantineCorruptFiles, healthReportToCsv, LibraryHealthReport,
@@ -50,6 +51,18 @@ if (process.platform === 'darwin') {
 }
 
 // Store init
+// --------- Test isolation ---------
+// A test run gets a settings folder of its own (PHOTO_SLAP_USER_DATA), set
+// before anything reads userData or takes the single-instance lock — the
+// lock lives in that folder too. A run then cannot touch the user's
+// settings and caches, and cannot hand its fixture to a photo-slap the user
+// already has open. The scripts used to borrow the real folder and restore
+// it afterwards, and a run killed before restoring left its seed in place:
+// the user's app then ran on the test's settings without anyone choosing them.
+if (process.env.PHOTO_SLAP_USER_DATA) {
+  app.setPath('userData', process.env.PHOTO_SLAP_USER_DATA);
+}
+
 const store = new Store();
 
 // --------- media:// protocol ---------
@@ -1037,6 +1050,13 @@ ipcMain.handle('quarantine:export', async (_event, roots: string[]) => {
   if (result.canceled || !result.filePath) return null;
   await fs.writeFile(result.filePath, quarantineEntriesToCsv(entries), 'utf8');
   return result.filePath;
+});
+
+// --------- Space report: where a library's space goes ---------
+// Every file under the roots, media or not, one stat each (spaceReport.ts).
+// The roots go through the allowlist like every other path from the renderer.
+ipcMain.handle('library:space', async (_event, roots: string[]) => {
+  return await scanSpace(assertAllowedPaths(roots));
 });
 
 // Basic file stats for the dedupe compare cards
