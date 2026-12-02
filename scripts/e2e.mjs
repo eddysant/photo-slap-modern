@@ -32,6 +32,21 @@ const check = (name, cond, detail = '') => {
     if (!cond) failures++;
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/**
+ * Page-side: the smallest font size of any visible element that holds text
+ * of its own, under `root`. The type scale floors at 10px (index.css); this
+ * is the check that the floor holds on screen, not just in the stylesheet.
+ */
+const SMALLEST_TEXT = `(root => {
+    let min = Infinity, what = '';
+    for (const el of root.querySelectorAll('*')) {
+        if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
+        if (el.offsetParent === null) continue;
+        const px = parseFloat(getComputedStyle(el).fontSize);
+        if (px < min) { min = px; what = (el.className || el.tagName) + ': ' + el.textContent.trim().slice(0, 30); }
+    }
+    return { min, what };
+})`;
 
 // ---------- fixture ----------
 async function makeFixture() {
@@ -560,6 +575,40 @@ try {
     // The burn-out layer is on every slide; nothing but the power-off may light it.
     check('the CRT power-on is untouched by the burn-out layer',
         transitionsSeen.crt.samples.flat().every(s => s.flash === 0), `peak ${Math.max(...transitionsSeen.crt.samples.flat().map(s => s.flash))}`);
+
+    console.log('type and title effects');
+    const look = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        // Wait for the panel to be really gone. Reopened while its slide-out
+        // is still running, framer-motion reuses the same panel instead of
+        // mounting a new one, and a once-per-open effect rightly does not
+        // replay — which made this check read one frame and fail.
+        for (let i = 0; i < 40 && document.querySelector('.settings-menu'); i++) await sleep(100);
+        document.querySelector('button[title="Settings"]').click();
+        // The title glitches in once as the panel opens: sample it doing so.
+        const samples = [];
+        for (let i = 0; i < 14; i++) {
+            await sleep(35);
+            const t = document.querySelector('.settings-header > div > span');
+            if (t) samples.push(getComputedStyle(t).transform + ' | ' + getComputedStyle(t).textShadow);
+        }
+        await sleep(600);
+        const title = getComputedStyle(document.querySelector('.settings-header > div > span'));
+        const smallest = (${SMALLEST_TEXT})(document.querySelector('.settings-menu'));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await sleep(500);
+        return JSON.stringify({
+            glitchFrames: new Set(samples).size,
+            settled: { tf: title.transform, font: title.fontFamily, size: title.fontSize, shadow: title.textShadow },
+            smallest,
+        });
+    })()`).then(JSON.parse);
+    check('a window title glitches in as its window opens', look.glitchFrames >= 3, `${look.glitchFrames} distinct frames`);
+    check('and settles into the title screen\'s colour split',
+        look.settled.tf === 'none' && /Silkscreen/.test(look.settled.font) && look.settled.size === '24px'
+            && /255, 0, 76/.test(look.settled.shadow) && /0, 170, 255/.test(look.settled.shadow),
+        JSON.stringify(look.settled));
+    check('no text in the options panel is smaller than 10px', look.smallest.min >= 10, JSON.stringify(look.smallest));
 
     console.log('date sort');
     const sortResult = await cdp.evaluate(`(async () => {
@@ -1461,6 +1510,7 @@ try {
                     before: before.includes('Headers and structure only'),
                     corrupt,
                     note: note.textContent,
+                    smallest: (${SMALLEST_TEXT})(document.querySelector('.health-modal')),
                 });
             }
         }
@@ -1479,6 +1529,8 @@ try {
      * reports the truncated one is the other half: a remembered failure has
      * to reach the report, or a resumed scan would announce a clean library.
      */
+    check('no text in Library Health is smaller than 10px — it was 8px in places',
+        ui !== null && ui.smallest.min >= 10, JSON.stringify(ui?.smallest));
     check('a second deep scan reuses what the first one decoded',
         ui !== null && /already been decoded/.test(ui.note) && ui.corrupt >= 1,
         ui?.note ?? viaUi);

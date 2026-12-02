@@ -24,6 +24,26 @@
 
 :root {
   --font-family: 'Inter', system-ui, -apple-system, sans-serif;
+
+  /*
+   * Two roles, six sizes — the whole type system. Silkscreen (the pixel face)
+   * is for short labels: titles, buttons, section headings, badges, counters,
+   * keys. Inter is for anything read as a sentence, a file name or a path.
+   * Nothing goes below --text-xs: the pixel face at 8px was where the app
+   * stopped being readable.
+   */
+  --font-display: 'Silkscreen', monospace;
+  --font-body: var(--font-family);
+  --text-xs: 0.625rem;   /* 10px  badges, the smallest labels */
+  --text-sm: 0.75rem;    /* 12px  hints, meta, chips, controls */
+  --text-md: 0.875rem;   /* 14px  body text, descriptions */
+  --text-lg: 1rem;       /* 16px  emphasis, modal buttons */
+  --text-xl: 1.25rem;    /* 20px  status headlines */
+  --text-2xl: 1.5rem;    /* 24px  window titles, primary buttons */
+
+  /* The title screen's colour split, shared wherever the app echoes it. */
+  --split-red: #ff004c;
+  --split-blue: #00aaff;
   
   /* Colors - Modern Dark Theme */
   --bg-primary: #0f1115;

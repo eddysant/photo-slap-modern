@@ -108,6 +108,20 @@ Local media is served through a privileged custom scheme (`protocol.handle('medi
 - **Navigation guards**: `will-navigate` and `setWindowOpenHandler` send anything that isn't the app's own page to the real browser via `shell.openExternal` instead of loading it in a privileged renderer. `setPermissionRequestHandler` denies camera/mic/geolocation outright.
 - **Fonts are self-hosted** — Silkscreen (the retro UI face, `@font-face` in `index.html`) *and* Inter (the `body` font, in `src/index.css`). Google Fonts was a launch-time network dependency on an app meant to run offline as a photo frame, and it would have forced two external origins into the CSP. **Both** matter: 1.6.0 self-hosted only Silkscreen and left Inter as a Google `@import`, which the CSP then blocked, so every non-Silkscreen surface silently fell back to `system-ui`. Nothing caught it until `test:smoke` existed. Any new external resource needs either bundling or an explicit CSP entry.
 
+## Look and feel
+
+**Two type roles, six sizes** (tokens in `src/index.css`). Silkscreen (`--font-display`) is for short labels: window titles, buttons, section headings, badges, counters, keys. Inter (`--font-body`) is for anything read as a sentence, a file name or a path. Sizes are `--text-xs` (10px) to `--text-2xl` (24px); nothing goes below 10px. The slideshow's own filename bar, counter and toasts stay in the pixel face as the retro frame around the photo.
+
+- **Why it exists:** the app had thirty font sizes from 0.48rem to 6rem and the pixel face declared forty-one times, so the same kind of thing came out differently in every window — the Library Health panel set file paths in 8px pixel capitals, and the duplicate grid turned `photo-1-small.jpg` into `PHOTO-1-SMALL.JPG`, a file that does not exist. Found from a screenshot tour of every surface, not from reading CSS.
+- **The role rules live last in `App.css`** ("Type roles and title-screen effects"), so they win over what each surface set for itself. A badge inside a prose row is still a label and is put back explicitly.
+- **`tests/typeScale.test.ts` reads the stylesheets**: every `font-size` is a scale token or one of a named handful that are not type (the logo, the frame clock, emoji/icon glyphs), every `font-family` is a role. The e2e measures the smallest visible text in the options panel and in Library Health, since a token can be overridden by something the guard does not see.
+
+**The title screen's effects, reused** — the red/blue split (`--split-red`, `--split-blue`), the float, the scanlines:
+
+- Every window title shares one style and **glitches in once** when its window opens (`title-glitch-in`, stepped rather than eased — a glitch jumps). The e2e samples it doing so and settling into the split.
+- Header bars carry the start screen's scanlines; the done screen's headline floats like the logo; primary buttons flicker the split on hover; toasts switch on like the CRT (a line that opens out, in `Toast.tsx`).
+- **Looping and hover effects are gated on `prefers-reduced-motion: no-preference`**, and the start screen's own float and sweep stop under `reduce`. framer-motion's app-wide reduced-motion switch is deliberately not used: it would also stop the slideshow transitions.
+
 ## Launch options
 
 - `photo-slap <directory>` (packaged) or `PHOTO_SLAP_DIR=<dir> npm run dev` — auto-opens that folder (renderer pulls it via `app:getAutoOpen` on mount; pull, not push, to avoid load-order races).

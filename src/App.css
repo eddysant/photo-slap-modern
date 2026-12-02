@@ -21,7 +21,7 @@
   justify-content: center;
   background: radial-gradient(circle at 50% 50%, #2a2a2a 0%, #000000 100%);
   overflow: hidden;
-  font-family: 'Silkscreen', cursive;
+  font-family: var(--font-display);
 }
 
 /* Moving background effect */
@@ -92,8 +92,8 @@
 .retro-button {
   background: #e6e6e6;
   color: #1a1a1a;
-  font-family: 'Silkscreen', cursive;
-  font-size: 1.5rem;
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
   padding: 1.5rem 3rem;
   border: 4px solid #1a1a1a;
   box-shadow:
@@ -141,7 +141,7 @@
 }
 
 .welcome-text {
-  font-size: 1.5rem;
+  font-size: var(--text-2xl);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -315,8 +315,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.8rem;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
   color: rgba(255, 255, 255, 0.6);
   background: transparent;
   -webkit-app-region: drag;
@@ -426,8 +426,8 @@
   left: 50%;
   transform: translateX(-50%);
   color: #fff;
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.8rem;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
   background: rgba(0, 0, 0, 0.8);
   padding: 8px 16px;
   border: 2px solid #333;
@@ -488,7 +488,7 @@
   gap: 2rem;
   box-shadow: -10px 0 30px rgba(0, 0, 0, 0.8);
   z-index: 100;
-  font-family: 'Silkscreen', cursive;
+  font-family: var(--font-display);
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -513,7 +513,7 @@
 }
 
 .settings-header {
-  font-size: 1.5rem;
+  font-size: var(--text-2xl);
   color: #fff;
   text-transform: uppercase;
   padding-bottom: 1rem;
@@ -529,14 +529,14 @@
 }
 
 .setting-label {
-  font-size: 0.9rem;
+  font-size: var(--text-md);
   color: #ccc;
   text-transform: uppercase;
 }
 
 .setting-control {
-  font-family: 'Silkscreen', cursive;
-  font-size: 1rem;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
   padding: 12px;
   background: #000;
   border: 2px solid #333;
@@ -557,7 +557,7 @@
   align-items: center;
   gap: 1rem;
   cursor: pointer;
-  font-size: 1rem;
+  font-size: var(--text-lg);
   color: #fff;
   text-transform: uppercase;
   user-select: none;
@@ -622,8 +622,8 @@
   align-items: center;
   justify-content: space-between;
   padding: 0 20px;
-  font-family: 'Silkscreen', cursive;
-  font-size: 24px;
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
   color: #fff;
   border-bottom: 2px solid #555;
 }
@@ -658,8 +658,8 @@
 }
 
 .strictness-title {
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.9rem;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
   color: #ccc;
 }
 
@@ -678,8 +678,8 @@
 }
 
 .strictness-labels .text-btn {
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.7rem;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
   text-decoration: none;
 }
 
@@ -688,7 +688,7 @@
 }
 
 .strictness-desc {
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   color: #999;
   margin: 0;
   min-height: 2.6em;
@@ -702,7 +702,7 @@
 }
 
 .dedupe-videos-option small {
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
   color: #777;
   max-width: 420px;
 }
@@ -711,12 +711,12 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   color: #aaa;
 }
 
 .dedupe-folder-name {
-  font-family: 'Silkscreen', cursive;
+  font-family: var(--font-display);
   color: #00aaff;
 }
 
@@ -726,13 +726,13 @@
   justify-content: center;
   gap: 10px;
   max-width: 460px;
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
   color: #777;
   text-align: center;
 }
 
 .dedupe-done-note {
-  font-size: 0.8rem;
+  font-size: var(--text-md);
   color: #888;
   margin: 0;
   max-width: 420px;
@@ -770,7 +770,7 @@
 .progress-indicator {
   text-align: center;
   margin-bottom: 15px;
-  font-family: 'Silkscreen', cursive;
+  font-family: var(--font-display);
   color: #aaa;
 }
 
@@ -781,8 +781,8 @@
 }
 
 .file-meta-name {
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.8rem;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
   color: #fff;
   white-space: nowrap;
   overflow: hidden;
@@ -790,7 +790,7 @@
 }
 
 .file-meta-path {
-  font-size: 0.7rem;
+  font-size: var(--text-sm);
   color: #777;
   white-space: nowrap;
   overflow: hidden;
@@ -806,8 +806,8 @@
   justify-content: center;
   gap: 16px;
   margin-top: 6px;
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.75rem;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
   color: #aaa;
 }
 
@@ -877,8 +877,8 @@
 .dedupe-tile-best,
 .dedupe-tile-verdict {
   position: absolute;
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.7rem;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
   padding: 2px 6px;
   background: rgba(0, 0, 0, 0.75);
   color: #fff;
@@ -916,7 +916,7 @@
 
 .dedupe-hint {
   text-align: center;
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
   color: #777;
   margin-top: 8px;
 }
@@ -970,11 +970,11 @@
 
 .bulk-tile .dedupe-tile-best,
 .bulk-tile .dedupe-tile-verdict {
-  font-size: 0.6rem;
+  font-size: var(--text-xs);
 }
 
 .bulk-tile-meta {
-  font-size: 0.65rem;
+  font-size: var(--text-xs);
   color: #999;
   padding: 3px 4px;
   white-space: nowrap;
@@ -1022,7 +1022,7 @@
 }
 
 .dedupe-exact-explain {
-  font-size: 0.8rem;
+  font-size: var(--text-md);
   color: #888;
   margin: 0;
 }
@@ -1033,7 +1033,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  font-size: 0.8rem;
+  font-size: var(--text-md);
   color: #bbb;
 }
 
@@ -1051,7 +1051,7 @@
   margin: 0;
   padding: 0;
   width: 100%;
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
   text-align: left;
 }
 
@@ -1117,15 +1117,15 @@
   display: flex;
   flex-direction: column;
   gap: 20px;
-  font-size: 0.8rem;
+  font-size: var(--text-md);
   color: #ddd;
 }
 
 .space-section h4 {
   margin: 0 0 8px;
-  font-family: 'Silkscreen', cursive;
+  font-family: var(--font-display);
   font-weight: normal;
-  font-size: 0.95rem;
+  font-size: var(--text-lg);
   color: #fff;
 }
 
@@ -1301,8 +1301,8 @@
 }
 
 .dedupe-preview-name {
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.8rem;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
   color: #aaa;
 }
 
@@ -1423,8 +1423,8 @@
   color: #fff;
   padding: 10px;
   border: 2px solid #fff;
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.8rem;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
   z-index: 50;
   pointer-events: none;
   gap: 4px;
@@ -1509,7 +1509,7 @@
 
 .resume-button {
   margin-top: 1.5rem;
-  font-size: 1rem;
+  font-size: var(--text-lg);
   padding: 1rem 2rem;
 }
 
@@ -1527,7 +1527,7 @@
   margin: 0;
   padding: 0 24px;
   justify-content: center;
-  font-size: 1rem;
+  font-size: var(--text-lg);
   gap: 10px;
   white-space: nowrap;
 }
@@ -1535,7 +1535,7 @@
 .intro-hint {
   margin-top: 2rem;
   color: rgba(255, 255, 255, 0.35);
-  font-size: 0.8rem;
+  font-size: var(--text-md);
   z-index: 5;
   text-transform: uppercase;
 }
@@ -1569,7 +1569,7 @@
 
 .settings-header small {
   color: #777;
-  font-size: 0.58rem;
+  font-size: var(--text-xs);
   text-shadow: none;
 }
 
@@ -1584,7 +1584,7 @@
 
 .settings-section-title {
   color: #00aaff;
-  font-size: 0.78rem;
+  font-size: var(--text-sm);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   padding-bottom: 10px;
@@ -1609,7 +1609,7 @@
   background: #080808;
   border: 2px solid #333;
   cursor: pointer;
-  font-family: 'Silkscreen', cursive;
+  font-family: var(--font-display);
 }
 
 .preset-card:hover {
@@ -1617,8 +1617,8 @@
   background: #101d25;
 }
 
-.preset-card strong { font-size: 0.82rem; color: #fff; }
-.preset-card span { font-size: 0.58rem; line-height: 1.55; color: #888; }
+.preset-card strong { font-size: var(--text-md); color: #fff; }
+.preset-card span { font-size: var(--text-xs); line-height: 1.55; color: #888; }
 
 .settings-grid {
   display: grid;
@@ -1632,13 +1632,13 @@
   gap: 12px 18px;
 }
 
-.settings-menu .checkbox-control { gap: 9px; font-size: 0.68rem; line-height: 1.35; }
+.settings-menu .checkbox-control { gap: 9px; font-size: var(--text-sm); line-height: 1.35; }
 .settings-menu .checkbox-control input { flex: 0 0 20px; width: 20px; height: 20px; }
-.settings-menu .setting-label { font-size: 0.66rem; }
-.settings-menu .setting-control { padding: 10px; font-size: 0.72rem; }
+.settings-menu .setting-label { font-size: var(--text-xs); }
+.settings-menu .setting-control { padding: 10px; font-size: var(--text-sm); }
 .nested-setting { padding: 10px 12px; border-left: 3px solid #00aaff; background: #080808; }
-.settings-help { margin: -2px 0 0; color: #777; font-size: 0.6rem; line-height: 1.6; }
-.shuffle-setting-progress { display: flex; flex-direction: column; gap: 7px; padding: 10px 12px; color: #999; background: #080808; border: 2px solid #292929; font-size: 0.57rem; }
+.settings-help { margin: -2px 0 0; color: #777; font-size: var(--text-xs); line-height: 1.6; }
+.shuffle-setting-progress { display: flex; flex-direction: column; gap: 7px; padding: 10px 12px; color: #999; background: #080808; border: 2px solid #292929; font-size: var(--text-xs); }
 .shuffle-setting-progress > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .shuffle-setting-progress progress { width: 100%; height: 8px; accent-color: #00aaff; }
 .shuffle-cycle-label { color: #00aaff; }
@@ -1658,7 +1658,7 @@
   padding: 8px 10px;
   border-width: 3px;
   box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.6);
-  font-size: 0.62rem;
+  font-size: var(--text-xs);
   gap: 7px;
 }
 
@@ -1676,19 +1676,19 @@
   background: rgba(10, 10, 10, 0.94);
   border: 3px solid #444;
   box-shadow: 7px 7px 0 rgba(0, 0, 0, 0.75);
-  font-family: 'Silkscreen', cursive;
+  font-family: var(--font-display);
 }
 
 .culling-title { padding: 7px 12px; display: flex; flex-direction: column; justify-content: center; gap: 3px; border-right: 2px solid #333; }
-.culling-title strong { font-size: 0.72rem; color: #00ff88; }
-.culling-title span { font-size: 0.55rem; color: #777; }
+.culling-title strong { font-size: var(--text-sm); color: #00ff88; }
+.culling-title span { font-size: var(--text-xs); color: #777; }
 .culling-action { display: flex; align-items: center; gap: 7px; padding: 8px 10px; color: #ddd; background: #181818; border: 2px solid #333; font: 0.61rem 'Silkscreen', cursive; cursor: pointer; white-space: nowrap; }
 .culling-action:hover, .culling-action.active { background: #fff; color: #000; border-color: #fff; }
 .culling-action.keep { color: #00ff88; }
 .culling-action.reject { color: #ff4775; }
 .culling-action kbd { padding: 2px 4px; color: inherit; background: rgba(128, 128, 128, 0.18); border: 1px solid currentColor; font-family: inherit; }
 .culling-rating { display: flex; align-items: center; padding: 0 7px; background: #111; border: 2px solid #333; }
-.culling-rating button { padding: 4px 2px; color: #555; background: transparent; border: 0; cursor: pointer; font-size: 0.9rem; }
+.culling-rating button { padding: 4px 2px; color: #555; background: transparent; border: 0; cursor: pointer; font-size: var(--text-md); }
 .culling-rating button:hover, .culling-rating button.active { color: #ffd43b; }
 
 /* Library health report */
@@ -1714,40 +1714,40 @@
   background: #151515;
   border: 4px solid #fff;
   box-shadow: 12px 12px 0 #000;
-  font-family: 'Silkscreen', cursive;
+  font-family: var(--font-display);
 }
 
 .health-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; background: #292929; border-bottom: 3px solid #444; }
-.health-header > div { display: flex; align-items: center; gap: 10px; font-size: 1.1rem; }
-.health-loading, .health-clear { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; color: #aaa; font-size: 0.75rem; }
+.health-header > div { display: flex; align-items: center; gap: 10px; font-size: var(--text-lg); }
+.health-loading, .health-clear { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; color: #aaa; font-size: var(--text-sm); }
 .health-summary { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; padding: 14px; background: #0d0d0d; border-bottom: 2px solid #333; }
 .health-summary button { min-width: 0; padding: 10px 6px; display: flex; flex-direction: column; gap: 5px; color: #888; background: #171717; border: 2px solid #333; cursor: pointer; font-family: inherit; }
 .health-summary button.active, .health-summary button:hover { color: #fff; border-color: #00aaff; }
-.health-summary strong { font-size: 1.15rem; color: #fff; }
-.health-summary span { font-size: 0.5rem; line-height: 1.35; }
-.health-scan-note { padding: 9px 16px; color: #777; border-bottom: 1px solid #333; font-size: 0.58rem; }
+.health-summary strong { font-size: var(--text-xl); color: #fff; }
+.health-summary span { font-size: var(--text-xs); line-height: 1.35; }
+.health-scan-note { padding: 9px 16px; color: #777; border-bottom: 1px solid #333; font-size: var(--text-xs); }
 .health-progress { width: min(360px, 70%); height: 10px; margin: 14px auto 6px; background: #1b1b1b; border: 2px solid #333; }
 .health-progress span { display: block; height: 100%; background: #ff4fa3; transition: width 160ms linear; }
-.health-loading small { color: #777; font-size: 0.55rem; }
+.health-loading small { color: #777; font-size: var(--text-xs); }
 .health-loading .retro-button { width: auto; margin-top: 14px; min-height: 36px; }
 .health-scan-note.cancelled { color: #e8b84b; border-bottom-color: #6b5a22; }
 .health-deep-toggle { display: flex; align-items: flex-start; gap: 10px; padding: 11px 16px; border-bottom: 1px solid #333; cursor: pointer; }
 .health-deep-toggle input { margin-top: 2px; accent-color: #ff4fa3; flex-shrink: 0; }
 .health-deep-toggle span { display: flex; flex-direction: column; gap: 4px; }
-.health-deep-toggle strong { font-size: 0.6rem; color: #ddd; }
-.health-deep-toggle small { font-size: 0.55rem; color: #777; line-height: 1.5; }
+.health-deep-toggle strong { font-size: var(--text-xs); color: #ddd; }
+.health-deep-toggle small { font-size: var(--text-xs); color: #777; line-height: 1.5; }
 .health-deep-toggle input:disabled { cursor: default; }
 .health-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 14px; background: #111; border-bottom: 2px solid #333; }
 .health-actions .retro-button { width: auto; min-height: 40px; }
 .health-actions .retro-button:disabled { opacity: 0.35; cursor: default; box-shadow: none; }
-.health-notice { flex: 1; min-width: 200px; color: #00aaff; font-size: 0.55rem; line-height: 1.4; }
+.health-notice { flex: 1; min-width: 200px; color: #00aaff; font-size: var(--text-xs); line-height: 1.4; }
 .health-issues { flex: 1; overflow-y: auto; padding: 10px 14px 18px; }
 .health-issue { display: flex; align-items: center; gap: 12px; padding: 13px 6px; border-bottom: 1px solid #333; }
 .health-issue-copy { min-width: 0; flex: 1; display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; align-items: center; }
-.health-issue-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.72rem; }
-.health-issue-copy small { grid-column: 1 / -1; overflow: hidden; color: #666; text-overflow: ellipsis; white-space: nowrap; font-size: 0.5rem; }
+.health-issue-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
+.health-issue-copy small { grid-column: 1 / -1; overflow: hidden; color: #666; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); }
 .health-issue-copy p { grid-column: 1 / -1; margin: 0; color: #aaa; font: 0.7rem/1.45 system-ui, sans-serif; }
-.health-badge { padding: 4px 6px; color: #fff; background: #444; font-size: 0.48rem; white-space: nowrap; }
+.health-badge { padding: 4px 6px; color: #fff; background: #444; font-size: var(--text-xs); white-space: nowrap; }
 .health-badge.corrupt { background: #a60036; }
 .health-badge.tiny { background: #945c00; }
 .health-badge.unsupported { background: #5d35a8; }
@@ -1760,7 +1760,7 @@
 .quarantine-toolbar .retro-button { width: auto; min-height: 42px; }
 .quarantine-toolbar .retro-button.danger { color: #ff4775; border-color: #7a243e; }
 .quarantine-toolbar button:disabled { opacity: 0.35; cursor: default; box-shadow: none; }
-.quarantine-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 10px 16px; color: #888; background: #181818; border-bottom: 1px solid #333; font-size: 0.58rem; }
+.quarantine-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 10px 16px; color: #888; background: #181818; border-bottom: 1px solid #333; font-size: var(--text-xs); }
 .quarantine-summary label { display: flex; align-items: center; gap: 8px; color: #ddd; }
 .quarantine-summary input, .quarantine-row > input { width: 18px; height: 18px; accent-color: #00aaff; }
 .quarantine-summary strong { flex: 1; min-width: 260px; color: #00aaff; font-weight: normal; line-height: 1.4; }
@@ -1768,7 +1768,7 @@
 .quarantine-row { display: flex; align-items: center; gap: 13px; padding: 13px 9px; border-bottom: 1px solid #333; }
 .quarantine-row.selected { background: rgba(0, 170, 255, 0.08); box-shadow: inset 3px 0 #00aaff; }
 .quarantine-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 5px; }
-.quarantine-copy strong { overflow: hidden; color: #fff; text-overflow: ellipsis; white-space: nowrap; font-size: 0.72rem; }
+.quarantine-copy strong { overflow: hidden; color: #fff; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
 .quarantine-copy span, .quarantine-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quarantine-copy span { color: #aaa; font: 0.68rem system-ui, sans-serif; }
 .quarantine-copy small { color: #666; font: 0.57rem system-ui, sans-serif; }
@@ -1779,7 +1779,7 @@
   .health-summary { grid-template-columns: repeat(3, 1fr); }
   .culling-title { display: none; }
   .culling-action { font-size: 0; }
-  .culling-action svg, .culling-action kbd { font-size: 0.6rem; }
+  .culling-action svg, .culling-action kbd { font-size: var(--text-xs); }
   .culling-rating { display: none; }
   .quarantine-toolbar .retro-button { flex: 1 1 45%; }
   .quarantine-row { align-items: flex-start; }
@@ -1848,7 +1848,7 @@
   background: rgba(0, 0, 0, 0.75);
   border: 2px solid #fff;
   color: #00ff88;
-  font-size: 13px;
+  font-size: var(--text-md);
   line-height: 16px;
   text-align: center;
 }
@@ -1858,8 +1858,8 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.65rem;
+  font-family: var(--font-display);
+  font-size: var(--text-xs);
   padding: 7px 10px;
   background: #000;
   border: 2px solid #333;
@@ -1874,8 +1874,8 @@
 }
 
 .grid-tag-select {
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.65rem;
+  font-family: var(--font-display);
+  font-size: var(--text-xs);
   padding: 7px;
   background: #000;
   border: 2px solid #333;
@@ -1898,8 +1898,8 @@
 }
 
 .grid-batch-count {
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.7rem;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
   color: #00ff88;
 }
 
@@ -1916,8 +1916,8 @@
 
 .grid-batch-tag input {
   width: 110px;
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.7rem;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
   padding: 5px 8px;
   background: #000;
   border: 2px solid #333;
@@ -1950,7 +1950,7 @@
   align-items: center;
   gap: 8px;
   color: #888;
-  font-size: 0.65rem;
+  font-size: var(--text-xs);
   padding: 8px;
   word-break: break-all;
 }
@@ -1960,12 +1960,12 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 0.8rem;
+  font-size: var(--text-md);
   color: #ccc;
 }
 
 .quick-move-key {
-  font-family: 'Silkscreen', cursive;
+  font-family: var(--font-display);
   background: #000;
   border: 2px solid #333;
   width: 24px;
@@ -2035,8 +2035,8 @@
 .grid-filter {
   flex: 1 1 260px;
   max-width: 360px;
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.8rem;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
   padding: 8px 10px;
   background: #000;
   border: 2px solid #333;
@@ -2049,8 +2049,8 @@
 }
 
 .grid-count {
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.7rem;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
 }
 
 .grid-cell {
@@ -2097,8 +2097,8 @@
 }
 
 .tag-editor-title {
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.75rem;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
   color: #fff;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2106,7 +2106,7 @@
 }
 
 .tag-editor-empty {
-  font-size: 0.8rem;
+  font-size: var(--text-md);
   color: #777;
 }
 
@@ -2117,8 +2117,8 @@
 }
 
 .tag-chip {
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.7rem;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
   padding: 5px 10px;
   background: #000;
   border: 2px solid #333;
@@ -2145,8 +2145,8 @@
 
 .tag-add-form input {
   flex: 1;
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.75rem;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
   padding: 7px 9px;
   background: #000;
   border: 2px solid #333;
@@ -2173,7 +2173,7 @@
   pointer-events: none;
   color: #fff;
   text-shadow: 2px 2px 6px rgba(0, 0, 0, 0.9);
-  font-family: 'Silkscreen', cursive;
+  font-family: var(--font-display);
 }
 
 .frame-clock {
@@ -2182,7 +2182,7 @@
 }
 
 .frame-date {
-  font-size: 1rem;
+  font-size: var(--text-lg);
   color: rgba(255, 255, 255, 0.85);
   margin-top: 6px;
 }
@@ -2192,7 +2192,7 @@
   align-items: center;
   gap: 10px;
   margin-top: 12px;
-  font-size: 0.7rem;
+  font-size: var(--text-sm);
   color: rgba(255, 255, 255, 0.65);
 }
 
@@ -2222,14 +2222,14 @@
 }
 
 .remote-url {
-  font-size: 0.7rem;
+  font-size: var(--text-sm);
   color: #00aaff;
   word-break: break-all;
   text-align: center;
 }
 
 .remote-info small {
-  font-size: 0.65rem;
+  font-size: var(--text-xs);
   color: #777;
   text-transform: none;
 }
@@ -2269,8 +2269,8 @@
   max-width: min(420px, calc(100vw - 40px));
   background: #1a1a1a;
   color: #fff;
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.85rem;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
   padding: 12px 20px;
   border: 3px solid #fff;
   box-shadow: 6px 6px 0px rgba(0, 0, 0, 0.8);
@@ -2285,8 +2285,8 @@
 /* The toast itself stays click-through; only its action takes the pointer. */
 .toast-action {
   pointer-events: auto;
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.78rem;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
   text-transform: uppercase;
   color: #00ff88;
   background: transparent;
@@ -2336,7 +2336,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-family: 'Silkscreen', cursive;
+  font-family: var(--font-display);
   color: #fff;
   letter-spacing: 2px;
   border-bottom: 2px solid #333;
@@ -2348,7 +2348,7 @@
   background: transparent;
   border: 2px solid #444;
   color: #ddd;
-  font-family: 'Silkscreen', cursive;
+  font-family: var(--font-display);
   padding: 4px 9px;
   cursor: pointer;
 }
@@ -2365,8 +2365,8 @@
 }
 
 .shortcuts-group h3 {
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.72rem;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
   color: #00aaff;
   text-transform: uppercase;
   letter-spacing: 1px;
@@ -2396,8 +2396,8 @@
 }
 
 .shortcuts-keys kbd {
-  font-family: 'Silkscreen', cursive;
-  font-size: 0.6rem;
+  font-family: var(--font-display);
+  font-size: var(--text-xs);
   color: #fff;
   background: #222;
   border: 2px solid #444;
@@ -2405,6 +2405,181 @@
 }
 
 .shortcuts-label {
-  font-size: 0.82rem;
+  font-size: var(--text-md);
   color: #bbb;
+}
+
+/* ==========================================================================
+   Type roles and title-screen effects
+   --------------------------------------------------------------------------
+   Last in the file on purpose: these are the rules that make the app read as
+   one thing, so they win over what each surface set for itself.
+   ========================================================================== */
+
+/* Sentences, file names and paths are read, not glanced at: Inter, in the
+   case they were written in. The pixel face set these in capitals at 8-9px,
+   and turned a real file name into one that does not exist. */
+.settings-help,
+.preset-card span,
+.settings-header small,
+.health-scan-note,
+.health-deep-toggle small,
+.health-notice,
+.health-loading small,
+.health-issue-copy,
+.health-issue-copy strong,
+.health-issue-copy small,
+.quarantine-copy,
+.quarantine-copy strong,
+.quarantine-copy span,
+.quarantine-copy small,
+.quarantine-summary,
+.strictness-desc,
+.dedupe-videos-option small,
+.dedupe-done-note,
+.dedupe-hint,
+.file-meta-name,
+.file-meta-path,
+.tag-editor-empty,
+.dedupe-exact-explain {
+  font-family: var(--font-body);
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.settings-help,
+.preset-card span,
+.health-scan-note,
+.health-deep-toggle small {
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.health-issue-copy strong,
+.quarantine-copy strong,
+.file-meta-name {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+/* A badge inside a row of prose is still a label. */
+.health-issue-copy .health-badge {
+  font-family: var(--font-display);
+  font-size: var(--text-xs);
+  font-weight: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* Checkbox labels are labels: the pixel face, at one size, everywhere. */
+.checkbox-control,
+.settings-menu .checkbox-control {
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+}
+
+/* --- Window titles: the title screen's colour split, everywhere ---------- */
+.dedupe-header > span:first-child,
+.settings-header > div > span,
+.health-header > div > span,
+.shortcuts-header > strong {
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  font-weight: normal;
+  color: #fff;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  text-shadow: 2px 2px 0 var(--split-red), -2px -2px 0 var(--split-blue);
+  display: inline-block;
+}
+
+/* The header bars share the start screen's scanlines. */
+.dedupe-header,
+.health-header,
+.settings-header {
+  position: relative;
+}
+
+.settings-header {
+  position: sticky;
+}
+
+.dedupe-header::after,
+.health-header::after,
+.settings-header::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(rgba(0, 0, 0, 0) 50%, rgba(0, 0, 0, 0.22) 50%);
+  background-size: 100% 4px;
+  pointer-events: none;
+}
+
+.settings-header {
+  text-shadow: none;
+}
+
+/* --- Status headlines float like the logo -------------------------------- */
+.step-done h3 {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: normal;
+  text-transform: uppercase;
+  text-align: center;
+  max-width: 80%;
+  line-height: 1.5;
+  text-shadow: 2px 2px 0 var(--split-red), -2px -2px 0 var(--split-blue);
+}
+
+.step-scanning h3 {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: normal;
+  text-transform: uppercase;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* A window title glitches in once when its window opens. */
+  .dedupe-header > span:first-child,
+  .settings-header > div > span,
+  .health-header > div > span,
+  .shortcuts-header > strong {
+    animation: title-glitch-in 0.45s steps(1, end) both;
+  }
+
+  .step-done h3,
+  .step-scanning h3 {
+    animation: float 3s ease-in-out infinite;
+  }
+
+  /* Primary buttons flicker the split on hover. */
+  .retro-button:not(:disabled):hover {
+    animation: split-flicker 0.3s steps(1, end) 1;
+    text-shadow: 1px 1px 0 var(--split-red), -1px -1px 0 var(--split-blue);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intro-title,
+  .intro-container::before {
+    animation: none;
+  }
+}
+
+/* Stepped, not eased: a glitch jumps, it does not glide. */
+@keyframes title-glitch-in {
+  0%   { transform: translateX(-8px) skewX(-12deg); opacity: 0; text-shadow: 6px 0 0 var(--split-red), -6px 0 0 var(--split-blue); }
+  20%  { transform: translateX(5px) skewX(8deg); opacity: 1; text-shadow: -4px 2px 0 var(--split-red), 4px -2px 0 var(--split-blue); }
+  40%  { transform: translateX(-3px) skewX(-4deg); text-shadow: 3px -1px 0 var(--split-red), -3px 1px 0 var(--split-blue); }
+  60%  { transform: translateX(1px) skewX(2deg); }
+  80%  { transform: none; }
+  100% { transform: none; opacity: 1; text-shadow: 2px 2px 0 var(--split-red), -2px -2px 0 var(--split-blue); }
+}
+
+@keyframes split-flicker {
+  0%   { text-shadow: 3px 0 0 var(--split-red), -3px 0 0 var(--split-blue); }
+  33%  { text-shadow: -2px 1px 0 var(--split-red), 2px -1px 0 var(--split-blue); }
+  66%  { text-shadow: 2px -1px 0 var(--split-red), -2px 1px 0 var(--split-blue); }
+  100% { text-shadow: 1px 1px 0 var(--split-red), -1px -1px 0 var(--split-blue); }
 }
