@@ -156,28 +156,58 @@ async function waitForPage(timeoutMs = 60000) {
     throw new Error('App page never appeared on the debug port (is another photo-slap instance holding the single-instance lock?)');
 }
 
+/**
+ * A step that waits on the page longer than this has hung, and fails. A run
+ * once sat for ten hours on one evaluate after the renderer died: the
+ * websocket stayed open, the promise never settled, and nothing said so.
+ * (CDP's own `timeout` only bounds synchronous evaluation, not an awaited
+ * promise.) The slowest real step — a deep health scan — is well inside it.
+ */
+const STEP_TIMEOUT_MS = 120_000;
+
 function connect(page) {
     return new Promise((resolve, reject) => {
         const ws = new WebSocket(page.webSocketDebuggerUrl);
         const pending = new Map();
         let msgId = 0;
-        ws.onopen = () => resolve({
-            evaluate: expression => new Promise((res, rej) => {
-                const id = ++msgId;
-                pending.set(id, msg => {
-                    if (msg.result?.exceptionDetails) rej(new Error(JSON.stringify(msg.result.exceptionDetails)));
-                    else res(msg.result?.result?.value);
-                });
-                ws.send(JSON.stringify({
-                    id, method: 'Runtime.evaluate',
-                    params: { expression, awaitPromise: true, returnByValue: true, timeout: 60000 },
-                }));
-            }),
-            close: () => ws.close(),
-        });
+        // Settle every waiting step at once, with the reason, when the page
+        // goes away underneath them.
+        const failAll = reason => {
+            for (const [id, settle] of pending) { pending.delete(id); settle({ failed: reason }); }
+        };
+        ws.onopen = () => {
+            // Chromium tells us when the renderer dies; ask it to.
+            ws.send(JSON.stringify({ id: ++msgId, method: 'Inspector.enable' }));
+            resolve({
+                evaluate: expression => new Promise((res, rej) => {
+                    const id = ++msgId;
+                    const timer = setTimeout(() => {
+                        if (!pending.has(id)) return;
+                        pending.delete(id);
+                        rej(new Error(`a step waited on the page for ${STEP_TIMEOUT_MS / 1000}s and never finished (hung, or the renderer is gone)`));
+                    }, STEP_TIMEOUT_MS);
+                    pending.set(id, msg => {
+                        clearTimeout(timer);
+                        if (msg.failed) rej(new Error(msg.failed));
+                        else if (msg.result?.exceptionDetails) rej(new Error(JSON.stringify(msg.result.exceptionDetails)));
+                        else res(msg.result?.result?.value);
+                    });
+                    ws.send(JSON.stringify({
+                        id, method: 'Runtime.evaluate',
+                        params: { expression, awaitPromise: true, returnByValue: true, timeout: 60000 },
+                    }));
+                }),
+                close: () => ws.close(),
+            });
+        };
         ws.onerror = reject;
+        ws.onclose = () => failAll('the connection to the page closed mid-step');
         ws.onmessage = ev => {
             const msg = JSON.parse(ev.data);
+            if (msg.method === 'Inspector.targetCrashed') {
+                failAll('the renderer crashed (Inspector.targetCrashed)');
+                return;
+            }
             if (msg.id && pending.has(msg.id)) {
                 pending.get(msg.id)(msg);
                 pending.delete(msg.id);
@@ -894,6 +924,9 @@ try {
             await sleep(900);
         }
         const done = !!document.querySelector('.step-done');
+        // The last group's trash waits out the undo window before it lands.
+        for (let i = 0; i < 100 && document.querySelector('.dedupe-undo-bar'); i++) await sleep(100);
+        await sleep(300);
         const doneNote = document.querySelector('.dedupe-done-note')?.textContent ?? '';
         btnByText('CLOSE')?.click();
         await sleep(400);
@@ -1693,6 +1726,7 @@ try {
         await sleep(300);
         document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
         for (let i = 0; i < 40 && !document.querySelector('.step-done'); i++) await sleep(150);
+        for (let i = 0; i < 100 && document.querySelector('.dedupe-undo-bar'); i++) await sleep(100);
         btnByText('CLOSE')?.click();
         await sleep(800);
         return JSON.stringify({ before, after: { pos: pos(), name: name() } });
@@ -1843,10 +1877,52 @@ try {
     const editedLater = new Date(Date.now() + 60_000);
     await fs.utimes(bk('g1-q30.jpg'), editedLater, editedLater);
 
+    /*
+     * The undo window. Apply moves on at once, but nothing reaches the Trash
+     * for seven seconds; ⌘Z inside them brings the page back exactly as it
+     * was left. Checked on disk, because "the screen moved on" and "the files
+     * stayed" are separate claims.
+     */
+    const firstApply = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        for (let i = 0; i < 40 && !document.querySelector('.dedupe-undo-bar'); i++) await sleep(50);
+        return JSON.stringify({ bar: document.querySelector('.dedupe-undo-bar')?.textContent ?? '', done: !!document.querySelector('.step-done') });
+    })()`).then(JSON.parse);
+    const duringWindow = (await fs.readdir(bulkFixture)).filter(n => n.endsWith('.jpg')).length;
+    check('Apply moves on at once but trashes nothing yet', /Moving 3 files/.test(firstApply.bar) && duringWindow === 11,
+        `${JSON.stringify(firstApply)}, ${duringWindow} photos on disk`);
+    const undone = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }));
+        for (let i = 0; i < 40 && !(document.querySelector('.step-bulk') && document.querySelector('.bulk-apply')?.disabled === false); i++) await sleep(100);
+        await sleep(300);
+        const rowOf = g => [...document.querySelectorAll('.bulk-row')].find(r => r.querySelector('[title$="/' + g + '-orig.jpg"]'));
+        // Reports rather than throws when the page is not back: a probe that
+        // throws aborts the whole run and hides every check after it.
+        const kept = g => rowOf(g) ? [...rowOf(g).querySelectorAll('.bulk-tile.kept')].map(t => t.getAttribute('title').split('/').pop()).sort() : null;
+        return JSON.stringify({
+            bar: !!document.querySelector('.dedupe-undo-bar'),
+            label: document.querySelector('.bulk-apply')?.textContent ?? '',
+            g2: rowOf('g2')?.className ?? '',
+            g3: kept('g3'),
+        });
+    })()`).then(JSON.parse);
+    await sleep(8000); // past the window the undone action would have had
+    const afterUndo = (await fs.readdir(bulkFixture)).filter(n => n.endsWith('.jpg')).length;
+    check('⌘Z brings the page back exactly as it was left — keep-all, extra keeper and all',
+        !undone.bar && /TRASH 3 FROM 2 GROUPS/.test(undone.label) && /bulk-mode-keepAll/.test(undone.g2)
+            && JSON.stringify(undone.g3) === '["g3-orig.jpg","g3-small.jpg"]',
+        JSON.stringify(undone));
+    check('and nothing reached the Trash, even after the window', afterUndo === 11, `${afterUndo} photos on disk`);
+
     const applied = await cdp.evaluate(`(async () => {
         const sleep = ms => new Promise(r => setTimeout(r, ms));
         document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
         for (let i = 0; i < 80 && !document.querySelector('.step-done'); i++) await sleep(150);
+        // This time the window runs out, and the trash lands.
+        for (let i = 0; i < 100 && document.querySelector('.dedupe-undo-bar'); i++) await sleep(100);
+        await sleep(400);
         const notes = [...document.querySelectorAll('.dedupe-done-note')].map(n => n.textContent);
         const status = document.querySelector('.step-done h3')?.textContent ?? '';
         [...document.querySelectorAll('button')].find(b => b.textContent === 'CLOSE')?.click();

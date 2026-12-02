@@ -921,6 +921,46 @@
   margin-top: 8px;
 }
 
+/* The undo window after an Apply: the trash waits until the bar runs out. */
+.dedupe-undo-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin-top: 10px;
+  padding: 10px 14px 12px;
+  background: #111;
+  border: 2px solid #ffcc00;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  color: #ffcc00;
+  text-transform: uppercase;
+  overflow: hidden;
+}
+
+.dedupe-undo {
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  color: #fff;
+}
+
+.dedupe-undo-timer {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: 100%;
+  background: #ffcc00;
+  transform-origin: left;
+  animation: undo-window linear forwards;
+}
+
+@keyframes undo-window {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
 /* Similar photos, a page of groups at a time */
 .step-bulk {
   display: flex;

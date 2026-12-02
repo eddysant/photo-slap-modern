@@ -8,6 +8,8 @@ import {
     type BulkRow, BULK_PAGE_SIZE, initialRow, toggleInRow, setRowMode, rowDecision,
     pageTotals, confirmTrash, pageCount, pageSlice,
 } from '../bulkReview';
+import { createHold, type HeldAction } from '../heldAction';
+import { UNDO_WINDOW_MS } from '../hooks/usePendingDeletes';
 import { groupSimilar } from '../similarity';
 import { splitKnown, inScanOrder, withStamps, scanStatus, type PathHash } from '../hashReuse';
 import {
@@ -106,6 +108,16 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     const [bulkRows, setBulkRows] = useState<BulkRow[]>([]);
     const [bulkBest, setBulkBest] = useState<(string | null)[]>([]);
     const [bulkMeasured, setBulkMeasured] = useState(false);
+    /**
+     * The undo window (heldAction.ts). An Apply moves on at once but its
+     * trash waits UNDO_WINDOW_MS; `pendingTrash` drives the undo bar, and the
+     * restore refs put a page or a group back exactly as it was left — the
+     * measure effects would otherwise rebuild it from the pre-pick.
+     */
+    const holdRef = useRef(createHold(UNDO_WINDOW_MS));
+    const [pendingTrash, setPendingTrash] = useState<{ files: number; bytes: number; key: number } | null>(null);
+    const bulkRestoreRef = useRef<{ page: number; rows: BulkRow[]; best: (string | null)[] } | null>(null);
+    const gridRestoreRef = useRef<{ index: number; keep: Set<string> } | null>(null);
     /**
      * Exact groups can be cleared in one step (exactClear.ts): every copy is
      * the same bytes, so the grid could only ever say "keep one". The folder
@@ -231,6 +243,10 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         };
     }, [isOpen]);
 
+    // The grid's restore compares against the index without depending on it.
+    const currentIndexRef = useRef(currentGroupIndex);
+    useEffect(() => { currentIndexRef.current = currentGroupIndex; }, [currentGroupIndex]);
+
     // Load the files of the group under review
     useEffect(() => {
         if (step === 'review') {
@@ -256,7 +272,12 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             setDimensions(prev => ({ ...prev, ...found }));
             const pick = pickBest(groupFiles, statsRef.current, found);
             setBest(pick);
-            setKeep(new Set(pick ? [pick] : []));
+            const restore = gridRestoreRef.current;
+            gridRestoreRef.current = null;
+            // An undo puts back the selection the group was applied with.
+            setKeep(restore && restore.index === currentIndexRef.current
+                ? restore.keep
+                : new Set(pick ? [pick] : []));
             setMeasured(true);
         });
         return () => { cancelled = true; };
@@ -326,9 +347,17 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         void window.api.getFileDimensions(images).catch(() => ({})).then(found => {
             if (cancelled) return;
             setDimensions(prev => ({ ...prev, ...found }));
-            const best = onPage.map(g => pickBest(g.files, statsRef.current, found));
-            setBulkBest(best);
-            setBulkRows(onPage.map((g, i) => initialRow(g.files, best[i])));
+            const restore = bulkRestoreRef.current;
+            bulkRestoreRef.current = null;
+            if (restore && restore.page === bulkPage) {
+                // An undo: the page exactly as it was left, edits and all.
+                setBulkBest(restore.best);
+                setBulkRows(restore.rows);
+            } else {
+                const best = onPage.map(g => pickBest(g.files, statsRef.current, found));
+                setBulkBest(best);
+                setBulkRows(onPage.map((g, i) => initialRow(g.files, best[i])));
+            }
             setBulkMeasured(true);
         });
         return () => { cancelled = true; };
@@ -402,8 +431,21 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     /** Closing mid-clear stops it: nothing should keep trashing behind a closed window. */
     const close = () => {
         cancelClearRef.current = true;
+        // Closing is not an undo: a held trash goes through now.
+        void holdRef.current.flush();
         onClose();
     };
+
+    // Quitting is not an undo either, and the window can close the modal
+    // without going through `close` (App owns isOpen).
+    useEffect(() => {
+        const flush = () => { void holdRef.current.flush(); };
+        window.addEventListener('beforeunload', flush);
+        return () => window.removeEventListener('beforeunload', flush);
+    }, []);
+    useEffect(() => {
+        if (!isOpen) void holdRef.current.flush();
+    }, [isOpen]);
 
     // Perceptual hash of a sampled video frame (~1s in, to skip black intro
     // frames). Runs on the main thread — video decoding isn't worker-friendly.
@@ -445,6 +487,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     });
 
     const startScan = async () => {
+        await holdRef.current.flush();
         setStep('scanning');
         setProgress(0);
         setStatusMsg('Scanning files...');
@@ -584,24 +627,64 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         // Nothing kept would trash the whole group, which is never what a
         // duplicate review means; the button is disabled, and so is this.
         if (kept.length === 0) return;
+        const snapshot = { index: currentGroupIndex, keep: new Set(keep) };
+        // Moves on now; the trash waits out the undo window.
+        nextGroup();
+        await holdTrash({
+            commit: async () => {
+                let freed = 0;
+                let count = 0;
+                for (const path of trash) {
+                    if (await deleteFile(path)) {
+                        freed += bytesOf([path], statsRef.current);
+                        count++;
+                    }
+                }
+                setFreedBytes(prev => prev + freed);
+                setTrashedCount(prev => prev + count);
+                // Two or more kept on purpose are a decision about those files too.
+                remember(kept, 'kept');
+                reportFailures();
+            },
+            undo: () => {
+                gridRestoreRef.current = snapshot;
+                setStep('review');
+                setCurrentGroupIndex(snapshot.index);
+            },
+        }, trash.length, bytesOf(trash, statsRef.current));
+    };
+
+    /**
+     * Hold a trash for the undo window. One with nothing to trash — a page of
+     * keep-alls and skips — is committed at once: there is nothing to undo.
+     */
+    const holdTrash = async (action: HeldAction, files: number, bytes: number) => {
         setBusy(true);
         try {
-            let freed = 0;
-            let count = 0;
-            for (const path of trash) {
-                if (await deleteFile(path)) {
-                    freed += bytesOf([path], statsRef.current);
-                    count++;
-                }
+            if (files === 0) {
+                await holdRef.current.flush();
+                await action.commit();
+                return;
             }
-            setFreedBytes(prev => prev + freed);
-            setTrashedCount(prev => prev + count);
-            // Two or more kept on purpose are a decision about those files too.
-            remember(kept, 'kept');
+            await holdRef.current.hold({
+                commit: async () => { setPendingTrash(null); await action.commit(); },
+                undo: () => { setPendingTrash(null); action.undo(); },
+            });
+            setPendingTrash({ files, bytes, key: Date.now() });
         } finally {
             setBusy(false);
         }
-        nextGroup();
+    };
+
+    const undoTrash = () => holdRef.current.undo();
+
+    /** A failure is only known once the trash has actually run, after the window. */
+    const reportFailures = () => {
+        const failed = failedDeletesRef.current.length;
+        if (failed === 0) return;
+        setStatusMsg(m => (/^All .* (resolved|reviewed)!$/.test(m)
+            ? `${m.replace(/!$/, '')} — but ${failed} file${failed > 1 ? 's' : ''} could not be moved to Trash.`
+            : m));
     };
 
     /**
@@ -614,48 +697,55 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
      */
     const applyBulkPage = async () => {
         if (busy || !bulkMeasured) return;
-        setBusy(true);
-        try {
-            const decisions = bulkRows.map(rowDecision);
-            const trashing = decisions.filter((d): d is Extract<typeof d, { kind: 'trash' }> => d.kind === 'trash');
-            const paths = [...new Set(trashing.flatMap(d => [...d.keep, ...d.trash]))];
-            const now = paths.length > 0 ? await window.api.getFileInfo(paths).catch(() => ({})) : {};
-            const { confirmed, leftAlone } = confirmTrash(trashing, statsRef.current, now);
+        const decisions = bulkRows.map(rowDecision);
+        const snapshot = { page: bulkPage, rows: bulkRows, best: bulkBest };
+        const totals = pageTotals(bulkRows, fileInfos);
 
-            const gone: string[] = [];
-            let freed = 0;
-            for (const d of confirmed) {
-                for (const path of d.trash) {
-                    const outcome = await window.api.deleteFile(path).catch(() => ({ ok: false }));
-                    if (outcome.ok) {
-                        gone.push(path);
-                        freed += bytesOf([path], statsRef.current);
-                    } else {
-                        failedDeletesRef.current.push(path);
-                    }
-                }
-            }
-            if (gone.length > 0) onFilesDeleted?.(gone);
-            for (const d of decisions) {
-                if (d.kind === 'keepAll') remember(d.files, 'kept');
-                else if (d.kind === 'skip') remember(d.files, 'skipped');
-                else remember(d.keep, 'kept');
-            }
-            setFreedBytes(prev => prev + freed);
-            setTrashedCount(prev => prev + gone.length);
-            setClearSkipped(prev => prev + leftAlone);
-        } finally {
-            setBusy(false);
-        }
+        // Move on now; the trash waits out the undo window.
         if (bulkPage < pageCount(groups.length) - 1) {
             setBulkPage(p => p + 1);
         } else {
-            const failed = failedDeletesRef.current.length;
-            setStatusMsg(failed === 0
-                ? 'All similar groups reviewed!'
-                : `All similar groups reviewed — but ${failed} file${failed > 1 ? 's' : ''} could not be moved to Trash.`);
+            setStatusMsg('All similar groups reviewed!');
             setStep('done');
         }
+
+        await holdTrash({
+            commit: async () => {
+                const trashing = decisions.filter((d): d is Extract<typeof d, { kind: 'trash' }> => d.kind === 'trash');
+                const paths = [...new Set(trashing.flatMap(d => [...d.keep, ...d.trash]))];
+                const now = paths.length > 0 ? await window.api.getFileInfo(paths).catch(() => ({})) : {};
+                const { confirmed, leftAlone } = confirmTrash(trashing, statsRef.current, now);
+
+                const gone: string[] = [];
+                let freed = 0;
+                for (const d of confirmed) {
+                    for (const path of d.trash) {
+                        const outcome = await window.api.deleteFile(path).catch(() => ({ ok: false }));
+                        if (outcome.ok) {
+                            gone.push(path);
+                            freed += bytesOf([path], statsRef.current);
+                        } else {
+                            failedDeletesRef.current.push(path);
+                        }
+                    }
+                }
+                if (gone.length > 0) onFilesDeleted?.(gone);
+                for (const d of decisions) {
+                    if (d.kind === 'keepAll') remember(d.files, 'kept');
+                    else if (d.kind === 'skip') remember(d.files, 'skipped');
+                    else remember(d.keep, 'kept');
+                }
+                setFreedBytes(prev => prev + freed);
+                setTrashedCount(prev => prev + gone.length);
+                setClearSkipped(prev => prev + leftAlone);
+                reportFailures();
+            },
+            undo: () => {
+                bulkRestoreRef.current = snapshot;
+                setStep('bulk');
+                setBulkPage(snapshot.page);
+            },
+        }, totals.files, totals.bytes);
     };
 
     /** Leave the page view for the one-group grid, starting at this page's first group. */
@@ -678,14 +768,21 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
      * quick-moved the slide behind the modal, and Backspace trashed it.
      * Capture phase, so this runs first and the slideshow never sees the key.
      */
-    const keyStateRef = useRef({ step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, applyBulkPage, onClose: close });
+    const keyStateRef = useRef({ step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, applyBulkPage, undoTrash, onClose: close });
     useEffect(() => {
-        keyStateRef.current = { step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, applyBulkPage, onClose: close };
+        keyStateRef.current = { step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, applyBulkPage, undoTrash, onClose: close };
     });
     useEffect(() => {
         if (!isOpen) return;
         const onKey = (e: KeyboardEvent) => {
-            if (e.metaKey || e.ctrlKey) return; // menu chords stay the menu's
+            // ⌘Z undoes a held trash; App's own ⌘Z would undo a slideshow
+            // delete behind the modal instead, so it is taken here first.
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && keyStateRef.current.undoTrash()) {
+                e.preventDefault();
+                e.stopPropagation();
+                return;
+            }
+            if (e.metaKey || e.ctrlKey) return; // other menu chords stay the menu's
             e.stopPropagation();
             const k = keyStateRef.current;
             const target = e.target as HTMLElement | null;
@@ -1053,6 +1150,16 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                         </div>
                         );
                     })()}
+
+                    {pendingTrash && (
+                        <div className="dedupe-undo-bar" key={pendingTrash.key}>
+                            <span>
+                                Moving {pendingTrash.files} file{pendingTrash.files > 1 ? 's' : ''} ({formatBytes(pendingTrash.bytes)}) to the Trash…
+                            </span>
+                            <button className="text-btn dedupe-undo" onClick={undoTrash}>Undo (⌘Z)</button>
+                            <div className="dedupe-undo-timer" style={{ animationDuration: `${UNDO_WINDOW_MS}ms` }} />
+                        </div>
+                    )}
 
                     {step === 'done' && (
                         <div className="step-done">
