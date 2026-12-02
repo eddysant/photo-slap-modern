@@ -69,6 +69,8 @@ interface SettingsMenuProps {
     onFindDuplicates: () => void;
     onScanHealth: () => void;
     onSpaceReport: () => void;
+    /** Notices that went past, newest first — including any held back behind an Undo. */
+    recentNotices?: { message: string; at: number }[];
 }
 
 const Toggle = ({ checked, onChange, children }: { checked: boolean; onChange: () => void; children: React.ReactNode }) => (
@@ -227,6 +229,20 @@ export function SettingsMenu(props: SettingsMenuProps) {
                             <button className="retro-button compact" onClick={props.onSpaceReport}><FiPieChart /> Space Report</button>
                         </div>
                     </section>
+
+                    {props.recentNotices && props.recentNotices.length > 0 && (
+                        <section className="settings-section">
+                            <div className="settings-section-title">Recent notices</div>
+                            <ul className="recent-notices">
+                                {props.recentNotices.map((n, i) => (
+                                    <li key={`${n.at}-${i}`}>
+                                        <time>{new Date(n.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>
+                                        {n.message}
+                                    </li>
+                                ))}
+                            </ul>
+                        </section>
+                    )}
                 </motion.aside>
             )}
         </AnimatePresence>

@@ -93,3 +93,12 @@ describe('transition speed control', () => {
         expect(html).toMatch(/<option[^>]*value="faster"[^>]*selected/);
     });
 });
+
+describe('recent notices', () => {
+    it('lists what went past, and hides the section when there is nothing', () => {
+        expect(render({ recentNotices: [] })).not.toContain('Recent notices');
+        const html = render({ recentNotices: [{ message: "Skipping b.jpg — it can't be displayed", at: Date.UTC(2026, 0, 1, 15, 4) }] });
+        expect(html).toContain('Recent notices');
+        expect(html).toContain('Skipping b.jpg');
+    });
+});

@@ -2635,3 +2635,59 @@
   66%  { text-shadow: 2px -1px 0 var(--split-red), -2px 1px 0 var(--split-blue); }
   100% { text-shadow: 1px 1px 0 var(--split-red), -1px -1px 0 var(--split-blue); }
 }
+
+/* --- Keyboard focus ------------------------------------------------------
+   Several controls set `outline: none`, so tabbing through a window showed
+   no sign of where the keyboard was. :focus-visible is keyboard-only — a
+   click never draws it. Written with :is() so it outranks the class rules
+   that removed the outline, whichever came first. */
+:is(button, select, input, textarea, a, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--split-blue);
+  outline-offset: 2px;
+}
+
+.retro-button:focus-visible {
+  outline: 3px solid var(--split-blue);
+  outline-offset: 4px;
+}
+
+/* The grid's keyboard highlight (arrow keys), distinct from the slide
+   showing (.active) and from a selection (.selected). */
+.grid-cell.cursor {
+  outline: 3px solid var(--split-red);
+  outline-offset: -3px;
+  z-index: 1;
+}
+
+/* The bulk review's keyboard row (up and down arrows). */
+.bulk-row.bulk-focused {
+  border-color: var(--split-blue);
+  box-shadow: inset 3px 0 0 var(--split-blue);
+}
+
+/* Time left on a similar scan, under its bar. */
+.scan-eta {
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  color: #999;
+  margin-top: 6px;
+}
+
+/* Recent notices, in Options. */
+.recent-notices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  color: #ccc;
+}
+
+.recent-notices time {
+  color: #777;
+  margin-right: 8px;
+  font-variant-numeric: tabular-nums;
+}

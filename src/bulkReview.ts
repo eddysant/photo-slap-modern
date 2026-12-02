@@ -130,3 +130,29 @@ export function confirmTrash(
     }
     return { confirmed, leftAlone };
 }
+
+/**
+ * Keys in the page view. The grid review's keys, extended by a row: Up and
+ * Down choose the row the other keys act on, and digits toggle photos in
+ * that row by their position in it (0 is the tenth). A pure table, so the
+ * hint line and the handler cannot disagree and it is testable without a DOM.
+ */
+export type BulkKeyAction =
+    | { kind: 'apply' }
+    | { kind: 'focus'; delta: number }
+    | { kind: 'toggle'; index: number }
+    | { kind: 'keepAll' }
+    | { kind: 'skip' }
+    | { kind: 'preview' }
+    | null;
+
+export function bulkKeyAction(key: string): BulkKeyAction {
+    if (key === 'Enter') return { kind: 'apply' };
+    if (key === 'ArrowDown') return { kind: 'focus', delta: 1 };
+    if (key === 'ArrowUp') return { kind: 'focus', delta: -1 };
+    if (key === 'k' || key === 'K') return { kind: 'keepAll' };
+    if (key === 's' || key === 'S') return { kind: 'skip' };
+    if (key === ' ') return { kind: 'preview' };
+    if (/^[0-9]$/.test(key)) return { kind: 'toggle', index: key === '0' ? 9 : Number(key) - 1 };
+    return null;
+}

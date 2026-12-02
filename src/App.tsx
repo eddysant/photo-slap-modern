@@ -134,7 +134,7 @@ function App() {
   }, []);
 
   // Toast — optionally with a single action button (used by undo)
-  const { toast, showToast, dismissToast } = useToast()
+  const { toast, showToast, dismissToast, notices } = useToast()
 
   // A mirror for callbacks that must stay referentially stable: `allFiles`
   // changes often, and a callback closing over it re-registers the IPC
@@ -1002,6 +1002,7 @@ function App() {
         }}
         onScanHealth={openHealthScan}
         onSpaceReport={openSpaceReport}
+        recentNotices={notices}
       />
 
       {currentFile === null ? (
@@ -1187,6 +1188,11 @@ function App() {
           onMouseEnter={() => isHoveringControlsRef.current = true}
           onMouseLeave={() => {
             isHoveringControlsRef.current = false;
+            // The hide timer declines to fire while the pointer is over the
+            // controls, and used to schedule nothing in its place: leave them
+            // without moving the mouse again and they stayed up for good.
+            // Leaving starts the countdown afresh.
+            handleMouseMove();
           }}
         >
 

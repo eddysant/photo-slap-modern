@@ -148,3 +148,18 @@ describe('applying a page in the duplicate finder', () => {
         expect(body.match(/onFilesDeleted/g)).toHaveLength(1);
     });
 });
+
+describe('bulkKeyAction', () => {
+    it('maps the page keys', async () => {
+        const { bulkKeyAction } = await import('../src/bulkReview');
+        expect(bulkKeyAction('Enter')).toEqual({ kind: 'apply' });
+        expect(bulkKeyAction('ArrowDown')).toEqual({ kind: 'focus', delta: 1 });
+        expect(bulkKeyAction('ArrowUp')).toEqual({ kind: 'focus', delta: -1 });
+        expect(bulkKeyAction('K')).toEqual({ kind: 'keepAll' });
+        expect(bulkKeyAction('s')).toEqual({ kind: 'skip' });
+        expect(bulkKeyAction(' ')).toEqual({ kind: 'preview' });
+        expect(bulkKeyAction('1')).toEqual({ kind: 'toggle', index: 0 });
+        expect(bulkKeyAction('0')).toEqual({ kind: 'toggle', index: 9 });
+        expect(bulkKeyAction('Backspace')).toBeNull();
+    });
+});

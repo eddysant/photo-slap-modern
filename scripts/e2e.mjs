@@ -796,6 +796,93 @@ try {
     check('filename filter narrows the grid', grid.filteredCount === 1, `${grid.filteredCount} cell(s) for "b.png"`);
     check('clicking a cell jumps and closes the grid', grid.closed && grid.counter === `2 / ${fixtureCount}`, grid.counter);
 
+    console.log('grid keys and thumbnail size');
+    const gridKeys = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const pos = () => (document.querySelector('.file-info')?.textContent ?? '').trim().split(/\\s+/).slice(0, 3).join(' ');
+        const before = pos();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g' }));
+        await sleep(500);
+        const cursorName = () => document.querySelector('.grid-cell.cursor')?.getAttribute('title') ?? null;
+        // Off the filter field first. The slideshow ignores keys typed into a
+        // field, so with the filter focused the slide behind could never move
+        // and this check passed with the grid's key capture switched off. The
+        // case that matters is a key with nothing focused — after a click on
+        // the toolbar, say — which App's handler would otherwise act on.
+        document.activeElement?.blur?.();
+        await sleep(100);
+        const key = k => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+        const start = cursorName();
+        key('ArrowRight');
+        await sleep(200);
+        const afterRight = cursorName();
+        const behind = pos();
+        const width = () => document.querySelector('.grid-cell')?.getBoundingClientRect().width ?? 0;
+        const mediumWidth = width();
+        const size = document.querySelector('.grid-size-select');
+        const setSize = v => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(size, v); size.dispatchEvent(new Event('change', { bubbles: true })); };
+        setSize('large');
+        await sleep(400);
+        const largeWidth = width();
+        setSize('medium');
+        await sleep(300);
+        key('Enter');
+        await sleep(900);
+        const opened = { closed: !document.querySelector('.grid-overlay'), title: document.querySelector('.title-bar')?.textContent ?? '' };
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' })); // back to slide 1
+        await sleep(900);
+        return JSON.stringify({ before, start, afterRight, behind, mediumWidth, largeWidth, opened });
+    })()`).then(JSON.parse);
+    check('the grid highlights the slide showing', gridKeys.start !== null, JSON.stringify(gridKeys));
+    check('an arrow key moves the highlight, not the slideshow behind the grid',
+        gridKeys.afterRight !== null && gridKeys.afterRight !== gridKeys.start && gridKeys.behind === gridKeys.before,
+        `${gridKeys.start} -> ${gridKeys.afterRight}; behind: ${gridKeys.before} -> ${gridKeys.behind}`);
+    check('Enter opens the highlighted photo', gridKeys.opened.closed && gridKeys.opened.title === gridKeys.afterRight,
+        JSON.stringify(gridKeys.opened));
+    check('Large thumbnails are larger', gridKeys.largeWidth > gridKeys.mediumWidth * 1.2,
+        `${gridKeys.mediumWidth.toFixed(0)}px -> ${gridKeys.largeWidth.toFixed(0)}px`);
+
+    console.log('controls hide once the pointer leaves them');
+    const controls = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const visible = () => document.querySelector('.controls-overlay')?.classList.contains('visible') ?? false;
+        const bar = document.querySelector('.control-bar');
+        window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+        await sleep(200);
+        bar.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+        await sleep(3500);
+        const whileOver = visible();
+        // Leave, and do not move the mouse again.
+        bar.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+        await sleep(3600);
+        return JSON.stringify({ whileOver, afterLeaving: visible() });
+    })()`).then(JSON.parse);
+    check('the controls stay up while the pointer is over them', controls.whileOver, JSON.stringify(controls));
+    check('and hide once it leaves, with no further mouse movement — they used to stay up for good',
+        !controls.afterLeaving, JSON.stringify(controls));
+
+    console.log('keyboard focus is visible');
+    await cdp.evaluate(`(async () => {
+        document.querySelector('button[title="Settings"]').click();
+        await new Promise(r => setTimeout(r, 900));
+    })()`);
+    // Real key presses: :focus-visible is drawn for the keyboard, never for a click.
+    for (let i = 0; i < 2; i++) {
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 48 });
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 48 });
+        await sleep(150);
+    }
+    const focus = await cdp.evaluate(`(async () => {
+        const el = document.activeElement;
+        const cs = el ? getComputedStyle(el) : null;
+        const out = { tag: el?.tagName, cls: String(el?.className ?? '').slice(0, 40), style: cs?.outlineStyle, color: cs?.outlineColor, width: cs?.outlineWidth };
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await new Promise(r => setTimeout(r, 500));
+        return JSON.stringify(out);
+    })()`).then(JSON.parse);
+    check('tabbing shows where the keyboard is', focus.tag !== 'BODY' && focus.style === 'solid' && /0, 170, 255/.test(focus.color ?? ''),
+        JSON.stringify(focus));
+
     console.log('grid batch operations + filters');
     const gridBatch = await cdp.evaluate(`(async () => {
         const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1196,6 +1283,19 @@ try {
     const stillOnDisk = await fs.readdir(brokenFixture);
     check('undone delete never reached the Trash even after the window closed',
         stillOnDisk.length === filesOnDisk, JSON.stringify(stillOnDisk));
+
+    console.log('recent notices');
+    const recent = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        document.querySelector('button[title="Settings"]').click();
+        await sleep(900);
+        const list = [...document.querySelectorAll('.recent-notices li')].map(li => li.textContent);
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await sleep(500);
+        return JSON.stringify(list);
+    })()`).then(JSON.parse);
+    check('Options keeps the notices that went past', recent.some(n => /Skipping 9-corrupt\.jpg/.test(n)) && recent.some(n => /Deleted 3-last\.jpg/.test(n)),
+        JSON.stringify(recent.slice(0, 6)));
 
     if (resilience.hasMov) {
         console.log('QuickTime .mov playback');
@@ -1818,9 +1918,14 @@ try {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' })); await sleep(1200);
     })()`);
     const geo = await cdp.evaluate(`JSON.stringify({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio, on: document.querySelector('.title-bar')?.textContent })`).then(JSON.parse);
-    // Inside the window's left quarter: outside the tall photo (which sits in
-    // the middle), and inside the iris once it is about halfway open.
-    const probe = { x: Math.round(geo.w * 0.22), y: Math.round(geo.h * 0.5) };
+    // Just left of the tall photo's edge: outside the new photo, and as close
+    // to the middle as that allows, so the iris covers it for most of the
+    // wipe. A probe further out was inside for so short a stretch that a
+    // loaded machine caught it in one screenshot, and the check failed for
+    // want of evidence rather than for any fault. The tall photo is fitted
+    // to the window's height, so its edge follows from its 500x900 shape.
+    const tallLeft = (geo.w - geo.h * (500 / 900)) / 2;
+    const probe = { x: Math.round(tallLeft - 24), y: Math.round(geo.h * 0.5) };
     const distance = Math.hypot(probe.x - geo.w / 2, probe.y - geo.h / 2);
     const circleRadius = pct => (pct / 100) * Math.hypot(geo.w, geo.h) / Math.SQRT2;
     await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))`);
@@ -1914,11 +2019,23 @@ try {
         }));
         const initial = read();
         const label0 = document.querySelector('.bulk-apply')?.textContent ?? '';
-        // g2: these are "not duplicates" — keep them all.
-        [...rowOf('g2').querySelectorAll('button')].find(b => b.textContent === 'Keep all').click();
+        // The keyboard, as a person working through a page would: Up and Down
+        // choose a row, K keeps it all, a digit toggles a photo in it.
+        const bodyKey = k => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+        const rowsNow = () => [...document.querySelectorAll('.bulk-row')];
+        const focusRow = async target => {
+            const want = rowsNow().indexOf(target);
+            let at = rowsNow().findIndex(r => r.classList.contains('bulk-focused'));
+            while (at !== want) { bodyKey(want > at ? 'ArrowDown' : 'ArrowUp'); await sleep(80); at = rowsNow().findIndex(r => r.classList.contains('bulk-focused')); if (at < 0) break; }
+        };
+        // g2: these are "not duplicates" — K keeps them all.
+        await focusRow(rowOf('g2'));
+        bodyKey('k');
         await sleep(150);
-        // g3: keep the small copy too.
-        rowOf('g3').querySelector('[title$="/g3-small.jpg"]').click();
+        // g3: keep the small copy too, by its number in the row.
+        await focusRow(rowOf('g3'));
+        const g3Tiles = [...rowOf('g3').querySelectorAll('.bulk-tile')];
+        bodyKey(String(g3Tiles.findIndex(t => t.getAttribute('title').endsWith('/g3-small.jpg')) + 1));
         await sleep(150);
         // g1: the last kept photo cannot be sent.
         rowOf('g1').querySelector('[title$="/g1-orig.jpg"]').click();
@@ -1937,7 +2054,7 @@ try {
         ['g1', 'g2', 'g3'].every(g => { const r = rowFor(bulkPage.initial, g); return r?.best === `${g}-orig.jpg` && JSON.stringify(r.kept) === `["${g}-orig.jpg"]`; }),
         JSON.stringify(bulkPage.initial.map(r => [r.best, r.kept])));
     check('the Apply button says what the page will trash', /TRASH 6 FROM 3 GROUPS/.test(bulkPage.label0), bulkPage.label0);
-    check('Keep all, an extra keeper, and a refused last-keeper click all count',
+    check('K, a digit, and a refused last-keeper click all count',
         /TRASH 3 FROM 2 GROUPS/.test(bulkPage.label1)
             && JSON.stringify(rowFor(bulkPage.after, 'g1').kept) === '["g1-orig.jpg"]'
             && JSON.stringify(rowFor(bulkPage.after, 'g3').kept) === '["g3-orig.jpg","g3-small.jpg"]',

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FiAlertTriangle, FiFilm, FiHeart, FiSearch, FiCheckSquare, FiTrash2, FiX } from 'react-icons/fi';
 import { getDisplayUrl, thumbDisplayDim } from '../utils';
 import { filterGridFiles, type GridCullingFilter, type GridHealthFilter, type GridRatingFilter } from '../gridFilters';
+import { moveSelection, GRID_SIZES, type GridSize } from '../gridNav';
+import { usePersistedState } from '../hooks/usePersistedState';
 
 interface GridViewProps {
     files: MediaFile[];
@@ -24,7 +26,6 @@ interface GridViewProps {
     onScanHealth: () => void;
 }
 
-const CELL_MIN = 150;
 const GAP = 8;
 const OVERLAY_PAD_X = 16;
 const TOOLBAR_ALLOWANCE = 60;
@@ -56,6 +57,10 @@ export function GridView({
     const noteThumbFailed = (path: string) =>
         setFailedThumbs(prev => prev.has(path) ? prev : new Set(prev).add(path));
 
+    /** Small, medium or large thumbnails: remembered, and the smallest a cell may be. */
+    const [gridSize, setGridSize] = usePersistedState<GridSize>('gridSize', 'medium');
+    const CELL_MIN = GRID_SIZES[gridSize] ?? GRID_SIZES.medium;
+
     const overlayRef = useRef<HTMLDivElement>(null);
     const [scrollTop, setScrollTop] = useState(0);
     const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -85,6 +90,15 @@ export function GridView({
         culling: cullingDecisions,
     }), [files, filter, favsOnly, tagFilter, healthFilter, ratingFilter, cullingFilter, favorites, fileTags, healthIssues, ratings, cullingDecisions]);
 
+    /**
+     * The keyboard's place in the grid, as a position in the filtered list.
+     * It starts on the slide showing; null until the grid knows where that is.
+     */
+    const [cursor, setCursor] = useState<number | null>(null);
+    const cursorPos = cursor === null
+        ? Math.max(0, visible.findIndex(v => v.index === currentIndex))
+        : Math.min(cursor, Math.max(0, visible.length - 1));
+
     // ---- windowed layout ----
     const innerWidth = Math.max(0, viewport.width - OVERLAY_PAD_X * 2);
     const cols = Math.max(2, Math.floor((innerWidth + GAP) / (CELL_MIN + GAP)));
@@ -109,6 +123,61 @@ export function GridView({
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [viewport.width]);
+
+    /**
+     * Arrow keys move the highlight; Enter opens it (or toggles it in select
+     * mode). Taken in the capture phase and stopped there, like the duplicate
+     * finder, because App's handler is on the window too and would otherwise
+     * move the slideshow hidden behind the grid. Escape and G are left alone:
+     * they close the grid. The filename filter has focus when the grid opens,
+     * so Up, Down and Enter work from it — type to narrow, arrow into the
+     * results — while Left and Right stay its cursor keys once it has text.
+     */
+    const navRef = useRef({ cursorPos, cols, visible, selectMode, filter, rowHeight, viewport });
+    useEffect(() => { navRef.current = { cursorPos, cols, visible, selectMode, filter, rowHeight, viewport }; });
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
+            const n = navRef.current;
+            const target = e.target as HTMLElement | null;
+            const inFilter = target?.classList?.contains('grid-filter') ?? false;
+            const inOtherField = !inFilter && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target?.tagName ?? '');
+            if (inOtherField) return;
+            if (inFilter && n.filter && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
+            if (inFilter && (e.key === 'Home' || e.key === 'End')) return;
+            if (e.key === 'Enter') {
+                const hit = n.visible[n.cursorPos];
+                if (!hit) return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (n.selectMode) {
+                    setSelected(prev => {
+                        const next = new Set(prev);
+                        if (next.has(hit.file.path)) next.delete(hit.file.path); else next.add(hit.file.path);
+                        return next;
+                    });
+                }
+                else onSelect(hit.index);
+                return;
+            }
+            const rowsPerPage = Math.max(1, Math.floor(n.viewport.height / n.rowHeight) - 1);
+            const next = moveSelection(n.cursorPos, e.key, n.cols, n.visible.length, rowsPerPage);
+            if (next === null) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setCursor(next);
+            // Keep the highlight on screen.
+            const el = overlayRef.current;
+            if (el) {
+                const top = Math.floor(next / n.cols) * n.rowHeight + TOOLBAR_ALLOWANCE;
+                if (top < el.scrollTop + TOOLBAR_ALLOWANCE) el.scrollTop = Math.max(0, top - TOOLBAR_ALLOWANCE);
+                else if (top + n.rowHeight > el.scrollTop + el.clientHeight) el.scrollTop = top + n.rowHeight - el.clientHeight;
+            }
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const toggleSelected = (path: string) => {
         setSelected(prev => {
@@ -177,6 +246,10 @@ export function GridView({
                 ) : (
                     <button className="grid-chip" onClick={onScanHealth}><FiAlertTriangle size={12} /> Scan health</button>
                 )}
+                <select className="grid-tag-select grid-size-select" value={gridSize} title="Thumbnail size"
+                    onChange={e => setGridSize(e.target.value as GridSize)}>
+                    <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
+                </select>
                 <button
                     className={`grid-chip grid-select-toggle ${selectMode ? 'on' : ''}`}
                     onClick={() => { setSelectMode(v => !v); clearSelection(); }}
@@ -237,10 +310,10 @@ export function GridView({
                 onClick={e => e.stopPropagation()}
             >
                 {topSpace > 0 && <div style={{ gridColumn: '1/-1', height: topSpace }} />}
-                {slice.map(({ file, index }) => (
+                {slice.map(({ file, index }, i) => (
                     <button
                         key={file.path}
-                        className={`grid-cell ${index === currentIndex ? 'active' : ''} ${selected.has(file.path) ? 'selected' : ''}`}
+                        className={`grid-cell ${index === currentIndex ? 'active' : ''} ${selected.has(file.path) ? 'selected' : ''} ${firstRow * cols + i === cursorPos ? 'cursor' : ''}`}
                         style={{ height: cellSize }}
                         title={file.name}
                         onClick={() => {

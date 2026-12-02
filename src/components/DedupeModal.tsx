@@ -7,7 +7,9 @@ import { planExactClear, confirmPlan, displayPath, duplicateFolders } from '../e
 import {
     type BulkRow, BULK_PAGE_SIZE, initialRow, toggleInRow, setRowMode, rowDecision,
     pageTotals, confirmTrash, pageCount, pageSlice,
+    bulkKeyAction,
 } from '../bulkReview';
+import { scanEta } from '../scanEta';
 import { createHold, type HeldAction } from '../heldAction';
 import { UNDO_WINDOW_MS } from '../hooks/usePendingDeletes';
 import { groupSimilar } from '../similarity';
@@ -108,6 +110,9 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     const [bulkRows, setBulkRows] = useState<BulkRow[]>([]);
     const [bulkBest, setBulkBest] = useState<(string | null)[]>([]);
     const [bulkMeasured, setBulkMeasured] = useState(false);
+    /** The row the keys act on (Up and Down), and the photo under the pointer (Space). */
+    const [bulkFocus, setBulkFocus] = useState(0);
+    const [bulkHover, setBulkHover] = useState<string | null>(null);
     /**
      * The undo window (heldAction.ts). An Apply moves on at once but its
      * trash waits UNDO_WINDOW_MS; `pendingTrash` drives the undo bar, and the
@@ -131,6 +136,8 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     const [strictness, setStrictness] = useState(0);
     const [includeVideos, setIncludeVideos] = useState(true);
     const [progress, setProgress] = useState(0);
+    /** "1,204 / 48,000 · 38 files/s · about 21 min left", under the bar. */
+    const [etaLabel, setEtaLabel] = useState('');
     const [statusMsg, setStatusMsg] = useState('');
     const [groups, setGroups] = useState<DuplicateGroup[]>([]);
     const [currentGroupIndex, setCurrentGroupIndex] = useState(0);
@@ -358,6 +365,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                 setBulkBest(best);
                 setBulkRows(onPage.map((g, i) => initialRow(g.files, best[i])));
             }
+            setBulkFocus(0);
             setBulkMeasured(true);
         });
         return () => { cancelled = true; };
@@ -523,6 +531,12 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             };
 
             setStatusMsg(scanStatus(toHash, reused));
+            setEtaLabel('');
+            const hashStart = performance.now();
+            const tick = (done: number) => {
+                setProgress(Math.round((done / toHash) * 100));
+                setEtaLabel(scanEta(done, toHash, performance.now() - hashStart).label);
+            };
             setProgress(toHash === 0 ? 100 : 0);
 
             const fresh: PathHash[] = [];
@@ -533,7 +547,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                 const imageHashes = await new Promise<PathHash[]>((resolve, reject) => {
                     worker.onmessage = (e: MessageEvent<PHashMessage>) => {
                         if (e.data.type === 'progress') {
-                            setProgress(Math.round((e.data.done / toHash) * 100));
+                            tick(e.data.done);
                         } else if (e.data.type === 'hashes') {
                             // Stored as they arrive: a scan closed at 90%
                             // keeps the 90%.
@@ -557,7 +571,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                     fresh.push(entry);
                     remember([entry]);
                 }
-                setProgress(Math.round(((img.missing.length + i + 1) / toHash) * 100));
+                tick(img.missing.length + i + 1);
             }
 
             // Group by similarity, transitively (A~B and B~C land together).
@@ -768,10 +782,9 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
      * quick-moved the slide behind the modal, and Backspace trashed it.
      * Capture phase, so this runs first and the slideshow never sees the key.
      */
-    const keyStateRef = useRef({ step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, applyBulkPage, undoTrash, onClose: close });
-    useEffect(() => {
-        keyStateRef.current = { step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, applyBulkPage, undoTrash, onClose: close };
-    });
+    const keyState = { step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, applyBulkPage, undoTrash, onClose: close, bulkRows, bulkFocus, bulkHover, bulkBest, setRow };
+    const keyStateRef = useRef(keyState);
+    useEffect(() => { keyStateRef.current = keyState; });
     useEffect(() => {
         if (!isOpen) return;
         const onKey = (e: KeyboardEvent) => {
@@ -793,10 +806,26 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                 return;
             }
             if (k.step === 'bulk') {
-                if (e.key === 'Enter') {
-                    e.preventDefault();
-                    if (k.preview) setPreview(null);
+                const action = bulkKeyAction(e.key);
+                if (!action) return;
+                e.preventDefault();
+                const row = k.bulkRows[k.bulkFocus];
+                if (action.kind === 'apply') {
+                    setPreview(null);
                     void k.applyBulkPage();
+                } else if (action.kind === 'focus') {
+                    const next = Math.max(0, Math.min(k.bulkRows.length - 1, k.bulkFocus + action.delta));
+                    setBulkFocus(next);
+                    document.querySelectorAll('.bulk-row')[next]?.scrollIntoView({ block: 'nearest' });
+                } else if (action.kind === 'preview') {
+                    setPreview(k.preview ? null : (k.bulkHover ?? (k.bulkBest[k.bulkFocus] ?? row?.files[0] ?? null)));
+                } else if (row) {
+                    if (action.kind === 'toggle') {
+                        const path = row.files[action.index];
+                        if (path) k.setRow(k.bulkFocus, toggleInRow(row, path));
+                    } else {
+                        k.setRow(k.bulkFocus, setRowMode(row, action.kind));
+                    }
                 }
                 return;
             }
@@ -904,6 +933,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                                     <div className="progress-bar" style={{ width: `${progress}%` }}></div>
                                 </div>
                             )}
+                            {strictness > 0 && etaLabel && <div className="scan-eta">{etaLabel}</div>}
                         </div>
                     )}
 
@@ -995,7 +1025,8 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                             <div className="bulk-rows">
                                 {!bulkMeasured && <div className="spinner"></div>}
                                 {bulkMeasured && bulkRows.map((row, r) => (
-                                    <div key={row.files[0]} className={`bulk-row bulk-mode-${row.mode}`}>
+                                    <div key={row.files[0]} className={`bulk-row bulk-mode-${row.mode} ${r === bulkFocus ? 'bulk-focused' : ''}`}
+                                        onMouseEnter={() => setBulkFocus(r)}>
                                         <div className="bulk-row-tiles">
                                             {row.files.map(path => {
                                                 const isKept = row.mode !== 'pick' || row.keep.has(path);
@@ -1006,6 +1037,8 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                                                         key={path}
                                                         className={`dedupe-tile bulk-tile ${isKept ? 'kept' : 'trashed'}`}
                                                         onClick={() => setRow(r, toggleInRow(row, path))}
+                                                        onMouseEnter={() => setBulkHover(path)}
+                                                        onMouseLeave={() => setBulkHover(h => (h === path ? null : h))}
                                                         title={path}
                                                     >
                                                         <div className="dedupe-tile-media">
@@ -1052,7 +1085,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                                 <button className="text-btn" onClick={reviewOneByOne}>One group at a time</button>
                             </div>
                             <div className="dedupe-hint">
-                                The best photo in each group is already kept · click a photo to keep or trash it · Keep all or Skip for a whole group
+                                The best photo in each group is already kept · click or press 1–9 to keep or trash a photo · ↑↓ choose a row · K keep all · S skip · Space look closer
                             </div>
 
                             {preview && (
