@@ -1122,6 +1122,18 @@
   justify-content: center !important;
 }
 
+/* The slide wrapper is opaque, in the colour behind it. A reveal (star,
+   iris, blinds) uncovers the incoming slide over the outgoing one, and a
+   transparent slide only covers where its photo is: going from a landscape
+   photo to a portrait one, the old photo stayed visible either side of the
+   new one for the whole wipe, then blinked away when the old slide was
+   removed. Being the same colour as what is behind it, this changes nothing
+   for any other transition. The ambient letterbox sets its own colour inline,
+   which wins. */
+.slide-frame {
+  background-color: var(--bg-primary);
+}
+
 /* The slide wrapper. Its ::after is a white layer that is invisible unless a
    transition drives --crt-flash (CRT Power-Off burns the picture out to a
    bright line). An animated CSS variable rather than `filter`, which
