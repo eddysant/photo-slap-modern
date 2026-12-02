@@ -921,6 +921,91 @@
   margin-top: 8px;
 }
 
+/* Similar photos, a page of groups at a time */
+.step-bulk {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  flex: 1;
+}
+
+.bulk-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.bulk-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  background: #141414;
+  border: 1px solid #2a2a2a;
+}
+
+.bulk-row-tiles {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bulk-tile {
+  width: 132px;
+  flex: none;
+}
+
+/* 4:3 rather than square: most camera photos are, and a square tile spends
+   a quarter of every row on black bands, which is rows off the page. */
+.bulk-tile .dedupe-tile-media {
+  aspect-ratio: 4 / 3;
+}
+
+.bulk-tile .dedupe-tile-best,
+.bulk-tile .dedupe-tile-verdict {
+  font-size: 0.6rem;
+}
+
+.bulk-tile-meta {
+  font-size: 0.65rem;
+  color: #999;
+  padding: 3px 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bulk-row-actions {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: stretch;
+}
+
+/* A row that keeps everything, or is left for later, trashes nothing:
+   every tile reads as kept, and the row steps back so the eye goes to the
+   rows that will act. */
+.bulk-mode-keepAll,
+.bulk-mode-skip {
+  opacity: 0.6;
+}
+
+.bulk-mode-skip .dedupe-tile {
+  border-color: #555;
+}
+
+.bulk-rows > .spinner {
+  margin: 40px auto;
+}
+
 /* Exact duplicates: one summary and one button instead of a group at a time */
 .step-exact {
   display: flex;

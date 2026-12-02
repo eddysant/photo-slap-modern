@@ -4,6 +4,10 @@ import { bmvbhash } from 'blockhash-core';
 import { getFileUrl, getDisplayUrl, formatBytes } from '../utils';
 import { pickBest, splitGroup, bytesOf, groupMaxima, gridKeyAction } from '../dedupeBest';
 import { planExactClear, confirmPlan, displayPath, duplicateFolders } from '../exactClear';
+import {
+    type BulkRow, BULK_PAGE_SIZE, initialRow, toggleInRow, setRowMode, rowDecision,
+    pageTotals, confirmTrash, pageCount, pageSlice,
+} from '../bulkReview';
 import { groupSimilar } from '../similarity';
 import { splitKnown, inScanOrder, withStamps, scanStatus, type PathHash } from '../hashReuse';
 import {
@@ -91,7 +95,17 @@ function splitPath(path: string) {
 }
 
 export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: DedupeModalProps) {
-    const [step, setStep] = useState<'intro' | 'scanning' | 'exactSummary' | 'clearing' | 'review' | 'done'>('intro');
+    const [step, setStep] = useState<'intro' | 'scanning' | 'exactSummary' | 'clearing' | 'bulk' | 'review' | 'done'>('intro');
+    /**
+     * Similar groups are reviewed a page at a time (bulkReview.ts): every
+     * row on screen with its best photo already kept, and one Apply for the
+     * page. The rows are the page's working state; `bulkBest` is each row's
+     * pre-pick, for the badge.
+     */
+    const [bulkPage, setBulkPage] = useState(0);
+    const [bulkRows, setBulkRows] = useState<BulkRow[]>([]);
+    const [bulkBest, setBulkBest] = useState<(string | null)[]>([]);
+    const [bulkMeasured, setBulkMeasured] = useState(false);
     /**
      * Exact groups can be cleared in one step (exactClear.ts): every copy is
      * the same bytes, so the grid could only ever say "keep one". The folder
@@ -175,6 +189,8 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             setPreview(null);
             setPreferFolder(null);
             setClearSkipped(0);
+            setBulkPage(0);
+            setBulkRows([]);
             cancelClearRef.current = false;
             failedDeletesRef.current = [];
             statsRef.current = {};
@@ -285,8 +301,41 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         setCurrentGroupIndex(0);
         // Exact groups stop at a summary first: clearing them all is the
         // common answer, and the one-by-one review is still a click away.
-        setStep(open[0].type === 'exact' ? 'exactSummary' : 'review');
+        // Similar groups open as pages of groups, each with its best photo
+        // kept: a library-sized scan is thousands of groups, and nearly all of
+        // them are a burst or a resave where the pre-pick is the answer.
+        setBulkPage(0);
+        setStep(open[0].type === 'exact' ? 'exactSummary' : 'bulk');
     };
+
+    /**
+     * Measure a page, then pre-pick every row on it. Dimensions come from the
+     * originals' headers, a page at a time — measuring every group up front
+     * would be thousands of header reads before the first page could show.
+     * Cancelled on a page change, or a slow answer would overwrite the rows
+     * of the page now on screen.
+     */
+    useEffect(() => {
+        if (step !== 'bulk') return;
+        const onPage = pageSlice(groups, bulkPage);
+        if (onPage.length === 0) return;
+        let cancelled = false;
+        setBulkMeasured(false);
+        setPreview(null);
+        const images = onPage.flatMap(g => g.files).filter(p => !isVideoFile(p));
+        void window.api.getFileDimensions(images).catch(() => ({})).then(found => {
+            if (cancelled) return;
+            setDimensions(prev => ({ ...prev, ...found }));
+            const best = onPage.map(g => pickBest(g.files, statsRef.current, found));
+            setBulkBest(best);
+            setBulkRows(onPage.map((g, i) => initialRow(g.files, best[i])));
+            setBulkMeasured(true);
+        });
+        return () => { cancelled = true; };
+    }, [step, groups, bulkPage]);
+
+    const setRow = (index: number, next: BulkRow) =>
+        setBulkRows(rows => rows.map((row, i) => (i === index ? next : row)));
 
     /**
      * Keeps one copy of every exact group and trashes the rest. The plan is
@@ -555,6 +604,66 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         nextGroup();
     };
 
+    /**
+     * Apply the page: every row's decision at once. The trash decisions are
+     * checked against the disk first (confirmTrash) — a photo edited since the
+     * scan is left alone, and a row whose kept photos have all changed or gone
+     * trashes nothing. Then one pass through the Trash, one report to the
+     * slideshow, and every row's answer into the history, so a re-scan does
+     * not ask again.
+     */
+    const applyBulkPage = async () => {
+        if (busy || !bulkMeasured) return;
+        setBusy(true);
+        try {
+            const decisions = bulkRows.map(rowDecision);
+            const trashing = decisions.filter((d): d is Extract<typeof d, { kind: 'trash' }> => d.kind === 'trash');
+            const paths = [...new Set(trashing.flatMap(d => [...d.keep, ...d.trash]))];
+            const now = paths.length > 0 ? await window.api.getFileInfo(paths).catch(() => ({})) : {};
+            const { confirmed, leftAlone } = confirmTrash(trashing, statsRef.current, now);
+
+            const gone: string[] = [];
+            let freed = 0;
+            for (const d of confirmed) {
+                for (const path of d.trash) {
+                    const outcome = await window.api.deleteFile(path).catch(() => ({ ok: false }));
+                    if (outcome.ok) {
+                        gone.push(path);
+                        freed += bytesOf([path], statsRef.current);
+                    } else {
+                        failedDeletesRef.current.push(path);
+                    }
+                }
+            }
+            if (gone.length > 0) onFilesDeleted?.(gone);
+            for (const d of decisions) {
+                if (d.kind === 'keepAll') remember(d.files, 'kept');
+                else if (d.kind === 'skip') remember(d.files, 'skipped');
+                else remember(d.keep, 'kept');
+            }
+            setFreedBytes(prev => prev + freed);
+            setTrashedCount(prev => prev + gone.length);
+            setClearSkipped(prev => prev + leftAlone);
+        } finally {
+            setBusy(false);
+        }
+        if (bulkPage < pageCount(groups.length) - 1) {
+            setBulkPage(p => p + 1);
+        } else {
+            const failed = failedDeletesRef.current.length;
+            setStatusMsg(failed === 0
+                ? 'All similar groups reviewed!'
+                : `All similar groups reviewed — but ${failed} file${failed > 1 ? 's' : ''} could not be moved to Trash.`);
+            setStep('done');
+        }
+    };
+
+    /** Leave the page view for the one-group grid, starting at this page's first group. */
+    const reviewOneByOne = () => {
+        setCurrentGroupIndex(bulkPage * BULK_PAGE_SIZE);
+        setStep('review');
+    };
+
     const toggleKeep = (path: string) => {
         setKeep(prev => {
             const next = new Set(prev);
@@ -569,9 +678,9 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
      * quick-moved the slide behind the modal, and Backspace trashed it.
      * Capture phase, so this runs first and the slideshow never sees the key.
      */
-    const keyStateRef = useRef({ step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, onClose: close });
+    const keyStateRef = useRef({ step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, applyBulkPage, onClose: close });
     useEffect(() => {
-        keyStateRef.current = { step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, onClose: close };
+        keyStateRef.current = { step, groupFiles, preview, hovered, best, resolveGroup, toggleKeep, applyBulkPage, onClose: close };
     });
     useEffect(() => {
         if (!isOpen) return;
@@ -584,6 +693,14 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             if (e.key === 'Escape') {
                 e.preventDefault();
                 if (k.preview) setPreview(null); else k.onClose();
+                return;
+            }
+            if (k.step === 'bulk') {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (k.preview) setPreview(null);
+                    void k.applyBulkPage();
+                }
                 return;
             }
             if (k.step !== 'review') return;
@@ -764,6 +881,94 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                             <button className="text-btn" onClick={() => { cancelClearRef.current = true; }}>Stop</button>
                         </div>
                     )}
+
+                    {step === 'bulk' && (() => {
+                        const totals = pageTotals(bulkRows, fileInfos);
+                        const pages = pageCount(groups.length);
+                        const first = bulkPage * BULK_PAGE_SIZE + 1;
+                        const last = Math.min(groups.length, first + BULK_PAGE_SIZE - 1);
+                        return (
+                        <div className="step-bulk">
+                            <div className="progress-indicator">
+                                Groups {first}–{last} of {groups.length} · page {bulkPage + 1} / {pages}
+                                {suppressed > 0 && ` (${suppressed} already decided)`}
+                                {freedBytes > 0 && <span className="dedupe-freed"> · {formatBytes(freedBytes)} freed</span>}
+                            </div>
+
+                            <div className="bulk-rows">
+                                {!bulkMeasured && <div className="spinner"></div>}
+                                {bulkMeasured && bulkRows.map((row, r) => (
+                                    <div key={row.files[0]} className={`bulk-row bulk-mode-${row.mode}`}>
+                                        <div className="bulk-row-tiles">
+                                            {row.files.map(path => {
+                                                const isKept = row.mode !== 'pick' || row.keep.has(path);
+                                                const dims = dimensions[path];
+                                                const info = fileInfos[path];
+                                                return (
+                                                    <div
+                                                        key={path}
+                                                        className={`dedupe-tile bulk-tile ${isKept ? 'kept' : 'trashed'}`}
+                                                        onClick={() => setRow(r, toggleInRow(row, path))}
+                                                        title={path}
+                                                    >
+                                                        <div className="dedupe-tile-media">
+                                                            <TileMedia path={path} onVideoDimensions={recordVideoDimensions} />
+                                                            {path === bulkBest[r] && <span className="dedupe-tile-best">BEST</span>}
+                                                            <span className="dedupe-tile-verdict">{isKept ? <><FiCheck /> KEEP</> : 'TRASH'}</span>
+                                                            <button
+                                                                className="dedupe-tile-zoom"
+                                                                title="Look closer"
+                                                                onClick={e => { e.stopPropagation(); setPreview(path); }}
+                                                            >
+                                                                <FiMaximize2 />
+                                                            </button>
+                                                        </div>
+                                                        <div className="bulk-tile-meta">
+                                                            {dims ? `${dims.w}×${dims.h}` : '?'} · {info ? formatBytes(info.size) : '…'}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                        <div className="bulk-row-actions">
+                                            <button
+                                                className={`text-btn ${row.mode === 'keepAll' ? 'strictness-active' : ''}`}
+                                                onClick={() => setRow(r, setRowMode(row, 'keepAll'))}
+                                                title="These are not duplicates — keep them all"
+                                            >Keep all</button>
+                                            <button
+                                                className={`text-btn ${row.mode === 'skip' ? 'strictness-active' : ''}`}
+                                                onClick={() => setRow(r, setRowMode(row, 'skip'))}
+                                                title="Decide about this group another time"
+                                            >Skip</button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+
+                            <div className="group-actions">
+                                <button className="retro-button primary bulk-apply" disabled={!bulkMeasured || busy} onClick={() => void applyBulkPage()}>
+                                    {totals.files === 0
+                                        ? 'NOTHING TO TRASH — NEXT PAGE (ENTER)'
+                                        : `TRASH ${totals.files} FROM ${totals.groups} GROUP${totals.groups > 1 ? 'S' : ''} · ${formatBytes(totals.bytes)} (ENTER)`}
+                                </button>
+                                <button className="text-btn" onClick={reviewOneByOne}>One group at a time</button>
+                            </div>
+                            <div className="dedupe-hint">
+                                The best photo in each group is already kept · click a photo to keep or trash it · Keep all or Skip for a whole group
+                            </div>
+
+                            {preview && (
+                                <div className="dedupe-preview" onClick={() => setPreview(null)}>
+                                    {isVideoFile(preview)
+                                        ? <video src={getFileUrl(preview)} muted controls autoPlay loop onClick={e => e.stopPropagation()} />
+                                        : <img src={getDisplayUrl(preview, PREVIEW_DIM)} alt="" />}
+                                    <div className="dedupe-preview-name">{splitPath(preview).name} — Esc to close</div>
+                                </div>
+                            )}
+                        </div>
+                        );
+                    })()}
 
                     {step === 'review' && (() => {
                         const { kept, trash } = splitGroup(groupFiles, keep);

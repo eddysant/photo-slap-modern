@@ -282,6 +282,7 @@ let deepFixture = null;
 let trashFailFixture = null;
 let exactFixture = null;
 let placeFixture = null;
+let bulkFixture = null;
 try {
     const page = await waitForPage();
     cdp = await connect(page);
@@ -808,7 +809,12 @@ try {
         slider.dispatchEvent(new Event('input', { bubbles: true }));
         await sleep(100);
         btnByText('START SCAN').click();
-        for (let i = 0; i < 120 && !document.querySelector('.step-review, .step-done'); i++) await sleep(250);
+        // Similar scans open a page of groups (checked in its own launch);
+        // this one goes on to the one-group grid, which is still on offer.
+        for (let i = 0; i < 120 && !document.querySelector('.step-bulk, .step-review, .step-done'); i++) await sleep(250);
+        for (let i = 0; i < 40 && document.querySelector('.bulk-apply')?.disabled !== false && document.querySelector('.step-bulk'); i++) await sleep(100);
+        btnByText('One group at a time')?.click();
+        for (let i = 0; i < 40 && !document.querySelector('.step-review, .step-done'); i++) await sleep(100);
         // The grid pre-picks once the group is measured; wait for that.
         for (let i = 0; i < 40 && !document.querySelector('.dedupe-tile-best'); i++) await sleep(100);
         await sleep(300);
@@ -1679,6 +1685,156 @@ try {
         JSON.stringify(watched.seen));
     check('the deleted photo really did reach the Trash', !placeLeft.includes(watched.deleted), JSON.stringify(placeLeft));
 
+    console.log('similar photos, a page of groups at a time');
+    cdp.close();
+    cdp = null;
+    await shutdownApp(child);
+    /*
+     * Three groups of genuinely similar photos — an original, a half-size
+     * copy and a low-quality resave of each — and two photos like nothing
+     * else. High-contrast shapes, because a perceptual hash of a flat colour
+     * is the same for every flat colour, and the "unrelated" photos would
+     * group with each other.
+     */
+    bulkFixture = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-bulk-'));
+    const bk = (...p) => path.join(bulkFixture, ...p);
+    const pattern = {
+        g1: '<rect width="600" height="900" fill="white"/>',                                   // left half white
+        g2: '<rect width="1200" height="450" fill="white"/>',                                  // top half white
+        g3: [0, 1, 2, 3].flatMap(r => [0, 1, 2, 3].filter(c => (r + c) % 2 === 0)
+            .map(c => `<rect x="${c * 300}" y="${r * 225}" width="300" height="225" fill="white"/>`)).join(''), // checkerboard
+        u1: '<polygon points="0,0 1200,0 0,900" fill="white"/>',                               // diagonal
+        u2: '<circle cx="600" cy="450" r="330" fill="white"/>',                                // circle
+    };
+    const bulkSvg = name => Buffer.from(`<svg width="1200" height="900" xmlns="http://www.w3.org/2000/svg"><rect width="1200" height="900" fill="black"/>${pattern[name]}</svg>`);
+    for (const g of ['g1', 'g2', 'g3']) {
+        await sharp(bulkSvg(g)).jpeg({ quality: 95 }).toFile(bk(`${g}-orig.jpg`));
+        await sharp(bulkSvg(g)).resize(600, 450).jpeg({ quality: 95 }).toFile(bk(`${g}-small.jpg`));
+        await sharp(bulkSvg(g)).jpeg({ quality: 30 }).toFile(bk(`${g}-q30.jpg`));
+    }
+    for (const u of ['u1', 'u2']) await sharp(bulkSvg(u)).jpeg({ quality: 95 }).toFile(bk(`${u}.jpg`));
+    await fs.writeFile(cfg, JSON.stringify({
+        transitionStyle: 'fade', isShuffle: true, mediaFilter: 'both', sortOrder: 'name',
+        isKenBurns: false, isExifEnabled: false, isSmart: false, slideDuration: 600000,
+        remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: false, dedupeDecisions: {},
+    }));
+    child = launchApp(bulkFixture);
+    cdp = await attach();
+    let bulkShow = '';
+    for (let i = 0; i < 40; i++) {
+        bulkShow = await cdp.evaluate(`document.querySelector('.file-info')?.textContent ?? ''`);
+        if (bulkShow.includes('/ 11')) break;
+        await sleep(500);
+    }
+    check('relaunched into a library of similar photos', bulkShow.includes('/ 11'), bulkShow);
+
+    const bulkPage = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const btnByText = txt => [...document.querySelectorAll('button')].find(b => b.textContent.toUpperCase().includes(txt.toUpperCase()));
+        const name = () => document.querySelector('.title-bar')?.textContent ?? '';
+        const press = k => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+        await sleep(1200);
+        // Watch a photo no group will touch, wherever it sits in the shuffle.
+        for (let i = 0; i < 12 && !name().startsWith('u'); i++) { press('ArrowRight'); await sleep(700); }
+        const watching = name();
+        document.querySelector('button[title="Settings"]').click();
+        await sleep(500);
+        btnByText('FIND DUPLICATES').click();
+        await sleep(300);
+        const slider = document.querySelector('.strictness-slider');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, '1'); // Strict
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+        await sleep(100);
+        btnByText('START SCAN').click();
+        for (let i = 0; i < 160 && !document.querySelector('.step-bulk, .step-done'); i++) await sleep(250);
+        for (let i = 0; i < 60 && document.querySelector('.bulk-apply')?.disabled !== false; i++) await sleep(100);
+        await sleep(300);
+        const rowOf = g => [...document.querySelectorAll('.bulk-row')].find(r => r.querySelector('[title$="/' + g + '-orig.jpg"]'));
+        const read = () => [...document.querySelectorAll('.bulk-row')].map(r => ({
+            files: [...r.querySelectorAll('.bulk-tile')].map(t => t.getAttribute('title').split('/').pop()).sort(),
+            best: r.querySelector('.dedupe-tile-best')?.closest('.bulk-tile')?.getAttribute('title').split('/').pop(),
+            kept: [...r.querySelectorAll('.bulk-tile.kept')].map(t => t.getAttribute('title').split('/').pop()).sort(),
+        }));
+        const initial = read();
+        const label0 = document.querySelector('.bulk-apply')?.textContent ?? '';
+        // g2: these are "not duplicates" — keep them all.
+        [...rowOf('g2').querySelectorAll('button')].find(b => b.textContent === 'Keep all').click();
+        await sleep(150);
+        // g3: keep the small copy too.
+        rowOf('g3').querySelector('[title$="/g3-small.jpg"]').click();
+        await sleep(150);
+        // g1: the last kept photo cannot be sent.
+        rowOf('g1').querySelector('[title$="/g1-orig.jpg"]').click();
+        await sleep(150);
+        const after = read();
+        const label1 = document.querySelector('.bulk-apply')?.textContent ?? '';
+        return JSON.stringify({ watching, initial, label0, after, label1, header: document.querySelector('.progress-indicator')?.textContent ?? '' });
+    })()`).then(JSON.parse);
+    const rowFor = (rows, g) => rows.find(r => r.files.includes(`${g}-orig.jpg`));
+    check('a Strict scan opens a page of groups, not one group', bulkPage.initial.length === 3 && /Groups 1–3 of 3/.test(bulkPage.header),
+        `${bulkPage.header} ${JSON.stringify(bulkPage.initial.map(r => r.files))}`);
+    check('each group is the original, its small copy and its resave',
+        ['g1', 'g2', 'g3'].every(g => JSON.stringify(rowFor(bulkPage.initial, g)?.files) === JSON.stringify([`${g}-orig.jpg`, `${g}-q30.jpg`, `${g}-small.jpg`])),
+        JSON.stringify(bulkPage.initial.map(r => r.files)));
+    check('every row already keeps its best photo — the original, and only it',
+        ['g1', 'g2', 'g3'].every(g => { const r = rowFor(bulkPage.initial, g); return r?.best === `${g}-orig.jpg` && JSON.stringify(r.kept) === `["${g}-orig.jpg"]`; }),
+        JSON.stringify(bulkPage.initial.map(r => [r.best, r.kept])));
+    check('the Apply button says what the page will trash', /TRASH 6 FROM 3 GROUPS/.test(bulkPage.label0), bulkPage.label0);
+    check('Keep all, an extra keeper, and a refused last-keeper click all count',
+        /TRASH 3 FROM 2 GROUPS/.test(bulkPage.label1)
+            && JSON.stringify(rowFor(bulkPage.after, 'g1').kept) === '["g1-orig.jpg"]'
+            && JSON.stringify(rowFor(bulkPage.after, 'g3').kept) === '["g3-orig.jpg","g3-small.jpg"]',
+        `${bulkPage.label1} ${JSON.stringify(bulkPage.after.map(r => r.kept))}`);
+
+    // A photo edited between the scan and Apply is no longer known to be a
+    // lesser copy of anything, and must be left where it is.
+    const editedLater = new Date(Date.now() + 60_000);
+    await fs.utimes(bk('g1-q30.jpg'), editedLater, editedLater);
+
+    const applied = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        for (let i = 0; i < 80 && !document.querySelector('.step-done'); i++) await sleep(150);
+        const notes = [...document.querySelectorAll('.dedupe-done-note')].map(n => n.textContent);
+        const status = document.querySelector('.step-done h3')?.textContent ?? '';
+        [...document.querySelectorAll('button')].find(b => b.textContent === 'CLOSE')?.click();
+        await sleep(900);
+        return JSON.stringify({ notes, status, on: document.querySelector('.title-bar')?.textContent ?? '', pos: document.querySelector('.file-info')?.textContent ?? '' });
+    })()`).then(JSON.parse);
+    const bulkLeft = (await fs.readdir(bulkFixture)).filter(n => n.endsWith('.jpg')).sort();
+    const expectedLeft = ['g1-orig.jpg', 'g1-q30.jpg', 'g2-orig.jpg', 'g2-q30.jpg', 'g2-small.jpg', 'g3-orig.jpg', 'g3-small.jpg', 'u1.jpg', 'u2.jpg'];
+    check('Enter applied the whole page — exactly the marked photos went', JSON.stringify(bulkLeft) === JSON.stringify(expectedLeft), JSON.stringify(bulkLeft));
+    check('the final screen counts what went, and the photo it left alone',
+        applied.notes.some(n => /^2 files moved to the Trash/.test(n)) && applied.notes.some(n => /1 copy was left alone/.test(n)), JSON.stringify(applied));
+    check('the photo on screen stayed on screen', applied.on === bulkPage.watching && applied.pos.includes('/ 9'),
+        `${bulkPage.watching} -> ${applied.on} (${applied.pos})`);
+
+    const rescan = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const btnByText = txt => [...document.querySelectorAll('button')].find(b => b.textContent.toUpperCase().includes(txt.toUpperCase()));
+        document.querySelector('button[title="Settings"]').click();
+        await sleep(500);
+        btnByText('FIND DUPLICATES').click();
+        await sleep(300);
+        const slider = document.querySelector('.strictness-slider');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, '1');
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+        await sleep(100);
+        btnByText('START SCAN').click();
+        for (let i = 0; i < 160 && !document.querySelector('.step-bulk, .step-done'); i++) await sleep(250);
+        for (let i = 0; i < 60 && document.querySelector('.step-bulk') && document.querySelector('.bulk-apply')?.disabled !== false; i++) await sleep(100);
+        const header = document.querySelector('.progress-indicator')?.textContent ?? '';
+        const rows = [...document.querySelectorAll('.bulk-row')].map(r => [...r.querySelectorAll('.bulk-tile')].map(t => t.getAttribute('title').split('/').pop()).sort());
+        document.querySelector('.dedupe-modal .close-btn')?.click();
+        await sleep(400);
+        return JSON.stringify({ header, rows });
+    })()`).then(JSON.parse);
+    // g2 was kept whole and g3's two keepers were kept on purpose: answered.
+    // g1's resave was left alone, so that pair is still an open question.
+    check('a re-scan asks only what is still open', rescan.rows.length === 1
+        && JSON.stringify(rescan.rows[0]) === '["g1-orig.jpg","g1-q30.jpg"]' && /2 already decided/.test(rescan.header),
+        JSON.stringify(rescan));
+
     console.log('clearing exact duplicates in one step');
     cdp.close();
     cdp = null;
@@ -1868,6 +2024,7 @@ try {
     if (deepFixture) await fs.rm(deepFixture, { recursive: true, force: true });
     if (exactFixture) await fs.rm(exactFixture, { recursive: true, force: true });
     if (placeFixture) await fs.rm(placeFixture, { recursive: true, force: true });
+    if (bulkFixture) await fs.rm(bulkFixture, { recursive: true, force: true });
     if (trashFailFixture) {
         // Put the permissions back or the cleanup cannot remove it either.
         await fs.chmod(trashFailFixture, 0o700).catch(() => {});
