@@ -629,6 +629,13 @@ the tap serves it. Steps, in order:
 4. **Watch it land.** `gh run watch` the Release run, then `gh release view
    vX.Y.Z` and check the DMG is attached. If the run fails, fix forward and
    tag a new patch version; never move a published tag.
+
+**What GitHub enforces** (repository rulesets, Dec 2026): `main` cannot be
+force-pushed or deleted, and a `v*` tag cannot be moved or deleted once
+pushed — the cask pins each release's DMG by checksum, so a moved tag would
+break installs. Nothing requires a pull request or a status check: releases
+push straight to `main` and the Dependabot merge relies on that, so adding
+either means reworking both. Merged PR branches are deleted automatically.
 5. **Update the tap.** [eddysant/homebrew-tap](https://github.com/eddysant/homebrew-tap)
    updates `Casks/photo-slap.rb` from the latest release on a daily schedule
    (06:27 UTC), so a release would otherwise wait up to a day. Dispatch it:
@@ -644,7 +651,7 @@ the tap serves it. Steps, in order:
 
 ## Dependencies
 
-**Kept current by Dependabot** (`.github/dependabot.yml`): every Monday, npm and GitHub Actions updates arrive as PRs. Minor and patch updates are grouped into one PR per ecosystem and merged by `.github/workflows/dependabot-merge.yml` once CI passes on that exact commit (`--match-head-commit`). It runs on `workflow_run` after CI rather than using GitHub's auto-merge, because `main` has no branch protection and auto-merge would have nothing to wait for. **Majors get a PR each and are not merged automatically:** CI on Linux runs type-check, lint, unit tests and the smoke test, but not the e2e, and a major is where the breaking change lives. Take one by checking out its branch and running the release gate (step 1 of **Releasing**), e2e included. A merged update does not reach the installed app until a release is cut.
+**Kept current by Dependabot** (`.github/dependabot.yml`): every Monday, npm and GitHub Actions updates arrive as PRs. Minor and patch updates are grouped into one PR per ecosystem and merged by `.github/workflows/dependabot-merge.yml` once CI passes on that exact commit (`--match-head-commit`). It runs on `workflow_run` after CI rather than using GitHub's auto-merge, because `main` requires no status checks and auto-merge would have nothing to wait for. **Majors get a PR each and are not merged automatically:** CI on Linux runs type-check, lint, unit tests and the smoke test, but not the e2e, and a major is where the breaking change lives. Take one by checking out its branch and running the release gate (step 1 of **Releasing**), e2e included. A merged update does not reach the installed app until a release is cut.
 
 Two majors have needed more than a version bump, and one is held back:
 
