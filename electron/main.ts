@@ -29,6 +29,8 @@ import { lookupDates, DATE_CACHE_VERSION } from './dateTaken'
 import { lookupHashes, storeHashes, isHash, HASH_CACHE_VERSION } from './perceptualHashCache'
 import { decodeHeicImage } from './lazyDeps'
 import { inspectHeifStructure } from './heifStructure'
+import { createAppLog } from './appLog'
+import { diagnoseTrashFailure, redactMessage } from './trashDiagnosis'
 import ExifReader from 'exifreader';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -64,6 +66,26 @@ if (process.env.PHOTO_SLAP_USER_DATA) {
 }
 
 const store = new Store();
+
+// The app's own log (appLog.ts), in its settings folder — so a test run's
+// throwaway folder gets its own, and the user's is never written by a test.
+const appLog = createAppLog(app.getPath('userData'));
+appLog.write('app-start', {
+  version: app.getVersion(), electron: process.versions.electron,
+  platform: process.platform, arch: process.arch, packaged: app.isPackaged,
+});
+// Observed, not handled: the Monitor variant leaves what a crash does alone.
+process.on('uncaughtExceptionMonitor', (err) => {
+  appLog.write('main-uncaught', { name: err?.name, message: redactMessage(String(err?.message ?? err), '') });
+});
+// The window's renderer dying is what an e2e run once met overnight with no
+// trace; and a helper process (GPU, network) going down can take it along.
+app.on('render-process-gone', (_event, _contents, details) => {
+  appLog.write('renderer-gone', { reason: details.reason, exitCode: details.exitCode });
+});
+app.on('child-process-gone', (_event, details) => {
+  appLog.write('child-process-gone', { type: details.type, reason: details.reason, exitCode: details.exitCode, name: details.name ?? null });
+});
 
 // --------- media:// protocol ---------
 // Media is served through a privileged custom scheme instead of file://
@@ -412,6 +434,7 @@ function buildApplicationMenu() {
         submenu: [
           { role: 'about' },
           { label: 'Check for Updates…', click: () => checkForUpdates(true) },
+          { label: 'Show Log File', click: () => shell.showItemInFolder(appLog.file) },
           { type: 'separator' },
           { role: 'services' },
           { type: 'separator' },
@@ -741,6 +764,14 @@ ipcMain.handle('file:delete', async (_event, filePath: string) => {
     return { ok: true };
   } catch (e) {
     console.error('Failed to delete file', e);
+    // Into the log with everything that tells the causes apart — the drive's
+    // format and mount, its Trash folder, ownership and permissions — and
+    // without the file's name or folders (trashDiagnosis.ts).
+    try {
+      appLog.write('trash-failed', { ...(await diagnoseTrashFailure(filePath, e)) });
+    } catch {
+      appLog.write('trash-failed', { message: redactMessage((e as Error)?.message ?? String(e), filePath) });
+    }
     // The reason is the whole value of the message the user ends up seeing:
     // "permission denied" and "this volume has no Trash" call for completely
     // different actions, and a bare "it did not work" calls for none.

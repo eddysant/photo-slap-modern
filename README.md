@@ -110,6 +110,8 @@ Requires a Mac with Apple silicon.
 
 **Will it change my photos?** Only when you ask it to — moving a photo to the Trash or into a folder. It never edits a photo, and never deletes anything outright.
 
+**Something went wrong — where do I look?** **photo-slap › Show Log File** opens the app's log. It records why things failed (for example, why the Trash refused a file) without any of your file names or folders, so it is safe to share.
+
 **Which files does it show?** Photos: JPEG, PNG, WebP, GIF, BMP, HEIC. Videos: MP4, MOV, MKV, WebM, OGG.
 
 ## For developers

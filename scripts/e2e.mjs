@@ -1786,6 +1786,18 @@ try {
         stillThere.length === 4 && refused.after.pos.endsWith('/ 4'),
         `${stillThere.length} files, counter ${refused.after.pos}`);
 
+    // The log has to say why, in a form that can be shared: the cause, and
+    // none of the user's file names.
+    const logText = await fs.readFile(path.join(userData.dir, 'photo-slap.log'), 'utf8').catch(() => '');
+    const refusals = logText.trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } })
+        .filter(e => e?.event === 'trash-failed');
+    const latest = refusals[refusals.length - 1];
+    check('the log records why the Trash refused it — the folder is not writable',
+        latest?.parentWritable === false && latest?.ext === '.jpg' && latest?.volume?.fsType && latest?.error?.message,
+        JSON.stringify(latest ?? null).slice(0, 300));
+    check('and names none of the files in the folder', !/t[1-4]\.jpg/.test(logText) && !logText.includes(trashFailFixture),
+        `${refusals.length} refusal(s) logged, ${logText.length} bytes`);
+
 
     console.log('deleting keeps your place, all the way through');
     cdp.close();
