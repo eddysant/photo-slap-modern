@@ -31,6 +31,7 @@ import { decodeHeicImage } from './lazyDeps'
 import { inspectHeifStructure } from './heifStructure'
 import { createAppLog } from './appLog'
 import { diagnoseTrashFailure, redactMessage } from './trashDiagnosis'
+import { checkTrashable, unlockFile } from './trashCheck'
 import ExifReader from 'exifreader';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -758,6 +759,31 @@ ipcMain.handle('dir:watch', async (_event, dirs: string[]) => {
   await mediaWatcher.watch(assertAllowedPaths(dirs ?? []));
 });
 
+// Whether these files can go to the Trash at all, asked when the delete is
+// pressed rather than discovered when the undo window ends (trashCheck.ts).
+ipcMain.handle('file:checkTrash', async (_event, filePaths: string[]) => {
+  const checks = await checkTrashable(assertAllowedPaths(filePaths ?? []));
+  // The first few refusals go into the log with the full diagnosis, so the
+  // log says why even though nothing was attempted. A batch of a thousand
+  // locked files is one cause, not a thousand lines.
+  const blocked = checks.filter(c => c.block);
+  for (const c of blocked.slice(0, 3)) {
+    try {
+      appLog.write('trash-refused', { block: c.block, ...(await diagnoseTrashFailure(c.path, new Error(c.block!))) });
+    } catch { /* the log never stands in the way */ }
+  }
+  if (blocked.length > 3) appLog.write('trash-refused-more', { count: blocked.length - 3 });
+  return checks;
+});
+
+// Clear Finder's Locked flag: the "Unlock and Trash" action, only ever on a
+// file the user has just asked to delete.
+ipcMain.handle('file:unlock', async (_event, filePath: string) => {
+  const result = await unlockFile(assertAllowedPath(filePath));
+  appLog.write('file-unlock', { ok: result.ok, ext: path.extname(filePath).toLowerCase(), ...(result.reason ? { reason: result.reason } : {}) });
+  return result;
+});
+
 ipcMain.handle('file:delete', async (_event, filePath: string) => {
   try {
     await shell.trashItem(assertAllowedPath(filePath));
@@ -767,10 +793,18 @@ ipcMain.handle('file:delete', async (_event, filePath: string) => {
     // Into the log with everything that tells the causes apart — the drive's
     // format and mount, its Trash folder, ownership and permissions — and
     // without the file's name or folders (trashDiagnosis.ts).
+    let flags: string | null = null;
     try {
-      appLog.write('trash-failed', { ...(await diagnoseTrashFailure(filePath, e)) });
+      const diagnosis = await diagnoseTrashFailure(filePath, e);
+      flags = diagnosis.fileFlags;
+      appLog.write('trash-failed', { ...diagnosis });
     } catch {
       appLog.write('trash-failed', { message: redactMessage((e as Error)?.message ?? String(e), filePath) });
+    }
+    // macOS answers a locked file with "you don't have permission", which
+    // sends the user looking at folder permissions. Say what it is.
+    if (flags && /\b(uchg|schg)\b/.test(flags)) {
+      return { ok: false, reason: 'the file is locked (Get Info › Locked in Finder)' };
     }
     // The reason is the whole value of the message the user ends up seeing:
     // "permission denied" and "this volume has no Trash" call for completely

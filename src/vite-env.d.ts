@@ -45,6 +45,9 @@ type LibraryHealthRepairAction = 'remove-orphans' | 'quarantine-corrupt';
 /** Whether a file reached the Trash, and the OS's reason when it did not. */
 type TrashOutcome = { ok: true } | { ok: false; reason?: string };
 
+/** Why the Trash would refuse a file, seen before trying (electron/trashCheck.ts). */
+type TrashBlock = 'locked' | 'locked-system' | 'folder-read-only';
+
 interface LibraryHealthIssue {
     category: LibraryHealthCategory;
     path: string;
@@ -105,6 +108,8 @@ interface Window {
         getPathForFile: (file: File) => string;
         getDates: (paths: string[]) => Promise<Record<string, number>>;
         deleteFile: (path: string) => Promise<TrashOutcome>;
+        checkTrash: (paths: string[]) => Promise<{ path: string; block: TrashBlock | null }[]>;
+        unlockFile: (path: string) => Promise<{ ok: boolean; reason?: string }>;
         getStore: (key: string) => Promise<any>;
         setStore: (key: string, value: any) => Promise<void>;
         showInFolder: (path: string) => Promise<void>;

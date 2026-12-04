@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('api', {
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   getDates: (paths: string[]) => ipcRenderer.invoke('files:getDates', paths),
   deleteFile: (path: string) => ipcRenderer.invoke('file:delete', path),
+  checkTrash: (paths: string[]) => ipcRenderer.invoke('file:checkTrash', paths),
+  unlockFile: (path: string) => ipcRenderer.invoke('file:unlock', path),
   getStore: (key: string) => ipcRenderer.invoke('store:get', key),
   setStore: (key: string, value: any) => ipcRenderer.invoke('store:set', key, value),
   on: (channel: string, listener: (event: any, ...args: any[]) => void) => {

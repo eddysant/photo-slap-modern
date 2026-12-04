@@ -19,6 +19,7 @@ import { useLibraryMeta, type MetadataMove, type MetadataStorage } from './hooks
 import {
   usePendingDeletes, UNDO_WINDOW_MS, trashFailureMessage, type RestoreReason,
 } from './hooks/usePendingDeletes'
+import { deleteNotice, type BlockedDelete } from './trashBlock'
 import { useRemote } from './hooks/useRemote'
 import { useShuffleCycle } from './hooks/useShuffleCycle'
 import { useSlideNavigation } from './hooks/useSlideNavigation'
@@ -514,21 +515,75 @@ function App() {
     }
   }, [undoDelete, dismissToast, showToast]);
 
-  const deleteFiles = useCallback((toDelete: MediaFile[]) => {
-    if (toDelete.length === 0) return;
-    requestDelete(toDelete);
-    lastDeletedRef.current = toDelete.length === 1
-      ? `${toDelete[0].name} is already in the Trash — use Put Back in Finder to restore it`
-      : `Those ${toDelete.length} files are already in the Trash — use Put Back in Finder to restore them`;
-    const label = toDelete.length === 1
-      ? `Deleted ${toDelete[0].name}`
-      : `Deleted ${toDelete.length} files`;
-    showToast(label, { label: 'Undo', onAction: undoLastDelete }, UNDO_WINDOW_MS);
-  }, [requestDelete, showToast, undoLastDelete]);
+  /**
+   * Delete, after asking whether the Trash will take the files at all.
+   *
+   * A locked file or a read-only folder used to be discovered when the undo
+   * window ended: "Deleted", then seven seconds later "Couldn't move it to
+   * the Trash" and the photo back in the show. Asked first, a file that
+   * cannot go never leaves the show, and the toast says why at once
+   * (`deleteNotice`, electron/trashCheck.ts). The check is a few
+   * milliseconds; a trash refused for any other reason still comes back
+   * through `onRestored` as before.
+   */
+  const checkingRef = useRef(new Set<string>());
+  const deleteFilesRef = useRef<(files: MediaFile[]) => Promise<void>>(async () => {});
+  const unlockAndDelete = useCallback(async (locked: MediaFile[]) => {
+    dismissToast();
+    const unlocked: MediaFile[] = [];
+    let reason: string | undefined;
+    for (const file of locked) {
+      const result = await window.api.unlockFile(file.path).catch(() => ({ ok: false, reason: undefined }));
+      if (result.ok) unlocked.push(file);
+      else reason ??= result.reason;
+    }
+    if (unlocked.length > 0) await deleteFilesRef.current(unlocked);
+    else showToast(`Couldn't unlock ${locked.length === 1 ? locked[0].name : `${locked.length} files`}${reason ? ` — ${reason}` : ''}.`);
+  }, [dismissToast, showToast]);
+
+  const deleteFiles = useCallback(async (toDelete: MediaFile[]) => {
+    // A second press while the first is still being checked would delete
+    // the same photo twice: it has not left the show yet.
+    const fresh = toDelete.filter(f => !checkingRef.current.has(f.path));
+    if (fresh.length === 0) return;
+    fresh.forEach(f => checkingRef.current.add(f.path));
+    let checks: { path: string; block: TrashBlock | null }[] = [];
+    try {
+      checks = await window.api.checkTrash(fresh.map(f => f.path));
+    } catch {
+      // No answer is not a refusal: the Trash itself stays the authority.
+    } finally {
+      fresh.forEach(f => checkingRef.current.delete(f.path));
+    }
+    const blockOf = new Map(checks.filter(c => c.block).map(c => [c.path, c.block as TrashBlock]));
+    const allowed = fresh.filter(f => !blockOf.has(f.path));
+    const blocked: BlockedDelete[] = fresh.filter(f => blockOf.has(f.path)).map(f => ({ file: f, block: blockOf.get(f.path)! }));
+
+    if (allowed.length > 0) {
+      requestDelete(allowed);
+      lastDeletedRef.current = allowed.length === 1
+        ? `${allowed[0].name} is already in the Trash — use Put Back in Finder to restore it`
+        : `Those ${allowed.length} files are already in the Trash — use Put Back in Finder to restore them`;
+    }
+    const notice = deleteNotice(allowed, blocked);
+    if (!notice) return;
+    if (notice.action === 'undo') {
+      showToast(notice.text, { label: 'Undo', onAction: undoLastDelete }, UNDO_WINDOW_MS);
+    } else if (notice.action === 'unlock') {
+      const locked = blocked.filter(b => b.block === 'locked').map(b => b.file);
+      showToast(notice.text, { label: 'Unlock and Trash', onAction: () => { void unlockAndDelete(locked); } }, UNDO_WINDOW_MS);
+    } else {
+      showToast(notice.text, {
+        label: 'Reveal',
+        onAction: () => { dismissToast(); void window.api.showInFolder(blocked[0].file.path); },
+      }, UNDO_WINDOW_MS);
+    }
+  }, [requestDelete, showToast, dismissToast, undoLastDelete, unlockAndDelete]);
+  useEffect(() => { deleteFilesRef.current = deleteFiles; }, [deleteFiles]);
 
   const deleteCurrentFile = useCallback(() => {
     const file = files[currentIndex];
-    if (file) deleteFiles([file]);
+    if (file) void deleteFiles([file]);
   }, [files, currentIndex, deleteFiles]);
 
   // Dedupe and health repairs move files out from under us: drop them from
@@ -624,7 +679,7 @@ function App() {
   const batchDelete = useCallback((paths: string[]) => {
     const known = new Map(files.map(f => [f.path, f]));
     const toDelete = paths.map(p => known.get(p)).filter((f): f is MediaFile => f !== undefined);
-    deleteFiles(toDelete);
+    void deleteFiles(toDelete);
   }, [files, deleteFiles]);
 
   const batchMove = useCallback(async (paths: string[], slot: number) => {
@@ -1095,7 +1150,9 @@ function App() {
         </div>
       )}
 
-      <div className="viewer-container" onClick={() => isSettingsOpen && setIsSettingsOpen(false)}>
+      {/* The pointer goes with the controls: an arrow parked on the photo is
+          the one thing left on screen once they have hidden. */}
+      <div className={`viewer-container ${showControls ? '' : 'pointer-hidden'}`} onClick={() => isSettingsOpen && setIsSettingsOpen(false)}>
         {/* "sync" keeps the old slide mounted underneath while the star wipes in over it
             (see presenceModeFor); `custom` carries the nav direction so exiting
             slides mirror correctly too. */}

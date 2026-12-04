@@ -53,7 +53,7 @@ Open a folder from the start screen, drag one onto the window, or run `photo-sla
 - **Culling mode** for working through a shoot: `K` to keep, `X` to reject, nothing deleted.
 - **Quick-move** a photo into one of three folders with `1`, `2` or `3`.
 - **Grid view** (`G`) with filters for favorites, tags, ratings and decisions, and batch actions on a selection.
-- **Delete** moves to the Trash with seven seconds to **Undo** (`⌘Z`).
+- **Delete** moves to the Trash with seven seconds to **Undo** (`⌘Z`). A locked file says so at once, with **Unlock and Trash**.
 
 Favorites and tags are saved in a small hidden file beside your photos, so they travel with the folder. If you would rather nothing was written to your folders, choose **Options › Save tags & favorites › This session only**.
 

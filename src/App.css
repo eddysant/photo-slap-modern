@@ -321,6 +321,16 @@
   zoom: 1.4;
 }
 
+/*
+ * The pointer hides with the controls and comes back with them on the next
+ * movement. Descendants too: ZoomPan sets its own grab cursor, which would
+ * otherwise win over an inherited one.
+ */
+.viewer-container.pointer-hidden,
+.viewer-container.pointer-hidden * {
+  cursor: none !important;
+}
+
 /* Custom Title Bar */
 .title-bar {
   height: 38px;

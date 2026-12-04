@@ -1705,7 +1705,9 @@ try {
         await sharp(Buffer.from(`<svg width="640" height="480" xmlns="http://www.w3.org/2000/svg"><rect width="640" height="480" fill="hsl(${i * 70} 70% 50%)"/></svg>`))
             .jpeg().toFile(path.join(trashFailFixture, `t${i}.jpg`));
     }
-    await fs.chmod(trashFailFixture, 0o500);
+    // t4 is locked the way Finder's Get Info › Locked does it — and the way an
+    // exFAT drive shows a file with the Windows read-only attribute.
+    spawnSync('chflags', ['uchg', path.join(trashFailFixture, 't4.jpg')]);
     await fs.writeFile(cfg, JSON.stringify({
         transitionStyle: 'fade', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
         isKenBurns: false, isExifEnabled: false, isSmart: false, slideDuration: 600000,
@@ -1721,9 +1723,14 @@ try {
         if (noTrashShow.includes('/ 4')) break;
         await sleep(500);
     }
-    check('relaunched into a library the Trash cannot accept', noTrashShow.includes('/ 4'), noTrashShow);
+    check('relaunched into a library with a locked photo in it', noTrashShow.includes('/ 4'), noTrashShow);
 
-    const refused = await cdp.evaluate(`(async () => {
+    /*
+     * First, the fallback: a refusal the check cannot see coming. The folder
+     * is writable when Delete is pressed, so the photo leaves the show — and
+     * read-only by the time the undo window ends, so the Trash refuses it.
+     */
+    const pressed = await cdp.evaluate(`(async () => {
         const name = () => decodeURIComponent((document.querySelector('img.media-element')?.src ?? '').split('?')[0]).split('/').pop();
         const pos = () => document.querySelector('.file-info')?.textContent?.trim();
         const press = k => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
@@ -1732,7 +1739,12 @@ try {
         const before = { name: name(), pos: pos() };
         press('Backspace');
         await new Promise(r => setTimeout(r, 1500));
-        const removed = { name: name(), pos: pos() };
+        return JSON.stringify({ before, removed: { name: name(), pos: pos() } });
+    })()`).then(JSON.parse);
+    await fs.chmod(trashFailFixture, 0o500);
+    const refusedLate = await cdp.evaluate(`(async () => {
+        const name = () => decodeURIComponent((document.querySelector('img.media-element')?.src ?? '').split('?')[0]).split('/').pop();
+        const pos = () => document.querySelector('.file-info')?.textContent?.trim();
         // The notice appears when the trash is attempted, one undo window
         // later, and is gone a few seconds after that. Poll for it rather
         // than sleeping past the window and reading once: a single late read
@@ -1744,28 +1756,20 @@ try {
             await new Promise(r => setTimeout(r, 250));
             const el = document.querySelector('.toast');
             const text = el?.textContent ?? '';
-            if (text && /Trash/i.test(text)) {
+            if (text && /Couldn't move/i.test(text)) {
                 toast = text;
                 action = el.querySelector('.toast-action')?.textContent ?? '';
                 break;
             }
         }
-        // The notice and the list are two separate updates: the toast is
-        // shown by the restore callback and the file rejoins the list on the
-        // render after. Reading the counter in the tick the toast first
-        // appears raced that render, and lost it once. Wait for the list,
-        // bounded, and then read both - which also makes the "viewer stayed
-        // where it was" check stricter, since it is now read after the
-        // restore has actually landed.
+        // The notice and the list are two separate updates; wait for the
+        // list, bounded, then read both.
         for (let i = 0; i < 20 && !(pos() ?? '').endsWith('/ 4'); i++) {
             await new Promise(r => setTimeout(r, 150));
         }
-        return JSON.stringify({
-            before, removed,
-            after: { name: name(), pos: pos() },
-            toast, action,
-        });
+        return JSON.stringify({ after: { name: name(), pos: pos() }, toast, action });
     })()`).then(JSON.parse);
+    const refused = { ...pressed, ...refusedLate };
 
     check('the photo it was asked to delete left the show', refused.removed.name !== refused.before.name,
         JSON.stringify(refused));
@@ -1787,15 +1791,110 @@ try {
         stillThere.length === 4 && refused.after.pos.endsWith('/ 4'),
         `${stillThere.length} files, counter ${refused.after.pos}`);
 
+    /*
+     * Now the folder is read-only before Delete is pressed, which the check
+     * can see: the photo must never leave the show, and the reason comes at
+     * once rather than seven seconds later after a "Deleted".
+     */
+    const upfront = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const name = () => decodeURIComponent((document.querySelector('img.media-element')?.src ?? '').split('?')[0]).split('/').pop();
+        const pos = () => document.querySelector('.file-info')?.textContent?.trim();
+        // Let the last notice go, so the one read below is this delete's.
+        for (let i = 0; i < 40 && document.querySelector('.toast')?.textContent; i++) await sleep(250);
+        const before = { name: name(), pos: pos() };
+        const t0 = performance.now();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
+        const seen = new Set();
+        let ms = null;
+        for (let i = 0; i < 40; i++) {
+            const t = document.querySelector('.toast')?.textContent ?? '';
+            if (t) { seen.add(t); if (ms === null) ms = Math.round(performance.now() - t0); }
+            if (name() !== before.name) seen.add('LEFT THE SHOW');
+            await sleep(25);
+        }
+        const action = document.querySelector('.toast .toast-action')?.textContent ?? '';
+        // And nothing turns up later: no trash was attempted.
+        for (let i = 0; i < 36; i++) {
+            const t = document.querySelector('.toast')?.textContent ?? '';
+            if (t) seen.add(t);
+            if (name() !== before.name) seen.add('LEFT THE SHOW');
+            await sleep(250);
+        }
+        return JSON.stringify({ before, after: { name: name(), pos: pos() }, ms, action, seen: [...seen] });
+    })()`).then(JSON.parse);
+    check('a delete the Trash cannot take is refused when it is pressed, with the reason',
+        upfront.ms !== null && upfront.ms < 1000 && upfront.seen.some(t => /read-only/.test(t)),
+        `${upfront.ms}ms — ${JSON.stringify(upfront.seen)}`);
+    check('and the photo never leaves the show, and no "Deleted" is ever shown',
+        !upfront.seen.includes('LEFT THE SHOW') && !upfront.seen.some(t => /Deleted|Couldn't move/.test(t))
+            && upfront.after.name === upfront.before.name && upfront.after.pos === upfront.before.pos,
+        JSON.stringify(upfront));
+    check('and it offers Finder', upfront.action.includes('Reveal'), upfront.action);
+    await fs.chmod(trashFailFixture, 0o700);
+
+    /*
+     * A locked photo: refused at once, named as locked rather than as a
+     * permission problem, and "Unlock and Trash" then does both.
+     */
+    const lockedRun = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const name = () => decodeURIComponent((document.querySelector('img.media-element')?.src ?? '').split('?')[0]).split('/').pop();
+        const pos = () => document.querySelector('.file-info')?.textContent?.trim();
+        for (let i = 0; i < 40 && document.querySelector('.toast')?.textContent; i++) await sleep(250);
+        for (let i = 0; i < 8 && name() !== 't4.jpg'; i++) {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+            await sleep(900);
+        }
+        const before = { name: name(), pos: pos() };
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
+        let toast = '', action = '';
+        for (let i = 0; i < 40 && !toast; i++) {
+            await sleep(25);
+            toast = document.querySelector('.toast')?.textContent ?? '';
+            action = document.querySelector('.toast .toast-action')?.textContent ?? '';
+        }
+        const refused = { name: name(), pos: pos() };
+        document.querySelector('.toast .toast-action')?.click();
+        let afterToast = '';
+        for (let i = 0; i < 40 && !/Deleted/.test(afterToast); i++) {
+            await sleep(100);
+            afterToast = document.querySelector('.toast')?.textContent ?? '';
+        }
+        // The toast lands with the delete; the outgoing slide is still fading
+        // out under it, so wait (bounded) for the one on screen to change.
+        for (let i = 0; i < 30 && name() === 't4.jpg'; i++) await sleep(100);
+        return JSON.stringify({ before, toast, action, refused, afterToast, after: { name: name(), pos: pos() } });
+    })()`).then(JSON.parse);
+    check('a locked photo is refused at once, and called locked',
+        lockedRun.before.name === 't4.jpg' && /t4\.jpg.*locked/.test(lockedRun.toast) && !/Deleted|permission/.test(lockedRun.toast)
+            && lockedRun.refused.name === 't4.jpg' && lockedRun.refused.pos === lockedRun.before.pos,
+        JSON.stringify(lockedRun));
+    check('and offers to unlock it', lockedRun.action === 'Unlock and Trash', lockedRun.action);
+    check('Unlock and Trash deletes it like any other photo, Undo and all',
+        /Deleted t4\.jpg/.test(lockedRun.afterToast) && lockedRun.after.pos.endsWith('/ 3') && lockedRun.after.name !== 't4.jpg',
+        JSON.stringify(lockedRun));
+    let lockedGone = false;
+    for (let i = 0; i < 40 && !lockedGone; i++) {
+        await sleep(250);
+        lockedGone = !(await fs.readdir(trashFailFixture)).includes('t4.jpg');
+    }
+    check('and once the undo window is over it is really in the Trash', lockedGone,
+        JSON.stringify(await fs.readdir(trashFailFixture)));
+
     // The log has to say why, in a form that can be shared: the cause, and
     // none of the user's file names.
     const logText = await fs.readFile(path.join(userData.dir, 'photo-slap.log'), 'utf8').catch(() => '');
-    const refusals = logText.trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } })
-        .filter(e => e?.event === 'trash-failed');
+    const logged = logText.trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } });
+    const refusals = logged.filter(e => e?.event === 'trash-failed');
     const latest = refusals[refusals.length - 1];
     check('the log records why the Trash refused it — the folder is not writable',
         latest?.parentWritable === false && latest?.ext === '.jpg' && latest?.volume?.fsType && latest?.error?.message,
         JSON.stringify(latest ?? null).slice(0, 300));
+    const upfrontLogged = logged.filter(e => e?.event === 'trash-refused').map(e => `${e.block}/${e.fileFlags}`);
+    check('and records the refusals made up front, the lock among them',
+        upfrontLogged.some(e => e.startsWith('folder-read-only')) && upfrontLogged.some(e => e.startsWith('locked/') && e.includes('uchg')),
+        JSON.stringify(upfrontLogged));
     check('and names none of the files in the folder', !/t[1-4]\.jpg/.test(logText) && !logText.includes(trashFailFixture),
         `${refusals.length} refusal(s) logged, ${logText.length} bytes`);
 
@@ -2398,6 +2497,22 @@ try {
         `large/medium ${ratio(sizes.large, sizes.medium)}, medium/small ${ratio(sizes.medium, sizes.small)} — ${JSON.stringify(sizes)}`);
     check('and the bar still fits in the window at Large', sizes.large.w < sizes.window, `${sizes.large.w}px in a ${sizes.window}px window`);
 
+    // The pointer hides with the controls. A real mouse movement over CDP,
+    // then stillness: the arrow must be gone from the photo once the
+    // controls have hidden, and back on the next movement.
+    const cursorOnPhoto = () => cdp.evaluate(`getComputedStyle(document.querySelector('.viewer-container .media-element') ?? document.querySelector('.viewer-container')).cursor`);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 400, y: 300 });
+    await sleep(300);
+    const cursorMoving = await cursorOnPhoto();
+    await sleep(3800);
+    const cursorStill = await cursorOnPhoto();
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 420, y: 310 });
+    await sleep(300);
+    const cursorBack = await cursorOnPhoto();
+    check('the pointer hides with the controls, and comes back when the mouse moves',
+        cursorMoving !== 'none' && cursorStill === 'none' && cursorBack !== 'none',
+        `moving: ${cursorMoving}, still: ${cursorStill}, moved again: ${cursorBack}`);
+
 } catch (e) {
     failures++;
     console.error('✗ E2E aborted:', e.message);
@@ -2421,6 +2536,7 @@ try {
     if (trashFailFixture) {
         // Put the permissions back or the cleanup cannot remove it either.
         await fs.chmod(trashFailFixture, 0o700).catch(() => {});
+        spawnSync('chflags', ['-R', 'nouchg', trashFailFixture]);
         await fs.rm(trashFailFixture, { recursive: true, force: true });
     }
 }
