@@ -10,6 +10,7 @@ import {
     bulkKeyAction,
 } from '../bulkReview';
 import { scanEta } from '../scanEta';
+import { samplePoints, isFlatFrame, isBlankHash } from '../videoSample';
 import { createHold, type HeldAction } from '../heldAction';
 import { UNDO_WINDOW_MS } from '../hooks/usePendingDeletes';
 import type { GroupRequest, GroupResult } from '../workers/groupWorker';
@@ -455,11 +456,14 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         if (!isOpen) void holdRef.current.flush();
     }, [isOpen]);
 
-    // Perceptual hash of a sampled video frame (~1s in, to skip black intro
-    // frames). Runs on the main thread — video decoding isn't worker-friendly.
+    // Perceptual hash of a sampled video frame: about a second in, and later
+    // if that frame is flat (videoSample.ts). Runs on the main thread — video
+    // decoding isn't worker-friendly. Null when there is nothing to compare.
     const hashVideoFrame = (src: string): Promise<string | null> => new Promise(resolve => {
         const video = document.createElement('video');
         let settled = false;
+        let points: number[] = [];
+        let attempt = 0;
         const finish = (hash: string | null) => {
             if (settled) return;
             settled = true;
@@ -475,7 +479,10 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         // canvas is tainted and getImageData throws
         video.crossOrigin = 'anonymous';
         video.onloadeddata = () => {
-            video.currentTime = Math.min(1, (video.duration || 0) / 2);
+            // No picture at all (an audio-only file): nothing to compare.
+            if (video.videoWidth === 0) return finish(null);
+            points = samplePoints(video.duration);
+            video.currentTime = points[0];
         };
         video.onseeked = () => {
             try {
@@ -485,7 +492,10 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                 const ctx = canvas.getContext('2d', { willReadFrequently: true });
                 if (!ctx) return finish(null);
                 ctx.drawImage(video, 0, 0, 16, 16);
-                finish(bmvbhash(ctx.getImageData(0, 0, 16, 16), 16));
+                const frame = ctx.getImageData(0, 0, 16, 16);
+                if (!isFlatFrame(frame.data)) return finish(bmvbhash(frame, 16));
+                if (++attempt < points.length) video.currentTime = points[attempt];
+                else finish(null); // flat everywhere it was looked at
             } catch {
                 finish(null);
             }
@@ -521,6 +531,9 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             // stamps are each file's size:mtime *now*, before any hashing,
             // and go back with every hash that is stored.
             const { known, stamps } = await window.api.getCachedHashes(all);
+            // A blank video hash was stored before flat frames were skipped:
+            // sample that video again rather than match it to every other.
+            for (const v of videos) if (known[v] !== undefined && isBlankHash(known[v])) delete known[v];
             const img = splitKnown(images, known);
             const vid = splitKnown(videos, known);
             const reused = img.cached.length + vid.cached.length;

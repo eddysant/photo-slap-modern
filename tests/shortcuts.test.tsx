@@ -31,7 +31,7 @@ describe('documented shortcuts match the handler', () => {
                 // than the switch, so they never appear as a case.
                 if (cullingActionForKey(key) !== null) continue;
                 // ⌘Z is a chord, checked by isUndoChord before the switch.
-                if (key === '⌘Z' && /if \(isUndoChord\(e\)\) \{[\s\S]{0,80}undoLastDelete\(\)/.test(appSource)) continue;
+                if (key === '⌘Z' && /if \(isUndoChord\(e\)\) \{[\s\S]{0,80}undoLast\(\)/.test(appSource)) continue;
                 undocumented.push(`${shortcut.label}: ${key}`);
             }
         }

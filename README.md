@@ -52,7 +52,7 @@ Open a folder from the start screen, drag one onto the window, or run `photo-sla
 
 - **Favorite** with `H`, **tag** with `T`, rate from 1 to 5 stars.
 - **Culling mode** for working through a shoot: `K` to keep, `X` to reject, nothing deleted.
-- **Quick-move** a photo into one of three folders with `1`, `2` or `3`.
+- **Quick-move** a photo into one of three folders with `1`, `2` or `3` — seven seconds to **Undo** (`⌘Z`) if it went to the wrong one.
 - **Grid view** (`G`) with filters for favorites, tags, ratings and decisions, batch actions on a selection, and **Jump to** any month in a large library.
 - **Delete** moves to the Trash with seven seconds to **Undo** (`⌘Z`). A locked file says so at once, with **Unlock and Trash**.
 
@@ -84,7 +84,8 @@ Press `?` in the app for the full list.
 | `H` | Favorite |
 | `K` `Enter` · `X` | Keep · reject (culling) |
 | `1`–`3` | Quick-move to folder |
-| `Delete` | Move to Trash — `⌘Z` to undo |
+| `Delete` | Move to Trash |
+| `⌘Z` | Undo the last delete or quick-move |
 | `F` | Show in Finder |
 | `Esc` | Close |
 

@@ -7,7 +7,7 @@ import { fileStamp, type StampedCache } from './stampedCache'
  * The duplicate history stops a re-scan from *asking* about pairs that have
  * been answered, but finding the pairs still meant hashing the whole library
  * again: a fetch, a decode and a canvas read per photo, and for a video a
- * seek and a frame grab on the main thread at about a second each. The
+ * seek and a frame grab on the main thread (measured later at ~30-60ms). The
  * second scan of a library did all of that to rediscover what the first one
  * knew.
  *

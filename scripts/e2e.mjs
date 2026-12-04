@@ -398,6 +398,7 @@ let bulkFixture = null;
 let wipeFixture = null;
 let autoplayFixture = null;
 let jumpFixture = null;
+let blankVideoFixture = null;
 try {
     const page = await waitForPage();
     cdp = await connect(page);
@@ -1215,6 +1216,38 @@ try {
             `favorites=${JSON.stringify(after.favorites)} landed=${JSON.stringify(landed)}`);
     } catch (e) {
         check('a quick-moved photo keeps its favorite, at its new path', false, e.message);
+    }
+
+    /*
+     * And it can be taken back. ⌘Z inside the undo window has to put the
+     * file back in its old folder under its old name, bring the viewer to it,
+     * and carry the favorite back to the old path on disk. Without the undo,
+     * ⌘Z here says "Nothing to undo" and the photo stays in Keep/.
+     */
+    console.log('quick-move can be undone');
+    try {
+        const name = (await fs.readdir(quickMoveDir))[0];
+        const undone = await cdp.evaluate(`(async () => {
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const toast = document.querySelector('.toast')?.textContent ?? '';
+            const button = document.querySelector('.toast-action')?.textContent ?? '';
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }));
+            let title = '';
+            for (let i = 0; i < 30 && !title.includes(${JSON.stringify(name)}); i++) { await sleep(100); title = document.querySelector('.title-bar')?.textContent ?? ''; }
+            await sleep(1500); // the sidecar save debounce
+            return JSON.stringify({ toast, button, title, after: document.querySelector('.toast')?.textContent ?? '' });
+        })()`).then(JSON.parse);
+        check('a quick-move offers Undo', /Moved to Keep/.test(undone.toast) && undone.button === 'Undo', JSON.stringify(undone));
+        const keepAfter = await fs.readdir(quickMoveDir);
+        const home = (await fs.readdir(fixture, { recursive: true })).filter(f => !f.startsWith('Keep') && path.basename(f) === name);
+        check('⌘Z puts the file back where it was, under its old name', keepAfter.length === 0 && home.length === 1,
+            `Keep/ holds ${JSON.stringify(keepAfter)}, found outside it: ${JSON.stringify(home)}`);
+        check('and shows it again', undone.title.includes(name) && /Moved back from Keep/.test(undone.after), JSON.stringify(undone));
+        const sidecar = JSON.parse(await fs.readFile(path.join(fixture, '.photo-slap.json'), 'utf8'));
+        check('and its favorite comes back to the old path', sidecar.favorites.includes(home[0]) && !sidecar.favorites.some(f => f.startsWith('Keep' + path.sep)),
+            `favorites=${JSON.stringify(sidecar.favorites)} home=${home[0]}`);
+    } catch (e) {
+        check('⌘Z puts the file back where it was, under its old name', false, e.message);
     }
 
     // ---------- playback resilience, undo, help ----------
@@ -2585,8 +2618,68 @@ try {
         cursorMoving !== 'none' && cursorStill === 'none' && cursorBack !== 'none',
         `moving: ${cursorMoving}, still: ${cursorStill}, moved again: ${cursorBack}`);
 
+    /*
+     * A video is compared by one frame. Two different clips that both open
+     * on black, and two different recordings with no picture, used to give
+     * that frame the same blank hash and come back as duplicates — one of
+     * each pre-picked for the Trash, at Strict. Only the real copy may group.
+     */
+    console.log('videos that only look alike at the start');
+    blankVideoFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-blankvideo-'));
+    const bv = (...p) => path.join(blankVideoFixture, ...p);
+    const ff = args => spawnSync('ffmpeg', ['-v', 'error', '-y', ...args]).status === 0;
+    const madeVideos = ff(['-f', 'lavfi', '-i', 'color=black:size=320x240:rate=15:d=2', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=15:d=3',
+            '-filter_complex', '[0][1]concat=n=2:v=1', '-pix_fmt', 'yuv420p', bv('fade-a.mp4')])
+        && ff(['-f', 'lavfi', '-i', 'color=black:size=320x240:rate=15:d=2', '-f', 'lavfi', '-i', 'mandelbrot=size=320x240:rate=15',
+            '-filter_complex', '[1]trim=duration=3,setpts=PTS-STARTPTS[m];[0][m]concat=n=2:v=1', '-pix_fmt', 'yuv420p', bv('fade-b.mp4')])
+        && ff(['-i', bv('fade-a.mp4'), '-vf', 'scale=160:-2', '-crf', '32', bv('fade-a-copy.mp4')])
+        && ff(['-f', 'lavfi', '-i', 'sine=frequency=440:d=3', '-c:a', 'aac', bv('voice-a.mp4')])
+        && ff(['-f', 'lavfi', '-i', 'sine=frequency=880:d=4', '-c:a', 'aac', bv('voice-b.mp4')]);
+    if (!madeVideos) {
+        console.log('  (no ffmpeg — skipping)');
+    } else {
+        cdp.close();
+        cdp = null;
+        await shutdownApp(child);
+        await fs.writeFile(cfg, JSON.stringify({
+            shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
+            transitionStyle: 'fade', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
+            isKenBurns: false, isExifEnabled: false, isSmart: false, slideDuration: 600000,
+            remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: false, dedupeDecisions: {},
+        }));
+        child = launchApp(blankVideoFixture);
+        cdp = await attach();
+        const blank = await cdp.evaluate(`(async () => {
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const btnByText = txt => [...document.querySelectorAll('button')].find(b => b.textContent.toUpperCase().includes(txt.toUpperCase()));
+            await sleep(800);
+            document.querySelector('button[title="Settings"]').click();
+            await sleep(500);
+            btnByText('FIND DUPLICATES').click();
+            await sleep(300);
+            const slider = document.querySelector('.strictness-slider');
+            // Normal: the copy is a small, heavily compressed re-encode, which
+            // Strict does not call the same video — and the blank hashes the
+            // unrelated files used to share match at every level.
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, '2');
+            slider.dispatchEvent(new Event('input', { bubbles: true }));
+            const videos = document.querySelector('.dedupe-videos-option input')?.checked;
+            await sleep(100);
+            btnByText('START SCAN').click();
+            for (let i = 0; i < 160 && !document.querySelector('.step-bulk, .step-done'); i++) await sleep(250);
+            await sleep(300);
+            const groups = [...document.querySelectorAll('.bulk-row')].map(r =>
+                [...r.querySelectorAll('.bulk-tile')].map(t => t.getAttribute('title').split('/').pop()).sort());
+            return JSON.stringify({ videos, groups, done: document.querySelector('.step-done h3')?.textContent ?? '' });
+        })()`).then(JSON.parse);
+        check('a copy of a video that opens on black is still found', blank.videos === true
+            && blank.groups.some(g => JSON.stringify(g) === '["fade-a-copy.mp4","fade-a.mp4"]'), JSON.stringify(blank));
+        check('and different videos are not called duplicates for sharing a black start, or having no picture',
+            blank.groups.length === 1 && blank.groups[0].length === 2, JSON.stringify(blank));
+    }
+
     console.log('jumping through the grid by month');
-    cdp.close();
+    if (cdp) cdp.close();
     cdp = null;
     await shutdownApp(child);
     /*
@@ -2695,6 +2788,7 @@ try {
     if (wipeFixture) await fs.rm(wipeFixture, { recursive: true, force: true });
     if (autoplayFixture) await fs.rm(autoplayFixture, { recursive: true, force: true });
     if (jumpFixture) await fs.rm(jumpFixture, { recursive: true, force: true });
+    if (blankVideoFixture) await fs.rm(blankVideoFixture, { recursive: true, force: true });
     if (fixtureVolume) {
         spawnSync('hdiutil', ['detach', '-quiet', '-force', fixtureVolume.mount]);
         await fs.rm(fixtureVolume.base, { recursive: true, force: true });

@@ -37,6 +37,7 @@ import {
 } from './transitions'
 import { getFileUrl, getDisplayUrl } from './utils'
 import { folderLabel, moveReport } from './quickMove'
+import { canUndoMove, undoMoves, undoMoveReport, type HeldMove } from './moveUndo'
 import { cullingActionForKey } from './culling'
 import { isUndoChord } from './shortcuts'
 import { SHORTCUTS_HINT, SHORTCUTS_HINT_ACTION, SHORTCUTS_HINT_DELAY_MS, SHORTCUTS_HINT_DURATION_MS, SHORTCUTS_HINT_KEY, shortcutsHintOwed } from './firstRunHint'
@@ -496,6 +497,10 @@ function App() {
   // Where the last delete went, so a ⌘Z that arrives after the undo window
   // can say so instead of a bare "nothing to undo".
   const lastDeletedRef = useRef<string | null>(null);
+  // Which kind of action ⌘Z takes back: the most recent of a delete and a
+  // quick-move (moveUndo.ts). Null falls through to the delete's answers.
+  const lastUndoableRef = useRef<'delete' | 'move' | null>(null);
+  const lastMoveRef = useRef<HeldMove | null>(null);
 
   /**
    * Undo the last delete: the toast's button, ⌘Z, and Edit → Undo Delete.
@@ -562,6 +567,7 @@ function App() {
 
     if (allowed.length > 0) {
       requestDelete(allowed);
+      lastUndoableRef.current = 'delete';
       lastDeletedRef.current = allowed.length === 1
         ? `${allowed[0].name} is already in the Trash — use Put Back in Finder to restore it`
         : `Those ${allowed.length} files are already in the Trash — use Put Back in Finder to restore them`;
@@ -646,6 +652,45 @@ function App() {
     }
   }, [files, currentIndex]);
 
+  const relocateMeta = meta.relocate;
+  /**
+   * Take back the last quick-move: the toast's Undo, and ⌘Z while it is the
+   * most recent thing done. The file goes back to its old folder under its
+   * old name, its metadata follows it, and the viewer goes to it — an undo is
+   * a request to see that photo again, as it is for a delete.
+   */
+  const undoLastMove = useCallback(async () => {
+    const held = lastMoveRef.current;
+    lastMoveRef.current = null;
+    lastUndoableRef.current = null;
+    if (!held) {
+      showToast('Nothing to undo');
+      return;
+    }
+    if (!canUndoMove(held, Date.now(), UNDO_WINDOW_MS)) {
+      showToast(`Already filed in ${folderLabel(held.destDir)} — move it back from there in Finder`, {
+        label: 'Reveal',
+        onAction: () => { dismissToast(); void window.api.showInFolder(held.moves[0].to); },
+      });
+      return;
+    }
+    dismissToast();
+    const outcome = await undoMoves(held.moves, window.api.moveFile);
+    if (outcome.back.length > 0) {
+      relocateMeta(outcome.back);
+      const home = new Set(outcome.back.map(m => m.to));
+      restoreToView(held.files.filter(f => home.has(f.path)), 'undo');
+    }
+    showToast(undoMoveReport(outcome, held.destDir));
+  }, [relocateMeta, restoreToView, showToast, dismissToast]);
+
+  /** A move just made: remembered for undo, and announced with an Undo button. */
+  const announceMove = useCallback((text: string, moves: MetadataMove[], moved: MediaFile[], destDir: string) => {
+    lastMoveRef.current = { moves, files: moved, destDir, at: Date.now() };
+    lastUndoableRef.current = 'move';
+    showToast(text, { label: 'Undo', onAction: () => { void undoLastMove(); } }, UNDO_WINDOW_MS);
+  }, [showToast, undoLastMove]);
+
   // Quick-move the current file into one of the configured target folders
   const quickMove = useCallback(async (slot: number) => {
     const file = files[currentIndex];
@@ -657,12 +702,13 @@ function App() {
     }
     const result = await window.api.moveFile(file.path, destDir);
     if (result.ok) {
-      showToast(`Moved to ${folderLabel(destDir)}`);
-      handleFilesMoved([{ from: file.path, to: result.dest ?? file.path }]);
+      const moves = [{ from: file.path, to: result.dest ?? file.path }];
+      handleFilesMoved(moves);
+      announceMove(`Moved to ${folderLabel(destDir)}`, moves, [file], destDir);
     } else {
       showToast(result.error ?? 'Move failed');
     }
-  }, [files, currentIndex, quickMoveFolders, showToast, handleFilesMoved]);
+  }, [files, currentIndex, quickMoveFolders, showToast, handleFilesMoved, announceMove]);
 
   // Batch operations from the grid's select mode
   const batchFavorite = meta.setFavorite;
@@ -686,6 +732,7 @@ function App() {
   const batchMove = useCallback(async (paths: string[], slot: number) => {
     const destDir = quickMoveFolders[slot];
     if (!destDir || paths.length === 0) return;
+    const byPath = new Map(files.map(f => [f.path, f]));
     const moves: MetadataMove[] = [];
     const failed: string[] = [];
     for (const p of paths) {
@@ -696,8 +743,17 @@ function App() {
     if (moves.length > 0) handleFilesMoved(moves);
     // One toast, not two: a plain toast replaces the one before it, so the
     // failure notice used to wipe out the count of what actually moved.
-    showToast(moveReport({ moved: moves.map(m => m.from), failed }, destDir));
-  }, [quickMoveFolders, handleFilesMoved, showToast]);
+    const report = moveReport({ moved: moves.map(m => m.from), failed }, destDir);
+    if (moves.length === 0) { showToast(report); return; }
+    const moved = moves.map(m => byPath.get(m.from)).filter((f): f is MediaFile => f !== undefined);
+    announceMove(report, moves, moved, destDir);
+  }, [files, quickMoveFolders, handleFilesMoved, showToast, announceMove]);
+
+  /** ⌘Z and Edit › Undo: whichever of a delete and a quick-move came last. */
+  const undoLast = useCallback(() => {
+    if (lastUndoableRef.current === 'move') void undoLastMove();
+    else undoLastDelete();
+  }, [undoLastMove, undoLastDelete]);
 
   // Photo-frame overlay: fetch the current photo's date-taken lazily.
   // The "already fetched" set is a ref so adding an entry doesn't re-run the
@@ -886,7 +942,7 @@ function App() {
       // rule, so ⌘Z in a text field is still the field's own undo.
       if (isUndoChord(e)) {
         e.preventDefault();
-        undoLastDelete();
+        undoLast();
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -960,7 +1016,7 @@ function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [nextSlide, prevSlide, togglePlay, deleteCurrentFile, undoLastDelete, showCurrentInFinder, seekBy, quickMove, toggleFavorite, frameMode, setFrameMode, cullingMode, markCurrentCulling]);
+  }, [nextSlide, prevSlide, togglePlay, deleteCurrentFile, undoLast, showCurrentInFinder, seekBy, quickMove, toggleFavorite, frameMode, setFrameMode, cullingMode, markCurrentCulling]);
 
   // Update window title
   useEffect(() => {
@@ -986,7 +1042,7 @@ function App() {
       'seek-back': () => seekBy(-10),
       'reveal': showCurrentInFinder,
       'delete': deleteCurrentFile,
-      'undo-delete': undoLastDelete,
+      'undo-delete': undoLast,
       // Non-destructive, matching the K/X keys. 'delete' above is the only
       // menu action that trashes anything.
       'culling-keep': () => markCurrentCulling('keep'),
@@ -1000,7 +1056,7 @@ function App() {
       window.api.on('menu:action', (_event, name: string) => actions[name]?.()),
     ];
     return () => cleanups.forEach(c => c());
-  }, [handleOpenDirectory, showCurrentInFinder, nextSlide, prevSlide, togglePlay, seekBy, deleteCurrentFile, undoLastDelete, toggleFavorite, frameMode, setFrameMode, markCurrentCulling]);
+  }, [handleOpenDirectory, showCurrentInFinder, nextSlide, prevSlide, togglePlay, seekBy, deleteCurrentFile, undoLast, toggleFavorite, frameMode, setFrameMode, markCurrentCulling]);
 
   const fileUrl = currentFile ? getFileUrl(currentFile.path) : '';
   // Memoized because framer-motion reads `variants` when the incoming slide

@@ -485,7 +485,7 @@ function buildApplicationMenu() {
     {
       label: 'Edit',
       submenu: [
-        action('Undo Delete', 'CmdOrCtrl+Z', 'undo-delete'),
+        action('Undo Delete or Move', 'CmdOrCtrl+Z', 'undo-delete'),
         { type: 'separator' },
         { role: 'cut' },
         { role: 'copy' },
