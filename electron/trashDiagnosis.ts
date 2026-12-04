@@ -26,10 +26,14 @@ export interface MountInfo {
 }
 
 /**
- * The output of macOS `mount`, one line per volume:
+ * The output of `mount`, one line per volume. macOS puts the type first among
+ * the options in parentheses:
  *   /dev/disk4s1 on /Volumes/Extreme SSD (exfat, local, nodev, nosuid, noowners)
- * A mount point can contain spaces, so the line is split on " on " and the
- * last " (" rather than on whitespace.
+ * Linux names it in a " type " field of its own, and the app builds for Linux
+ * too, where the macOS reading left every mount point as "/ type ext4":
+ *   /dev/sda1 on / type ext4 (rw,relatime,errors=remount-ro)
+ * A mount point can contain spaces, so the line is split on " on ", " type "
+ * and the last " (" rather than on whitespace.
  */
 export function parseMountTable(output: string): MountInfo[] {
     const mounts: MountInfo[] = [];
@@ -38,12 +42,15 @@ export function parseMountTable(output: string): MountInfo[] {
         const paren = line.lastIndexOf(' (');
         if (on < 0 || paren < on || !line.endsWith(')')) continue;
         const options = line.slice(paren + 2, -1).split(',').map(o => o.trim()).filter(Boolean);
+        const rest = line.slice(on + 4, paren);
+        const type = rest.lastIndexOf(' type ');
+        const linux = type > 0;
         mounts.push({
             device: line.slice(0, on),
-            mountPoint: line.slice(on + 4, paren),
-            fsType: options[0] ?? 'unknown',
-            readOnly: options.includes('read-only') || options.includes('rdonly'),
-            options: options.slice(1),
+            mountPoint: linux ? rest.slice(0, type) : rest,
+            fsType: (linux ? rest.slice(type + 6) : options[0]) || 'unknown',
+            readOnly: options.includes('read-only') || options.includes('rdonly') || options.includes('ro'),
+            options: linux ? options : options.slice(1),
         });
     }
     return mounts;

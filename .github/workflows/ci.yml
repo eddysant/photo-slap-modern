@@ -8,6 +8,9 @@ on:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    # A hung sync call in a test cannot be interrupted by vitest, so without
+    # this a bad test burns the 6-hour job ceiling instead of failing.
+    timeout-minutes: 15
     env:
       # tsc/eslint/vitest don't need the Electron binary
       ELECTRON_SKIP_BINARY_DOWNLOAD: 1
@@ -26,6 +29,9 @@ jobs:
   # CSP than it does behind the Vite dev server, and nothing else covers that.
   smoke:
     runs-on: ubuntu-latest
+    # A hung sync call in a test cannot be interrupted by vitest, so without
+    # this a bad test burns the 6-hour job ceiling instead of failing.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

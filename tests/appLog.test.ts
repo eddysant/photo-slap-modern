@@ -33,7 +33,13 @@ describe('the app log', () => {
     });
 
     it('never throws, even where it cannot write', () => {
-        const log = createAppLog('/proc/definitely/not/writable/here');
+        // A path *under a regular file*, which cannot hold a directory: it
+        // fails as ENOTDIR at once on every platform. Not a path under /proc,
+        // where Node's recursive mkdirSync never returns on Linux — a sync
+        // call nothing can interrupt, which hung CI for six hours a run.
+        const blocked = path.join(dir, 'a-file');
+        fs.writeFileSync(blocked, 'x');
+        const log = createAppLog(path.join(blocked, 'nested'));
         expect(() => log.write('x')).not.toThrow();
     });
 });
