@@ -15,6 +15,11 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 10
+    # TypeScript 7 stays out until typescript-eslint raises its peer cap
+    # (<6.1.0 as of 8.74.0, its latest); the bump fails npm ci until then.
+    ignore:
+      - dependency-name: typescript
+        versions: ["7.x"]
     groups:
       minor-and-patch:
         update-types: [minor, patch]
