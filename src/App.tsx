@@ -39,6 +39,7 @@ import { getFileUrl, getDisplayUrl } from './utils'
 import { folderLabel, moveReport } from './quickMove'
 import { cullingActionForKey } from './culling'
 import { isUndoChord } from './shortcuts'
+import { SHORTCUTS_HINT, SHORTCUTS_HINT_ACTION, SHORTCUTS_HINT_DELAY_MS, SHORTCUTS_HINT_DURATION_MS, SHORTCUTS_HINT_KEY, shortcutsHintOwed } from './firstRunHint'
 import { SETTINGS_PRESETS, type SettingsPresetName } from './settingsPresets'
 import { makeShuffleHistoryKey } from './shuffleHistory'
 import { healthIssuesByPath } from './gridFilters'
@@ -721,6 +722,35 @@ function App() {
   }, [hold, showToast]);
 
   const currentFile: MediaFile | null = files[currentIndex] ?? null;
+
+  // The once-ever pointer to `?` (firstRunHint.ts). Read from the store, not
+  // a persisted state: a launch-time auto-open has a show running before
+  // settings hydrate, when a state would still hold its default.
+  const hasShow = files.length > 0;
+  const hintDoneRef = useRef(false);
+  const [hintDue, setHintDue] = useState(false);
+  useEffect(() => {
+    if (!hasShow || hintDoneRef.current) return;
+    const timer = setTimeout(() => setHintDue(true), SHORTCUTS_HINT_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [hasShow]);
+  // Never over a toast with a button: that would be someone's Undo.
+  const toastHasAction = toast.action !== null;
+  useEffect(() => {
+    if (!hintDue || toastHasAction || hintDoneRef.current) return;
+    hintDoneRef.current = true;
+    window.api.getStore(SHORTCUTS_HINT_KEY).then(stored => {
+      if (!shortcutsHintOwed(stored)) return;
+      window.api.setStore(SHORTCUTS_HINT_KEY, true);
+      showToast(SHORTCUTS_HINT, { label: SHORTCUTS_HINT_ACTION, onAction: () => { dismissToast(); setIsShortcutsOpen(true); } }, SHORTCUTS_HINT_DURATION_MS);
+    }).catch(() => { /* no hint is better than a broken one */ });
+  }, [hintDue, toastHasAction, showToast, dismissToast]);
+  // Found the list unprompted: nothing left to point at.
+  useEffect(() => {
+    if (!isShortcutsOpen) return;
+    hintDoneRef.current = true;
+    window.api.setStore(SHORTCUTS_HINT_KEY, true);
+  }, [isShortcutsOpen]);
 
   // The two <video> elements and the single owner of play/pause/seek for
   // both of them. Keyed on the current file's path, which is also the slide

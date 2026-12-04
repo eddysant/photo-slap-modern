@@ -301,6 +301,7 @@ await fs.mkdir(path.dirname(cfg), { recursive: true });
 const quickMoveDir = path.join(fixture, 'Keep');
 await fs.mkdir(quickMoveDir, { recursive: true });
 await fs.writeFile(cfg, JSON.stringify({
+    shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
     transitionStyle: 'star', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
     isKenBurns: false, isExifEnabled: false, isSmart: false, slideDuration: 3000,
     quickMoveFolders: [quickMoveDir, null, null],
@@ -1472,6 +1473,7 @@ try {
     // Seeded rather than toggled in the UI: the setting hydrates on mount, so
     // writing it here is what makes the launch deterministic.
     await fs.writeFile(cfg, JSON.stringify({
+        shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
         transitionStyle: 'fade', isShuffle: true, mediaFilter: 'both', sortOrder: 'name',
         // A short duration for the playback check at the end of this launch.
         // Nothing advances before then: the show only plays when asked to.
@@ -1590,6 +1592,7 @@ try {
             .jpeg().toFile(path.join(sidecarFixture, `m${i}.jpg`));
     }
     await fs.writeFile(cfg, JSON.stringify({
+        shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
         transitionStyle: 'fade', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
         isKenBurns: false, isExifEnabled: false, isSmart: false, slideDuration: 600000,
         remoteEnabled: false,
@@ -1651,6 +1654,7 @@ try {
     await fs.writeFile(path.join(deepFixture, 'healthy.jpg'), bigPhoto);
     await fs.writeFile(path.join(deepFixture, 'truncated.jpg'), bigPhoto.subarray(0, Math.floor(bigPhoto.length * 0.4)));
     await fs.writeFile(cfg, JSON.stringify({
+        shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
         transitionStyle: 'fade', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
         isKenBurns: false, isExifEnabled: false, isSmart: false, slideDuration: 600000,
         remoteEnabled: false,
@@ -1760,6 +1764,7 @@ try {
     // exFAT drive shows a file with the Windows read-only attribute.
     spawnSync('chflags', ['uchg', path.join(trashFailFixture, 't4.jpg')]);
     await fs.writeFile(cfg, JSON.stringify({
+        shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
         transitionStyle: 'fade', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
         isKenBurns: false, isExifEnabled: false, isSmart: false, slideDuration: 600000,
         remoteEnabled: false,
@@ -1967,6 +1972,7 @@ try {
     const copy = await placeJpeg(333);
     for (let i = 1; i <= 4; i++) await fs.writeFile(path.join(placeFixture, `dup${i}.jpg`), copy);
     await fs.writeFile(cfg, JSON.stringify({
+        shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
         transitionStyle: 'fade', isShuffle: true, mediaFilter: 'both', sortOrder: 'name',
         isKenBurns: false, isExifEnabled: false, isSmart: false, slideDuration: 600000,
         remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: false,
@@ -2067,6 +2073,7 @@ try {
     await sharp({ create: { width: 1600, height: 900, channels: 3, background: '#20c040' } }).jpeg().toFile(path.join(wipeFixture, 'a-wide.jpg'));
     await sharp({ create: { width: 500, height: 900, channels: 3, background: '#d02030' } }).jpeg().toFile(path.join(wipeFixture, 'b-tall.jpg'));
     await fs.writeFile(cfg, JSON.stringify({
+        shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
         transitionStyle: 'iris', transitionSpeed: 'normal', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
         isKenBurns: false, isExifEnabled: false, isSmart: false, isAmbientColor: false, slideDuration: 600000,
         remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: false, showSlideTimer: false,
@@ -2139,6 +2146,7 @@ try {
     }
     for (const u of ['u1', 'u2']) await sharp(bulkSvg(u)).jpeg({ quality: 95 }).toFile(bk(`${u}.jpg`));
     await fs.writeFile(cfg, JSON.stringify({
+        shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
         transitionStyle: 'fade', isShuffle: true, mediaFilter: 'both', sortOrder: 'name',
         isKenBurns: false, isExifEnabled: false, isSmart: false, slideDuration: 600000,
         remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: false, dedupeDecisions: {},
@@ -2342,6 +2350,7 @@ try {
     await fs.writeFile(ex('.cache', 'blob.bin'), Buffer.alloc(2000));
     await fs.link(ex('Photos', 'p2.jpg'), ex('Backup', 'hard.jpg'));
     await fs.writeFile(cfg, JSON.stringify({
+        shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
         transitionStyle: 'fade', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
         isKenBurns: false, isExifEnabled: false, isSmart: false, slideDuration: 600000,
         remoteEnabled: false,
@@ -2514,6 +2523,7 @@ try {
         await sharp({ create: { width: 800, height: 600, channels: 3, background: c } }).jpeg().toFile(path.join(autoplayFixture, `${n}.jpg`));
     }
     await fs.writeFile(cfg, JSON.stringify({
+        shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
         transitionStyle: 'fade', transitionSpeed: 'fast', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
         isKenBurns: false, isExifEnabled: false, isSmart: false, isAmbientColor: false, slideDuration: 1500,
         remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: true, frameMode: false, cullingMode: false,
@@ -2599,6 +2609,33 @@ try {
     }));
     child = launchApp(jumpFixture);
     cdp = await attach();
+
+    /*
+     * The first-run hint. This seed is the one that does not say it was
+     * already shown, as a first launch would not. It has to appear by itself,
+     * open the list from its button, and be remembered on disk so it never
+     * appears again.
+     */
+    const hint = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const t0 = performance.now();
+        let text = '';
+        for (let i = 0; i < 100 && !/press \\?/.test(text); i++) { await sleep(100); text = document.querySelector('.toast')?.textContent ?? ''; }
+        const after = Math.round(performance.now() - t0);
+        const button = document.querySelector('.toast-action');
+        const label = button?.textContent ?? '';
+        button?.click();
+        await sleep(300);
+        const opened = !!document.querySelector('.shortcuts-panel');
+        const tipGone = !(document.querySelector('.toast')?.textContent ?? '').includes('press');
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await sleep(300);
+        return JSON.stringify({ text, after, label, opened, tipGone, closed: !document.querySelector('.shortcuts-panel') });
+    })()`).then(JSON.parse);
+    check('a first launch points at the shortcut list, by itself', /press \?/.test(hint.text), JSON.stringify(hint));
+    check('and its button opens the list, closing the tip', hint.label === 'Show shortcuts' && hint.opened && hint.tipGone && hint.closed, JSON.stringify(hint));
+    const hintStored = JSON.parse(await fs.readFile(cfg, 'utf8')).shortcutsHintSeen;
+    check('and it is remembered, so it is shown once', hintStored === true, String(hintStored));
     const jumped = await cdp.evaluate(`(async () => {
         const sleep = ms => new Promise(r => setTimeout(r, ms));
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));

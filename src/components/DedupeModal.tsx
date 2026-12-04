@@ -12,7 +12,7 @@ import {
 import { scanEta } from '../scanEta';
 import { createHold, type HeldAction } from '../heldAction';
 import { UNDO_WINDOW_MS } from '../hooks/usePendingDeletes';
-import { groupSimilar } from '../similarity';
+import type { GroupRequest, GroupResult } from '../workers/groupWorker';
 import { splitKnown, inScanOrder, withStamps, scanStatus, type PathHash } from '../hashReuse';
 import {
     type DedupeHistory, type FileStat,
@@ -578,9 +578,22 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             // In scan order whatever was cached: a group's first file is the
             // one the review offers to keep.
             setStatusMsg('Comparing...');
-            const newGroups: DuplicateGroup[] = groupSimilar(
-                inScanOrder(all, [...img.cached, ...vid.cached, ...fresh]), level.threshold,
-            ).map(files => ({ hash: '', files, type: 'similar' as const }));
+            // In a worker: a large library is seconds of comparing, and the
+            // window must not freeze for it.
+            const threshold = level.threshold;
+            const grouper = new Worker(new URL('../workers/groupWorker.ts', import.meta.url), { type: 'module' });
+            workerRef.current = grouper;
+            const similar = await new Promise<string[][]>((resolve, reject) => {
+                grouper.onmessage = (e: MessageEvent<GroupResult>) => resolve(e.data.groups);
+                grouper.onerror = (e) => reject(new Error(e.message));
+                grouper.postMessage({
+                    hashes: inScanOrder(all, [...img.cached, ...vid.cached, ...fresh]),
+                    threshold,
+                } satisfies GroupRequest);
+            });
+            grouper.terminate();
+            workerRef.current = null;
+            const newGroups: DuplicateGroup[] = similar.map(files => ({ hash: '', files, type: 'similar' as const }));
 
             await enterReview(newGroups);
         } catch (e) {

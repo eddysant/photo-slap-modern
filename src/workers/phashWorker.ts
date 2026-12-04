@@ -18,6 +18,8 @@ export type PHashMessage =
     | { type: 'done'; hashes: { path: string; hash: string }[] };
 
 const BATCH = 25;
+/** Matches `DERIVE_CONCURRENCY` in `electron/main.ts`. */
+const IN_FLIGHT = 3;
 
 const post = (msg: PHashMessage) =>
     (self as unknown as { postMessage(m: PHashMessage): void }).postMessage(msg);
@@ -40,11 +42,13 @@ self.onmessage = async (e: MessageEvent<PHashRequest>) => {
         post({ type: 'hashes', hashes: hashes.slice(handedOver) });
         handedOver = hashes.length;
     };
-    for (const filePath of paths) {
+    const hashOne = async (filePath: string) => {
         try {
             const res = await fetch(getDisplayUrl(filePath, 256));
             if (res.ok) {
                 const bitmap = await createImageBitmap(await res.blob());
+                // Drawn and read back with no await in between, so the
+                // requests in flight can share the one canvas.
                 ctx.drawImage(bitmap, 0, 0, 16, 16);
                 bitmap.close();
                 const imageData = ctx.getImageData(0, 0, 16, 16);
@@ -58,7 +62,16 @@ self.onmessage = async (e: MessageEvent<PHashRequest>) => {
             post({ type: 'progress', done, total: paths.length });
         }
         if (done % BATCH === 0) handOver();
-    }
+    };
+    // Several requests in flight, as many as main derives at once: nearly
+    // all the time per photo is main shrinking it to 256px, and one request
+    // at a time left two of its three derive slots idle — 45ms a camera
+    // photo, over half an hour for 50,000. Order does not matter here; the
+    // grouping puts the hashes back in scan order.
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(IN_FLIGHT, paths.length) }, async () => {
+        while (next < paths.length) await hashOne(paths[next++]);
+    }));
     handOver();
 
     post({ type: 'done', hashes });

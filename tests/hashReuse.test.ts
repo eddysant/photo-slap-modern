@@ -107,7 +107,11 @@ describe('the duplicate scan uses the hash cache', () => {
     });
 
     it('groups from the scan-ordered list', () => {
-        expect(modal).toMatch(/groupSimilar\(\s*inScanOrder\(/);
+        // The grouping runs in a worker: the modal sends it the scan-ordered
+        // list, and the worker groups exactly what it was sent.
+        expect(modal).toMatch(/hashes:\s*inScanOrder\(/);
+        const grouper = fs.readFileSync(path.join(import.meta.dirname, '../src/workers/groupWorker.ts'), 'utf8');
+        expect(grouper).toMatch(/groupSimilar\(e\.data\.hashes,/);
     });
 
     it('and the worker hands hashes over as it goes, not only at the end', () => {
