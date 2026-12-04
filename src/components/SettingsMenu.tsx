@@ -9,6 +9,8 @@ import {
 
 export type MediaFilter = 'both' | 'photos' | 'videos';
 export type ControlsPosition = 'bottom' | 'left';
+/** How big the slideshow's control bar is drawn. Medium is the original size. */
+export type ControlsSize = 'small' | 'medium' | 'large';
 export type SortOrder = 'name' | 'date-desc' | 'date-asc';
 
 interface SettingsMenuProps {
@@ -43,6 +45,8 @@ interface SettingsMenuProps {
     onDurationChange: (duration: number) => void;
     controlsPosition: ControlsPosition;
     onControlsPositionChange: (position: ControlsPosition) => void;
+    controlsSize: ControlsSize;
+    onControlsSizeChange: (size: ControlsSize) => void;
     quickMoveFolders: (string | null)[];
     onSetQuickMoveFolder: (slot: number, path: string | null) => void;
     showSlideTimer: boolean;
@@ -182,6 +186,11 @@ export function SettingsMenu(props: SettingsMenuProps) {
                             <label className="setting-item"><span className="setting-label">Controls</span>
                                 <select className="setting-control" value={props.controlsPosition} onChange={e => props.onControlsPositionChange(e.target.value as ControlsPosition)}>
                                     <option value="bottom">Bottom Center</option><option value="left">Left Side</option>
+                                </select>
+                            </label>
+                            <label className="setting-item"><span className="setting-label">Controls size</span>
+                                <select className="setting-control" value={props.controlsSize} onChange={e => props.onControlsSizeChange(e.target.value as ControlsSize)}>
+                                    <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
                                 </select>
                             </label>
                         </div>

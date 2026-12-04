@@ -9,7 +9,7 @@ import { IntroScreen } from './components/IntroScreen'
 import { LibraryHealthModal } from './components/LibraryHealthModal'
 import { SpaceReportModal } from './components/SpaceReportModal'
 import { TagEditor } from './components/TagEditor'
-import { SettingsMenu, MediaFilter, ControlsPosition, SortOrder } from './components/SettingsMenu'
+import { SettingsMenu, MediaFilter, ControlsPosition, ControlsSize, SortOrder } from './components/SettingsMenu'
 import { ShortcutsOverlay } from './components/ShortcutsOverlay'
 import { Toast } from './components/Toast'
 import { ZoomPan } from './components/ZoomPan'
@@ -86,6 +86,8 @@ function App() {
   const [volume, setVolume] = usePersistedState('volume', 1)
   const [isMuted, setIsMuted] = usePersistedState('isMuted', false)
   const [controlsPosition, setControlsPosition] = usePersistedState<ControlsPosition>('controlsPosition', 'bottom')
+  // A personal preference about legibility, so presets deliberately leave it alone.
+  const [controlsSize, setControlsSize] = usePersistedState<ControlsSize>('controlsSize', 'medium')
   const [sortOrder, setSortOrder] = usePersistedState<SortOrder>('sortOrder', 'name')
   const [quickMoveFolders, setQuickMoveFolders] = usePersistedState<(string | null)[]>('quickMoveFolders', [null, null, null])
   const [showSlideTimer, setShowSlideTimer] = usePersistedState('showSlideTimer', true)
@@ -198,13 +200,20 @@ function App() {
       setHealthReport(null);
       resetDateCache();
       setAllFiles(result.files); // the filter/sort effect below picks this up
-      setIsPlaying(autoPlayOnOpen); // photo-frame setups want the show to start immediately
+      // Photo-frame setups want the show to start immediately. Read from the
+      // store, not from state: the launch-time auto-open is set up on the
+      // first render, before settings have hydrated, so a closed-over value
+      // was always the default and Auto-Play On Open never worked for a
+      // folder opened at launch — the one case a login item depends on.
+      window.api.getStore('autoPlayOnOpen')
+        .then(stored => setIsPlaying(stored === true))
+        .catch(() => setIsPlaying(false));
       window.api.setStore('lastDirs', result.paths);
       setLastDirs(result.paths);
     } else {
       showToast('No media files found in that folder');
     }
-  }, [showToast, autoPlayOnOpen, resetDateCache, setIsPlaying]);
+  }, [showToast, resetDateCache, setIsPlaying]);
 
   // Remember the current position per folder set (debounced)
   useEffect(() => {
@@ -954,6 +963,8 @@ function App() {
         onDurationChange={setSlideDuration}
         controlsPosition={controlsPosition}
         onControlsPositionChange={setControlsPosition}
+        controlsSize={controlsSize}
+        onControlsSizeChange={setControlsSize}
         quickMoveFolders={quickMoveFolders}
         onSetQuickMoveFolder={(slot, path) => {
           const next = [...quickMoveFolders];
@@ -1181,7 +1192,7 @@ function App() {
         </AnimatePresence>
       </div>
 
-      <div className={`controls-overlay ${showControls ? 'visible' : ''} ${controlsPosition === 'left' ? 'position-left' : ''}`} style={{ pointerEvents: isSettingsOpen ? 'none' : 'auto' }}>
+      <div className={`controls-overlay controls-${controlsSize} ${showControls ? 'visible' : ''} ${controlsPosition === 'left' ? 'position-left' : ''}`} style={{ pointerEvents: isSettingsOpen ? 'none' : 'auto' }}>
         <div
           className="control-bar"
           style={{ pointerEvents: 'auto' }}

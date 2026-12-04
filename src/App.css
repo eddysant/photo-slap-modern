@@ -308,6 +308,19 @@
   pointer-events: auto;
 }
 
+/*
+ * Controls size. `zoom` scales the whole bar — icons, padding, border, the
+ * scrubber and the left-side layout — as one, and unlike a transform it
+ * changes the box the overlay lays out, so the bar stays centred and in reach.
+ */
+.controls-overlay.controls-small .control-bar {
+  zoom: 0.75;
+}
+
+.controls-overlay.controls-large .control-bar {
+  zoom: 1.4;
+}
+
 /* Custom Title Bar */
 .title-bar {
   height: 38px;

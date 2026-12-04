@@ -345,6 +345,7 @@ let exactFixture = null;
 let placeFixture = null;
 let bulkFixture = null;
 let wipeFixture = null;
+let autoplayFixture = null;
 try {
     const page = await waitForPage();
     cdp = await connect(page);
@@ -2335,6 +2336,68 @@ try {
     check('Play closes the report and shows that file', !space.open && space.onScreen === space.wanted,
         `wanted ${space.wanted}, showing ${space.onScreen}, report open: ${space.open}`);
 
+    console.log('a folder opened at launch, with auto-play on');
+    cdp.close();
+    cdp = null;
+    await shutdownApp(child);
+    /*
+     * Auto-Play On Open never worked for the folder an app is launched with —
+     * the login-item photo frame, the one setup that depends on it. The
+     * launch-time open is set up on the first render, before settings have
+     * hydrated, and it read the default. Nothing here is pressed: the show
+     * has to start by itself. The same launch checks the controls size,
+     * seeded Large and then changed through the real options panel.
+     */
+    autoplayFixture = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-autoplay-'));
+    for (const [n, c] of [['a', '#2050c0'], ['b', '#c05020'], ['c', '#20a060']]) {
+        await sharp({ create: { width: 800, height: 600, channels: 3, background: c } }).jpeg().toFile(path.join(autoplayFixture, `${n}.jpg`));
+    }
+    await fs.writeFile(cfg, JSON.stringify({
+        transitionStyle: 'fade', transitionSpeed: 'fast', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
+        isKenBurns: false, isExifEnabled: false, isSmart: false, isAmbientColor: false, slideDuration: 1500,
+        remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: true, frameMode: false, cullingMode: false,
+        controlsPosition: 'bottom', controlsSize: 'large',
+    }));
+    child = launchApp(autoplayFixture);
+    cdp = await attach();
+    const autoplay = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const seen = new Set();
+        for (let i = 0; i < 40; i++) { seen.add(document.querySelector('.file-info')?.textContent ?? ''); await sleep(250); }
+        return JSON.stringify([...seen]);
+    })()`).then(JSON.parse);
+    check('the show starts by itself on a folder opened at launch', autoplay.some(c => /^[23] \/ 3$/.test(c)), JSON.stringify(autoplay));
+
+    const sizes = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const bar = () => { const r = document.querySelector('.control-bar').getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height) }; };
+        const setSize = async value => {
+            document.querySelector('button[title="Settings"]').click();
+            await sleep(500);
+            const select = [...document.querySelectorAll('.setting-item')]
+                .find(l => /controls size/i.test(l.querySelector('.setting-label')?.textContent ?? ''))?.querySelector('select');
+            if (!select) return false;
+            Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(select, value);
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            await sleep(200);
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+            await sleep(600);
+            return true;
+        };
+        const large = bar();
+        const found = await setSize('medium');
+        const medium = bar();
+        await setSize('small');
+        const small = bar();
+        return JSON.stringify({ found, large, medium, small, window: innerWidth });
+    })()`).then(JSON.parse);
+    const ratio = (a, b) => +(a.w / b.w).toFixed(2);
+    check('the options panel offers a controls size', sizes.found, JSON.stringify(sizes));
+    check('Large draws the controls bigger than Medium, and Small smaller',
+        ratio(sizes.large, sizes.medium) > 1.3 && ratio(sizes.medium, sizes.small) > 1.25,
+        `large/medium ${ratio(sizes.large, sizes.medium)}, medium/small ${ratio(sizes.medium, sizes.small)} — ${JSON.stringify(sizes)}`);
+    check('and the bar still fits in the window at Large', sizes.large.w < sizes.window, `${sizes.large.w}px in a ${sizes.window}px window`);
+
 } catch (e) {
     failures++;
     console.error('✗ E2E aborted:', e.message);
@@ -2354,6 +2417,7 @@ try {
     if (placeFixture) await fs.rm(placeFixture, { recursive: true, force: true });
     if (bulkFixture) await fs.rm(bulkFixture, { recursive: true, force: true });
     if (wipeFixture) await fs.rm(wipeFixture, { recursive: true, force: true });
+    if (autoplayFixture) await fs.rm(autoplayFixture, { recursive: true, force: true });
     if (trashFailFixture) {
         // Put the permissions back or the cleanup cannot remove it either.
         await fs.chmod(trashFailFixture, 0o700).catch(() => {});

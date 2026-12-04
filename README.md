@@ -69,6 +69,7 @@ Favorites and tags are saved in a small hidden file beside your photos, so they 
 - **Send to Display** puts the show full screen on a TV or second monitor. For AirPlay, mirror to the TV as a separate display first (Control Center › Screen Mirroring), then send the show to it.
 - **Phone remote and party mode** — scan a QR code and your phone becomes a remote. Guests can send reactions, pick what plays next and add their own photos to the show.
 - **Presets** set it all up in one click: Photo Frame, Party, Culling or TV.
+- **Bigger controls** for a TV across the room, or smaller ones out of the way: **Options › Controls size**.
 
 ## Keyboard
 
