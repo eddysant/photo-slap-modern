@@ -24,7 +24,7 @@ import {
 } from './pathAccess'
 import { sanitizeUploadName, findFreeUploadPath } from './guestUpload'
 import { createImageDeriver } from './imageDeriver'
-import { openStampedCacheFile } from './stampedCache'
+import { openStampedCacheFile, LIBRARY_SIZED_MAX_ENTRIES } from './stampedCache'
 import { lookupDates, DATE_CACHE_VERSION } from './dateTaken'
 import { lookupHashes, storeHashes, isHash, HASH_CACHE_VERSION } from './perceptualHashCache'
 import { decodeHeicImage } from './lazyDeps'
@@ -984,6 +984,7 @@ const hashCacheFile = openStampedCacheFile<string>(
   () => path.join(app.getPath('userData'), 'phash-cache.json'),
   HASH_CACHE_VERSION,
   isHash,
+  { max: LIBRARY_SIZED_MAX_ENTRIES },
 );
 
 ipcMain.handle('dedupe:hashes:get', async (_event, paths: string[]) => {
@@ -1173,6 +1174,7 @@ const dateCacheFile = openStampedCacheFile<number>(
   () => path.join(app.getPath('userData'), 'date-taken.json'),
   DATE_CACHE_VERSION,
   (value): value is number => typeof value === 'number' && Number.isFinite(value),
+  { max: LIBRARY_SIZED_MAX_ENTRIES },
 );
 
 ipcMain.handle('files:getDates', async (_event, paths: string[]) => {

@@ -17,6 +17,7 @@
  */
 import glob from 'fast-glob';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { SUPPORTED_EXTENSIONS, VIDEO_EXTENSIONS } from './fileScanner';
 import { UNSUPPORTED_MEDIA_EXTENSIONS } from './libraryHealth';
@@ -60,8 +61,12 @@ export interface SpaceReport {
     extensions: { ext: string; kind: SpaceKind; files: number; bytes: number }[];
     /** The largest visible files, largest first, capped. */
     largest: { path: string; size: number; kind: SpaceKind }[];
-    /** Each distinct volume the roots live on. */
-    volumes: { root: string; total: number; free: number }[];
+    /**
+     * Each distinct volume the roots live on, and what is sitting in that
+     * drive's Trash. `trash` is null when the Trash cannot be read (macOS
+     * guards the startup disk's `~/.Trash` behind Full Disk Access).
+     */
+    volumes: { root: string; total: number; free: number; trash: Tally | null }[];
     /** Directories the walk could not read; their contents are missing from the totals. */
     unreadable: number;
 }
@@ -180,13 +185,71 @@ export async function scanSpace(roots: string[]): Promise<SpaceReport> {
             const key = `${(await fs.stat(root)).dev}`;
             if (seenVolumes.has(key)) continue;
             seenVolumes.add(key);
-            volumes.push({ root, total, free });
+            volumes.push({ root, total, free, trash: await measureTrash(await trashFolderFor(root)) });
         } catch {
             // No volume figures for this root; the library figures stand alone.
         }
     }
 
     return { ...summarizeSpace(entries, resolved), volumes, unreadable };
+}
+
+/**
+ * The Trash a file on this root goes to. On the startup disk that is the
+ * user's `~/.Trash`; on any other drive it is `<drive>/.Trashes/<uid>`, and a
+ * file moved there still takes space on that drive until the Trash is
+ * emptied — which is exactly what someone clearing duplicates off a full
+ * external drive needs to be told. The drive's mount point is found by
+ * walking up until the device changes, so no mount table is parsed.
+ */
+export async function trashFolderFor(root: string, home = os.homedir()): Promise<string> {
+    const real = await fs.realpath(root);
+    const dev = (await fs.stat(real)).dev;
+    const homeDev = await fs.stat(home).then(s => s.dev, () => -1);
+    if (dev === homeDev) return path.join(home, '.Trash');
+    let mount = real;
+    for (let parent = path.dirname(mount); parent !== mount; parent = path.dirname(mount)) {
+        const parentDev = await fs.stat(parent).then(s => s.dev, () => -1);
+        if (parentDev !== dev) break;
+        mount = parent;
+    }
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
+    return path.join(mount, '.Trashes', String(uid));
+}
+
+/**
+ * Everything in a Trash folder, counted the way the rest of the report is:
+ * one entry per physical file, symlinks not followed. A Trash that does not
+ * exist yet is empty; one the OS will not let us read is unknown (null).
+ */
+export async function measureTrash(folder: string): Promise<Tally | null> {
+    try {
+        await fs.readdir(folder);
+    } catch (e) {
+        return (e as NodeJS.ErrnoException).code === 'ENOENT' ? { files: 0, bytes: 0 } : null;
+    }
+    const tally = { files: 0, bytes: 0 };
+    const inodes = new Set<string>();
+    const walk = async (dir: string): Promise<void> => {
+        let list;
+        try { list = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
+        for (const d of list) {
+            const p = path.join(dir, d.name);
+            if (d.isDirectory()) { await walk(p); continue; }
+            // macOS keeps each file's Put Back location in the Trash's own
+            // .DS_Store; it is bookkeeping, not something the user deleted.
+            if (!d.isFile() || d.name === '.DS_Store') continue;
+            const st = await fs.lstat(p).catch(() => null);
+            if (!st) continue;
+            const id = `${st.dev}:${st.ino}`;
+            if (inodes.has(id)) continue;
+            inodes.add(id);
+            tally.files++;
+            tally.bytes += st.size;
+        }
+    };
+    await walk(folder);
+    return tally;
 }
 
 /**

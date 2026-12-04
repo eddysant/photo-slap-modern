@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { kindOf, summarizeSpace, scanSpace, LARGEST_LIMIT } from '../electron/spaceReport';
+import { kindOf, summarizeSpace, scanSpace, LARGEST_LIMIT, measureTrash, trashFolderFor } from '../electron/spaceReport';
 import { SUPPORTED_EXTENSIONS } from '../electron/fileScanner';
 import { UNSUPPORTED_MEDIA_EXTENSIONS } from '../electron/libraryHealth';
 
@@ -154,5 +154,55 @@ describe('the space report owns the keyboard while it is open', () => {
         const stop = handler.indexOf('e.stopPropagation()');
         expect(stop).toBeGreaterThan(-1);
         expect(stop).toBeLessThan(handler.indexOf("if (e.key === 'Escape')"));
+    });
+});
+
+describe("the drive's Trash", () => {
+    it('counts every file once, nested folders included, links not followed', async () => {
+        const t = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-trash-'));
+        try {
+            await fs.writeFile(path.join(t, 'a.jpg'), Buffer.alloc(1000));
+            await fs.mkdir(path.join(t, 'Folder 1'));
+            await fs.writeFile(path.join(t, 'Folder 1', 'b.mov'), Buffer.alloc(5000));
+            await fs.link(path.join(t, 'a.jpg'), path.join(t, 'a copy.jpg'));
+            await fs.symlink('/etc/hosts', path.join(t, 'link'));
+            expect(await measureTrash(t)).toEqual({ files: 2, bytes: 6000 });
+        } finally {
+            await fs.rm(t, { recursive: true, force: true });
+        }
+    });
+
+    it('is empty when it has never been made, and unknown when it cannot be read', async () => {
+        expect(await measureTrash(path.join(os.tmpdir(), 'photo-slap-no-such-trash'))).toEqual({ files: 0, bytes: 0 });
+        const t = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-trash-'));
+        await fs.chmod(t, 0o000);
+        try {
+            expect(await measureTrash(t)).toBeNull();
+        } finally {
+            await fs.chmod(t, 0o700);
+            await fs.rm(t, { recursive: true, force: true });
+        }
+    });
+
+    it("is the home Trash on the home folder's drive", async () => {
+        const home = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-home-'));
+        try {
+            expect(await trashFolderFor(home, home)).toBe(path.join(home, '.Trash'));
+        } finally {
+            await fs.rm(home, { recursive: true, force: true });
+        }
+    });
+});
+
+describe("the drive's Trash, as macOS leaves it", () => {
+    it('does not count the .DS_Store macOS writes to remember where files came from', async () => {
+        const t = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-trash-'));
+        try {
+            await fs.writeFile(path.join(t, 'a.jpg'), Buffer.alloc(100));
+            await fs.writeFile(path.join(t, '.DS_Store'), Buffer.alloc(6148));
+            expect(await measureTrash(t)).toEqual({ files: 1, bytes: 100 });
+        } finally {
+            await fs.rm(t, { recursive: true, force: true });
+        }
     });
 });

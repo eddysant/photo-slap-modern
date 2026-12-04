@@ -65,7 +65,7 @@ interface SpaceReport {
     folders: { folder: string; files: number; bytes: number; photoBytes: number; videoBytes: number }[];
     extensions: { ext: string; kind: SpaceKind; files: number; bytes: number }[];
     largest: { path: string; size: number; kind: SpaceKind }[];
-    volumes: { root: string; total: number; free: number }[];
+    volumes: { root: string; total: number; free: number; trash: SpaceTally | null }[];
     unreadable: number;
 }
 

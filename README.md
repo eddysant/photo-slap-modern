@@ -43,7 +43,7 @@ Open a folder from the start screen, drag one onto the window, or run `photo-sla
 
 ## See where your space went
 
-**Space Report** shows what is filling the drive: photos against videos, the biggest folders and file types, and the largest files, each with **Play** to look at it and **Reveal** to find it in Finder. It only reads file sizes; nothing is opened or changed.
+**Space Report** shows what is filling the drive: photos against videos, the biggest folders and file types, and the largest files, each with **Play** to look at it and **Reveal** to find it in Finder. It also says how much is sitting in the drive's Trash — deleted files take up space until the Trash is emptied. It only reads file sizes; nothing is opened or changed.
 
 ![Space report](docs/screenshots/space.jpg)
 
@@ -52,7 +52,7 @@ Open a folder from the start screen, drag one onto the window, or run `photo-sla
 - **Favorite** with `H`, **tag** with `T`, rate from 1 to 5 stars.
 - **Culling mode** for working through a shoot: `K` to keep, `X` to reject, nothing deleted.
 - **Quick-move** a photo into one of three folders with `1`, `2` or `3`.
-- **Grid view** (`G`) with filters for favorites, tags, ratings and decisions, and batch actions on a selection.
+- **Grid view** (`G`) with filters for favorites, tags, ratings and decisions, batch actions on a selection, and **Jump to** any month in a large library.
 - **Delete** moves to the Trash with seven seconds to **Undo** (`⌘Z`). A locked file says so at once, with **Unlock and Trash**.
 
 Favorites and tags are saved in a small hidden file beside your photos, so they travel with the folder. If you would rather nothing was written to your folders, choose **Options › Save tags & favorites › This session only**.

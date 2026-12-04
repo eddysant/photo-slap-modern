@@ -58,6 +58,14 @@ export interface StampedCache<T> {
 }
 
 export const DEFAULT_MAX_ENTRIES = 20_000;
+/**
+ * For caches with one entry per file in the library (dates, hashes). 20,000
+ * was smaller than the library this app actually runs on (50,000), so a date
+ * sort read the heads of 30,000 files again at every launch — the cap pruning
+ * them as fast as they were remembered. 100,000 entries is ~13.5MB of JSON,
+ * measured at ~40ms to parse once and ~40ms per (debounced) write.
+ */
+export const LIBRARY_SIZED_MAX_ENTRIES = 100_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function createStampedCache<T>(

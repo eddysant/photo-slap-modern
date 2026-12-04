@@ -49,8 +49,58 @@ const SMALLEST_TEXT = `(root => {
 })`;
 
 // ---------- fixture ----------
+/**
+ * Every fixture lives on a throwaway disk image, not in the system temp
+ * folder. The run deletes files for real — that is what it is checking — and
+ * a file deleted from the startup disk goes to the user's own Trash, where
+ * every run left a handful of generated photos for them to find. A file on
+ * another volume goes to that volume's `.Trashes`, which disappears with the
+ * image when it is detached. `-nobrowse` keeps it out of Finder and off the
+ * desktop, and `-owners on` makes permissions real, which the read-only
+ * folder checks depend on. Not macOS: the temp folder, as before.
+ */
+let fixtureVolume = null;
+async function makeFixtureVolume() {
+    if (process.platform !== 'darwin') return os.tmpdir();
+    const base = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-volume-'));
+    const image = path.join(base, 'fixtures.sparseimage');
+    const mount = path.join(base, 'mnt');
+    await fs.mkdir(mount);
+    const made = spawnSync('hdiutil', ['create', '-quiet', '-size', '1g', '-type', 'SPARSE', '-fs', 'APFS', '-volname', 'photo-slap-e2e', image]);
+    const attached = made.status === 0 && spawnSync('hdiutil', ['attach', '-quiet', '-nobrowse', '-owners', 'on', '-mountpoint', mount, image]).status === 0;
+    if (!attached) {
+        console.warn('Could not make a disk image for the fixtures; using the temp folder, so deleted fixtures will land in your Trash');
+        await fs.rm(base, { recursive: true, force: true });
+        return os.tmpdir();
+    }
+    fixtureVolume = { base, mount };
+    // A run that dies still lets go of the image; the folder it was in is
+    // temp space either way.
+    process.on('exit', () => {
+        spawnSync('hdiutil', ['detach', '-quiet', '-force', mount]);
+    });
+    return mount;
+}
+const FIXTURE_ROOT = await makeFixtureVolume();
+
+/** Regular files under a Trash folder, one per inode. */
+async function countTrash(dir) {
+    const seen = new Set();
+    const walk = async d => {
+        let list;
+        try { list = await fs.readdir(d, { withFileTypes: true }); } catch { return; }
+        for (const e of list) {
+            const p = path.join(d, e.name);
+            if (e.isDirectory()) await walk(p);
+            else if (e.isFile() && e.name !== '.DS_Store') { const st = await fs.lstat(p); seen.add(`${st.dev}:${st.ino}`); }
+        }
+    };
+    await walk(dir);
+    return seen.size;
+}
+
 async function makeFixture() {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-'));
+    const dir = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-'));
 
     const svg = (grad, shape) => `<svg width="800" height="600" xmlns="http://www.w3.org/2000/svg">
       <defs><linearGradient id="g" ${grad}><stop offset="0" stop-color="#ff004c"/><stop offset="1" stop-color="#001122"/></linearGradient></defs>
@@ -116,7 +166,7 @@ async function makeFixture() {
  * The middle file is an .mp4 the decoder cannot possibly play.
  */
 async function makeResilienceFixture() {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-broken-'));
+    const dir = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-broken-'));
     const tile = (color) => `<svg width="400" height="300" xmlns="http://www.w3.org/2000/svg"><rect width="400" height="300" fill="${color}"/></svg>`;
     await sharp(Buffer.from(tile('#0af'))).jpeg().toFile(path.join(dir, '1-first.jpg'));
     // Valid extension, garbage bytes: exactly the corrupt/undecodable video
@@ -346,6 +396,7 @@ let placeFixture = null;
 let bulkFixture = null;
 let wipeFixture = null;
 let autoplayFixture = null;
+let jumpFixture = null;
 try {
     const page = await waitForPage();
     cdp = await connect(page);
@@ -1410,7 +1461,7 @@ try {
     // the Trash refused — looked like new media, went to the FRONT, and took
     // the viewer to slide 1 with it.
     console.log('repeated deletes under shuffle keep your place');
-    shuffleFixture = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-shuffle-'));
+    shuffleFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-shuffle-'));
     for (let i = 1; i <= 8; i++) {
         await sharp(Buffer.from(`<svg width="320" height="240" xmlns="http://www.w3.org/2000/svg"><rect width="320" height="240" fill="hsl(${i * 40} 80% 55%)"/></svg>`))
             .jpeg().toFile(path.join(shuffleFixture, `s${i}.jpg`));
@@ -1533,7 +1584,7 @@ try {
     cdp.close();
     cdp = null;
     await shutdownApp(child);
-    sidecarFixture = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-sidecar-'));
+    sidecarFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-sidecar-'));
     for (let i = 1; i <= 3; i++) {
         await sharp(Buffer.from(`<svg width="320" height="240" xmlns="http://www.w3.org/2000/svg"><rect width="320" height="240" fill="hsl(${i * 90} 70% 50%)"/></svg>`))
             .jpeg().toFile(path.join(sidecarFixture, `m${i}.jpg`));
@@ -1594,7 +1645,7 @@ try {
     // checkbox, the preload bridge and the IPC boundary.
     // ---------------------------------------------------------------
     await shutdownApp(child);
-    deepFixture = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-deep-'));
+    deepFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-deep-'));
     const bigPhoto = await sharp({ create: { width: 1600, height: 1200, channels: 3, background: '#b43f2a' } })
         .jpeg({ quality: 92 }).toBuffer();
     await fs.writeFile(path.join(deepFixture, 'healthy.jpg'), bigPhoto);
@@ -1700,7 +1751,7 @@ try {
     cdp.close();
     cdp = null;
     await shutdownApp(child);
-    trashFailFixture = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-notrash-'));
+    trashFailFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-notrash-'));
     for (let i = 1; i <= 4; i++) {
         await sharp(Buffer.from(`<svg width="640" height="480" xmlns="http://www.w3.org/2000/svg"><rect width="640" height="480" fill="hsl(${i * 70} 70% 50%)"/></svg>`))
             .jpeg().toFile(path.join(trashFailFixture, `t${i}.jpg`));
@@ -1910,7 +1961,7 @@ try {
     // show back to slide 1. A single Backspace never had that timing, which
     // is why nothing caught it; and the old check read the position once,
     // 1.5s in, long before the file reached the Trash.
-    placeFixture = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-place-'));
+    placeFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-place-'));
     const placeJpeg = hue => sharp(Buffer.from(`<svg width="320" height="240" xmlns="http://www.w3.org/2000/svg"><rect width="320" height="240" fill="hsl(${hue} 70% 50%)"/></svg>`)).jpeg().toBuffer();
     for (let i = 1; i <= 6; i++) await fs.writeFile(path.join(placeFixture, `u${i}.jpg`), await placeJpeg(i * 50));
     const copy = await placeJpeg(333);
@@ -2012,7 +2063,7 @@ try {
      * screen pixels: at a point inside the iris but outside the new photo,
      * green must never show.
      */
-    wipeFixture = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-wipe-'));
+    wipeFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-wipe-'));
     await sharp({ create: { width: 1600, height: 900, channels: 3, background: '#20c040' } }).jpeg().toFile(path.join(wipeFixture, 'a-wide.jpg'));
     await sharp({ create: { width: 500, height: 900, channels: 3, background: '#d02030' } }).jpeg().toFile(path.join(wipeFixture, 'b-tall.jpg'));
     await fs.writeFile(cfg, JSON.stringify({
@@ -2070,7 +2121,7 @@ try {
      * is the same for every flat colour, and the "unrelated" photos would
      * group with each other.
      */
-    bulkFixture = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-bulk-'));
+    bulkFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-bulk-'));
     const bk = (...p) => path.join(bulkFixture, ...p);
     const pattern = {
         g1: '<rect width="600" height="900" fill="white"/>',                                   // left half white
@@ -2272,7 +2323,7 @@ try {
     // hard link to Photos/p2.jpg: one file under two names each, which must
     // never be offered as a copy — trashing the symlinked "copy" of a file
     // trashes the file itself, keeper and all.
-    exactFixture = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-exact-'));
+    exactFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-exact-'));
     const ex = (...p) => path.join(exactFixture, ...p);
     for (const d of ['Photos', 'Backup', 'Inbox']) await fs.mkdir(ex(d));
     const exactJpeg = async hue => sharp(Buffer.from(`<svg width="320" height="240" xmlns="http://www.w3.org/2000/svg"><rect width="320" height="240" fill="hsl(${hue} 70% 50%)"/><circle cx="${hue % 300}" cy="120" r="40" fill="white"/></svg>`)).jpeg().toBuffer();
@@ -2401,6 +2452,7 @@ try {
         const folders = [...document.querySelectorAll('.space-row-head .space-row-name')].map(e => e.textContent);
         const largest = [...document.querySelectorAll('.space-file-row')].map(e => e.getAttribute('title'));
         const drive = document.querySelector('.space-volume-text')?.textContent ?? '';
+        const driveTrash = document.querySelector('.space-trash')?.textContent ?? '';
         // Backspace trashes the slide on screen; behind this window it must not.
         const before = document.querySelector('.file-info')?.textContent ?? '';
         document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
@@ -2412,7 +2464,7 @@ try {
         row?.querySelector('.space-play')?.click();
         await sleep(1500);
         return JSON.stringify({
-            heading, legend, folders, largest, drive, before, afterKey, wanted,
+            heading, legend, folders, largest, drive, driveTrash, before, afterKey, wanted,
             open: !!document.querySelector('.space-report'),
             onScreen: document.querySelector('.title-bar')?.textContent ?? '',
         });
@@ -2430,6 +2482,16 @@ try {
     check('the largest files never list a path through the symlink',
         space.largest.length === 5 && !space.largest.some(p => p.includes('/Alias/')), JSON.stringify(space.largest));
     check('it says how full the drive is', /free of .* on this drive/.test(space.drive), space.drive);
+    if (fixtureVolume) {
+        // Everything this run has deleted so far is in the image's own Trash,
+        // the duplicates cleared a moment ago among it: the report has to say
+        // how much that is, because none of it is free space yet.
+        const inTrash = await countTrash(path.join(fixtureVolume.mount, '.Trashes', String(process.getuid())));
+        const shown = /\(([\d,]+) files?\)/.exec(space.driveTrash);
+        check("it says what is sitting in the drive's Trash, counted right",
+            inTrash >= 2 && !!shown && Number(shown[1].replace(/,/g, '')) === inTrash && /in this drive's Trash/.test(space.driveTrash),
+            `${space.driveTrash || '(no line)'} — ${inTrash} file(s) really there`);
+    }
     check('a key pressed in the report never reaches the slideshow', space.before === space.afterKey,
         `${space.before} -> ${space.afterKey}`);
     check('Play closes the report and shows that file', !space.open && space.onScreen === space.wanted,
@@ -2447,7 +2509,7 @@ try {
      * has to start by itself. The same launch checks the controls size,
      * seeded Large and then changed through the real options panel.
      */
-    autoplayFixture = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-autoplay-'));
+    autoplayFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-autoplay-'));
     for (const [n, c] of [['a', '#2050c0'], ['b', '#c05020'], ['c', '#20a060']]) {
         await sharp({ create: { width: 800, height: 600, channels: 3, background: c } }).jpeg().toFile(path.join(autoplayFixture, `${n}.jpg`));
     }
@@ -2513,6 +2575,68 @@ try {
         cursorMoving !== 'none' && cursorStill === 'none' && cursorBack !== 'none',
         `moving: ${cursorMoving}, still: ${cursorStill}, moved again: ${cursorBack}`);
 
+    console.log('jumping through the grid by month');
+    cdp.close();
+    cdp = null;
+    await shutdownApp(child);
+    /*
+     * 600 photos, 25 to a month over two years, named in date order. Enough
+     * that a month is screens away, so a jump that does not scroll cannot
+     * pass by landing on something already in view.
+     */
+    jumpFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-jump-'));
+    const tiny = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#3060a0' } }).jpeg().toBuffer();
+    for (let i = 0; i < 600; i++) {
+        const p = path.join(jumpFixture, `f${String(i).padStart(4, '0')}.jpg`);
+        await fs.writeFile(p, tiny);
+        const when = new Date(2023, Math.floor(i / 25), 10, 12);
+        await fs.utimes(p, when, when);
+    }
+    await fs.writeFile(cfg, JSON.stringify({
+        transitionStyle: 'fade', transitionSpeed: 'fast', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
+        isKenBurns: false, isExifEnabled: false, isSmart: false, isAmbientColor: false, slideDuration: 600000,
+        remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: false, gridSize: 'medium',
+    }));
+    child = launchApp(jumpFixture);
+    cdp = await attach();
+    const jumped = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+        let select = null;
+        for (let i = 0; i < 80; i++) {
+            select = document.querySelector('.grid-jump');
+            if (select && !select.disabled) break;
+            await sleep(100);
+        }
+        const options = [...(select?.querySelectorAll('option') ?? [])].map(o => o.textContent);
+        const groups = [...(select?.querySelectorAll('optgroup') ?? [])].map(g => g.label);
+        const overlay = document.querySelector('.grid-overlay');
+        const startTop = overlay.scrollTop;
+        Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(select, '2023-12');
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(600);
+        const cursor = document.querySelector('.grid-cell.cursor');
+        const box = cursor?.getBoundingClientRect();
+        return JSON.stringify({
+            options: options.length, first: options[1], groups, startTop, top: overlay.scrollTop,
+            cursor: cursor?.getAttribute('title') ?? null,
+            onScreen: !!box && box.top >= 0 && box.bottom <= innerHeight,
+            label: document.querySelector('.grid-month-now')?.textContent ?? '',
+        });
+    })()`).then(JSON.parse);
+    check('the grid lists every month, by year, with a count', jumped.options === 25 && jumped.groups.join() === '2024,2023'
+        && /^December 2024 \(25\)$/.test(jumped.first), JSON.stringify(jumped));
+    check('choosing a month lands on its first photo, scrolled into view',
+        jumped.cursor === 'f0275.jpg' && jumped.onScreen && jumped.top > jumped.startTop, JSON.stringify(jumped));
+    check('and the grid says which month it is showing', jumped.label === 'December 2023', jumped.label);
+
+    if (fixtureVolume) {
+        console.log('what the run deleted');
+        const inTrash = await countTrash(path.join(fixtureVolume.mount, '.Trashes', String(process.getuid())));
+        check("everything the run deleted went to the fixture drive's Trash, not yours", inTrash > 0,
+            `${inTrash} file(s) in the image's Trash`);
+    }
+
 } catch (e) {
     failures++;
     console.error('✗ E2E aborted:', e.message);
@@ -2533,6 +2657,11 @@ try {
     if (bulkFixture) await fs.rm(bulkFixture, { recursive: true, force: true });
     if (wipeFixture) await fs.rm(wipeFixture, { recursive: true, force: true });
     if (autoplayFixture) await fs.rm(autoplayFixture, { recursive: true, force: true });
+    if (jumpFixture) await fs.rm(jumpFixture, { recursive: true, force: true });
+    if (fixtureVolume) {
+        spawnSync('hdiutil', ['detach', '-quiet', '-force', fixtureVolume.mount]);
+        await fs.rm(fixtureVolume.base, { recursive: true, force: true });
+    }
     if (trashFailFixture) {
         // Put the permissions back or the cleanup cannot remove it either.
         await fs.chmod(trashFailFixture, 0o700).catch(() => {});

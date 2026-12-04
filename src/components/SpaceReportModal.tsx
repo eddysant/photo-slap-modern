@@ -156,6 +156,15 @@ export function SpaceReportModal({ isOpen, roots, onClose, onPlay }: SpaceReport
                                             <div className="space-bar-seg seg-library" style={{ width: `${pct(total, v.total)}%` }} title="This library" />
                                             <div className="space-bar-seg seg-elsewhere" style={{ width: `${pct(v.total - v.free - total, v.total)}%` }} title="Everything else on the drive" />
                                         </div>
+                                        {/* Deleting frees nothing until the Trash is emptied, and on an
+                                            external drive the Trash is on that drive. Unknown (null) says
+                                            nothing rather than guess. */}
+                                        {v.trash && v.trash.files > 0 && (
+                                            <div className="space-trash">
+                                                <strong>{formatBytes(v.trash.bytes)}</strong> in this drive's Trash ({files(v.trash.files)})
+                                                {' — '}empty the Trash in Finder to get it back
+                                            </div>
+                                        )}
                                     </div>
                                 ))}
 

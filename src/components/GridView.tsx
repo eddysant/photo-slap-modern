@@ -4,6 +4,7 @@ import { getDisplayUrl, thumbDisplayDim } from '../utils';
 import { filterGridFiles, type GridCullingFilter, type GridHealthFilter, type GridRatingFilter } from '../gridFilters';
 import { moveSelection, GRID_SIZES, type GridSize } from '../gridNav';
 import { usePersistedState } from '../hooks/usePersistedState';
+import { monthJumps, byYear, monthName, monthLabel } from '../dateJump';
 
 interface GridViewProps {
     files: MediaFile[];
@@ -29,6 +30,8 @@ interface GridViewProps {
 const GAP = 8;
 const OVERLAY_PAD_X = 16;
 const TOOLBAR_ALLOWANCE = 60;
+/** `.grid-overlay`'s padding-top: where the first row starts in the scroll. */
+const OVERLAY_PAD_TOP = 48;
 
 /**
  * Thumbnail grid with filename/favorite/tag filters and a select mode for
@@ -109,6 +112,55 @@ export function GridView({
     const firstRow = Math.max(0, Math.floor((scrollTop - TOOLBAR_ALLOWANCE) / rowHeight) - 2);
     const lastRow = Math.min(totalRows, Math.ceil((scrollTop + viewport.height) / rowHeight) + 2);
     const slice = visible.slice(firstRow * cols, lastRow * cols);
+
+    /**
+     * Dates for jumping by month — the same EXIF-then-mtime dates a date
+     * sort uses, remembered in main across launches. Asked for a moment
+     * after the grid opens, so the first thumbnails are not queued behind
+     * them; on a large library the first read is the slow one.
+     */
+    const [dates, setDates] = useState<Record<string, number> | null>(null);
+    // Only what has not been asked for: `files` is a new array after every
+    // delete and every file the watcher adds, and asking again for all of
+    // them would stat a 50,000-file library each time.
+    const datesAskedRef = useRef<Set<string>>(new Set());
+    useEffect(() => {
+        const missing = files.map(f => f.path).filter(p => !datesAskedRef.current.has(p));
+        if (missing.length === 0) return;
+        const asked = datesAskedRef.current;
+        let cancelled = false;
+        let answered = false;
+        const timer = setTimeout(() => {
+            missing.forEach(p => asked.add(p));
+            window.api.getDates(missing)
+                .then(d => { answered = true; if (!cancelled) setDates(prev => ({ ...(prev ?? {}), ...d })); })
+                .catch(() => { answered = true; if (!cancelled) setDates(prev => prev ?? {}); });
+        }, 300);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+            // A request cut off before its answer is asked for again by the
+            // newer list; one already answered stays answered.
+            if (!answered) missing.forEach(p => asked.delete(p));
+        };
+    }, [files]);
+    const jumps = useMemo(() => (dates ? monthJumps(visible, dates) : []), [visible, dates]);
+    const years = useMemo(() => byYear(jumps), [jumps]);
+    // The month of the top row on screen — the first row more than half
+    // clear of the sticky toolbar — so a scroll says where it has got to.
+    // Read from the row's last photo: a month rarely starts on a row's first
+    // cell, and a jump to March lands on a row that opens with February.
+    const topRow = Math.max(0, Math.floor((scrollTop - OVERLAY_PAD_TOP + rowHeight / 2) / rowHeight));
+    const topPos = Math.min(visible.length - 1, topRow * cols + cols - 1);
+    const topDate = dates && topPos >= 0 ? dates[visible[topPos]?.file.path] : undefined;
+    const jumpToMonth = (key: string) => {
+        const jump = jumps.find(j => j.key === key);
+        const el = overlayRef.current;
+        if (!jump || !el) return;
+        setCursor(jump.firstPos);
+        // The month's first row just under the toolbar, where the label reads it.
+        el.scrollTop = Math.floor(jump.firstPos / cols) * rowHeight + OVERLAY_PAD_TOP;
+    };
     const topSpace = firstRow * rowHeight;
     const bottomSpace = Math.max(0, (totalRows - lastRow) * rowHeight);
 
@@ -246,6 +298,18 @@ export function GridView({
                 ) : (
                     <button className="grid-chip" onClick={onScanHealth}><FiAlertTriangle size={12} /> Scan health</button>
                 )}
+                <select className="grid-tag-select grid-jump" value="" title="Jump to a month"
+                    disabled={jumps.length === 0}
+                    onChange={e => { jumpToMonth(e.target.value); e.target.blur(); }}>
+                    <option value="">{dates ? (jumps.length ? 'Jump to…' : 'No dates') : 'Reading dates…'}</option>
+                    {years.map(({ year, months }) => (
+                        <optgroup key={year} label={String(year)}>
+                            {months.map(m => (
+                                <option key={m.key} value={m.key}>{monthName(m.month)} {year} ({m.count.toLocaleString()})</option>
+                            ))}
+                        </optgroup>
+                    ))}
+                </select>
                 <select className="grid-tag-select grid-size-select" value={gridSize} title="Thumbnail size"
                     onChange={e => setGridSize(e.target.value as GridSize)}>
                     <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
@@ -257,6 +321,7 @@ export function GridView({
                 >
                     <FiCheckSquare size={12} /> Select
                 </button>
+                {topDate ? <span className="grid-month-now">{monthLabel(topDate)}</span> : null}
                 <span className="grid-count">{visible.length} / {files.length}</span>
             </div>
 
