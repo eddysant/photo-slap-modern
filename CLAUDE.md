@@ -660,7 +660,7 @@ either means reworking both. Merged PR branches are deleted automatically.
 Two majors have needed more than a version bump, and one is held back:
 
 - **ESLint 10 no longer depends on `@eslint/js`**, which `eslint.config.js` imports, so it is a direct devDependency now. Its new recommended rule `no-useless-assignment` also flagged one initial value in `scripts/e2e.mjs`.
-- **TypeScript is held at 6.0.x.** TypeScript 7 type-checks this project cleanly, but `typescript-eslint` declares support only below 6.1 and lint crashes outright under 7. Dependabot's TypeScript 7 PR will keep failing CI until `typescript-eslint` widens its range; that red PR is the reminder, so it is not ignored in the config.
+- **TypeScript is held at 6.0.x.** TypeScript 7 type-checks this project cleanly, but `typescript-eslint` declares support only below 6.1 and lint crashes outright under 7. Worse than lint, its peer range (`<6.1.0`) makes `npm ci` itself fail, taking both CI checks down — so the TypeScript 7 PR was closed and `.github/dependabot.yml` ignores `typescript` 7.x. Scoped to 7.x, so TypeScript 8 still arrives as a PR. **Take the ignore entry out once `typescript-eslint` raises its cap**; nothing else will say when that happens, so check its release notes when a Dependabot batch bumps it.
 
 **All settings persist through `electron-store` in the main process**, over the
 `store:get` / `store:set` channels; the renderer never touches disk. The
