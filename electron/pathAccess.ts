@@ -88,6 +88,23 @@ export function isAllowedPath(filePath: string): boolean {
 }
 
 /**
+ * The opened folder `filePath` lives under, in the real form it was stored
+ * in, or null. The shallowest one wins: quick-move targets are allowlisted
+ * too and often sit inside the library, and the question this answers —
+ * "is the library this file came from still there?" — is about the library.
+ */
+export function ownerRootOf(filePath: string): string | null {
+    const target = forCompare(realPathOf(path.resolve(filePath)));
+    let owner: string | null = null;
+    for (const root of allowedRoots) {
+        const candidate = forCompare(root);
+        if (target !== candidate && !target.startsWith(candidate + path.sep)) continue;
+        if (owner === null || root.length < owner.length) owner = root;
+    }
+    return owner;
+}
+
+/**
  * Resolve `filePath`, or throw if it sits outside every opened folder.
  * Returns the resolved path so callers use the normalized form.
  */

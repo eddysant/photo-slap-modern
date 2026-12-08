@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('api', {
   getFileDimensions: (paths: string[]) => ipcRenderer.invoke('files:getDimensions', paths),
   spaceReport: (roots: string[]) => ipcRenderer.invoke('library:space', roots),
   showInFolder: (path: string) => ipcRenderer.invoke('file:showInFolder', path),
+  fileAvailability: (path: string) => ipcRenderer.invoke('file:availability', path),
   getExif: (path: string) => ipcRenderer.invoke('file:getExif', path),
   getAmbientColor: (path: string) => ipcRenderer.invoke('file:getAmbientColor', path),
 })

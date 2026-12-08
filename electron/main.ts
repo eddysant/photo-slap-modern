@@ -3,7 +3,7 @@ import { app, BrowserWindow, ipcMain, dialog, shell, net, protocol, screen, powe
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import fs from 'node:fs/promises'
-import { statSync, createReadStream } from 'node:fs'
+import { statSync, existsSync, createReadStream } from 'node:fs'
 import { Readable } from 'node:stream'
 import Store from 'electron-store'
 import sharp from 'sharp'
@@ -20,8 +20,9 @@ import {
 import { createDeepVerifyCache, loadDeepVerifyCache, type DeepVerifyRecord } from './deepVerifyCache'
 import { startRemoteServer, stopRemoteServer, getRemoteUrl, RemoteStatus } from './remoteServer'
 import {
-  allowRoot, isAllowedPath, assertAllowedPath, assertAllowedPaths, filterAllowedPaths, mediaUrlToPath,
+  allowRoot, isAllowedPath, assertAllowedPath, assertAllowedPaths, filterAllowedPaths, mediaUrlToPath, ownerRootOf,
 } from './pathAccess'
+import { availabilityOf, type Availability } from './libraryAvailability'
 import { sanitizeUploadName, findFreeUploadPath } from './guestUpload'
 import { createImageDeriver } from './imageDeriver'
 import { openStampedCacheFile, LIBRARY_SIZED_MAX_ENTRIES } from './stampedCache'
@@ -956,6 +957,31 @@ ipcMain.handle('power:setBlocked', (_event, blocked: boolean) => {
     powerSaveBlocker.stop(powerBlockerId);
     powerBlockerId = null;
   }
+});
+
+/**
+ * Whether a file the slideshow failed to show is gone, or its library is
+ * (libraryAvailability.ts). Asked once per failed slide, and every couple of
+ * seconds while the show waits for a drive to come back. The log records an
+ * outage starting and ending — not the path — so a show that sat waiting
+ * overnight can be explained afterwards.
+ */
+const unavailableRoots = new Set<string>();
+ipcMain.handle('file:availability', async (_event, filePath: string): Promise<Availability> => {
+  if (typeof filePath !== 'string' || !isAllowedPath(filePath)) return 'missing';
+  const root = ownerRootOf(filePath);
+  const verdict = await availabilityOf(path.resolve(filePath), root);
+  if (root) {
+    const wasUnavailable = unavailableRoots.has(root);
+    if (verdict === 'unavailable' && !wasUnavailable) {
+      unavailableRoots.add(root);
+      appLog.write('library-unavailable', { rootExists: existsSync(root) });
+    } else if (verdict !== 'unavailable' && wasUnavailable) {
+      unavailableRoots.delete(root);
+      appLog.write('library-available', {});
+    }
+  }
+  return verdict;
 });
 
 ipcMain.handle('file:showInFolder', async (_event, filePath: string) => {

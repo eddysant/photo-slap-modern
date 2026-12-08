@@ -398,6 +398,7 @@ let bulkFixture = null;
 let wipeFixture = null;
 let autoplayFixture = null;
 let jumpFixture = null;
+let dropoutBase = null;
 let blankVideoFixture = null;
 try {
     const page = await waitForPage();
@@ -2678,6 +2679,105 @@ try {
             blank.groups.length === 1 && blank.groups[0].length === 2, JSON.stringify(blank));
     }
 
+    /*
+     * A library whose drive goes away in the middle of a show. A slide that
+     * failed to load used to be dropped from the show on the spot, so with
+     * the drive unplugged every slide failed and went, one after another, and
+     * nothing put them back when it returned — measured at 21 photos in 15
+     * seconds over a 50,000-photo exFAT library. The fixture lives on a disk
+     * image of its own, opened one folder down so the folder really goes with
+     * the volume, and the image is detached and re-attached under a playing
+     * show. Every photo has to still be in the show at the end, nothing may
+     * be announced as skipped, the show has to say what it is waiting for and
+     * stop advancing, and then carry on by itself once the drive is back.
+     */
+    if (process.platform === 'darwin') {
+        console.log("a library whose drive goes away mid-show");
+        if (cdp) cdp.close();
+        cdp = null;
+        await shutdownApp(child);
+        dropoutBase = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-dropout-'));
+        const dropImage = path.join(dropoutBase, 'drive.sparseimage');
+        const dropMount = path.join(dropoutBase, 'mnt');
+        await fs.mkdir(dropMount);
+        const attachDrive = () => spawnSync('hdiutil', ['attach', '-quiet', '-nobrowse', '-mountpoint', dropMount, dropImage]).status === 0;
+        const detachDrive = () => spawnSync('hdiutil', ['detach', '-quiet', '-force', dropMount]).status === 0;
+        const madeDrive = spawnSync('hdiutil', ['create', '-quiet', '-size', '64m', '-type', 'SPARSE', '-fs', 'APFS', '-volname', 'photo-slap-e2e-drive', dropImage]).status === 0
+            && attachDrive();
+        process.on('exit', () => { spawnSync('hdiutil', ['detach', '-quiet', '-force', dropMount]); });
+        check('a second disk image to unplug', madeDrive);
+        const dropFixture = path.join(dropMount, 'Photos');
+        await fs.mkdir(dropFixture);
+        // More photos than the preloader keeps decoded and the show reaches in
+        // the window it is unplugged for: with eight, every slide was already
+        // in memory, nothing failed, and the show simply kept looping.
+        const dropCount = 60;
+        for (let i = 0; i < dropCount; i++) {
+            await sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 30 * i, g: 120, b: 200 - 20 * i } } })
+                .jpeg().toFile(path.join(dropFixture, `drop-${i}.jpg`));
+        }
+        await fs.writeFile(cfg, JSON.stringify({
+            shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
+            transitionStyle: 'fade', transitionSpeed: 'fast', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
+            isKenBurns: false, isExifEnabled: false, isSmart: false, isAmbientColor: false, slideDuration: 500, showSlideTimer: true,
+            remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: true, frameMode: false, cullingMode: false,
+        }));
+        child = launchApp(dropFixture);
+        cdp = await attach();
+        const watchShow = ms => cdp.evaluate(`(async () => {
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const seen = [];
+            for (let t = 0; t < ${ms}; t += 100) {
+                const img = document.querySelector('.viewer-container img.media-element');
+                seen.push({
+                    t,
+                    counter: (document.querySelector('.file-info')?.textContent ?? '').trim(),
+                    toast: document.querySelector('.toast')?.textContent ?? '',
+                    waiting: !!document.querySelector('.library-outage'),
+                    timer: !!document.querySelector('.slide-timer'),
+                    painted: !!img && img.complete && img.naturalWidth > 0,
+                });
+                await sleep(100);
+            }
+            return JSON.stringify(seen);
+        })()`).then(JSON.parse);
+        const totalOf = s => s.counter.split('/')[1]?.trim();
+        const playing = await watchShow(3000);
+        check('the show is playing before the drive goes', new Set(playing.map(s => s.counter)).size > 1, playing.map(s => s.counter).join(' '));
+
+        check('the drive is unplugged', detachDrive());
+        const away = await watchShow(9000);
+        const totalsAway = [...new Set(away.map(totalOf))];
+        const skipped = [...new Set(away.map(s => s.toast).filter(t => /skipping|can't be displayed|can't play/i.test(t)))];
+        check('with the drive gone, no photo leaves the show', totalsAway.length === 1 && totalsAway[0] === String(dropCount),
+            `totals seen: ${totalsAway.join(', ')}`);
+        check('and none is announced as skipped', skipped.length === 0, skipped.join(' | '));
+        const holdFrom = away.findIndex(s => s.waiting);
+        check('the show says it is waiting for its library', holdFrom !== -1,
+            holdFrom === -1 ? `never shown in ${away.length / 10}s` : `shown ${holdFrom / 10}s after the drive went`);
+        const heldCounters = new Set(away.slice(holdFrom === -1 ? away.length : holdFrom).map(s => s.counter));
+        check('and stops advancing while it waits', holdFrom !== -1 && heldCounters.size === 1 && away.slice(holdFrom).every(s => s.waiting),
+            `counters after the notice: ${[...heldCounters].join(', ')}`);
+        check('nor shows a countdown to a next slide that is not coming', holdFrom !== -1 && away.slice(holdFrom).every(s => !s.timer));
+
+        check('the drive is plugged back in', attachDrive());
+        const back = await watchShow(9000);
+        const resumedAt = back.findIndex(s => !s.waiting);
+        const afterResume = back.slice(resumedAt === -1 ? back.length : resumedAt);
+        check('the notice goes once the drive is back', holdFrom !== -1 && resumedAt !== -1,
+            holdFrom === -1 ? 'there was never a notice' : resumedAt === -1 ? `still waiting after ${back.length / 10}s` : `gone ${resumedAt / 10}s after the drive came back`);
+        check('and the show says so', back.some(s => /library is back/i.test(s.toast)), [...new Set(back.map(s => s.toast))].join(' | '));
+        check('the slide on screen is shown again, not left broken', holdFrom !== -1 && afterResume.some(s => s.painted), `${afterResume.length} samples after the notice went`);
+        check('the show carries on by itself', new Set(afterResume.map(s => s.counter)).size > 1, [...new Set(afterResume.map(s => s.counter))].join(' '));
+        check('with every photo still in it', afterResume.every(s => totalOf(s) === String(dropCount)),
+            [...new Set(back.map(totalOf))].join(', '));
+
+        const dropLog = await fs.readFile(path.join(userData.dir, 'photo-slap.log'), 'utf8').catch(() => '');
+        check('the log records the outage and its end', dropLog.includes('"library-unavailable"') && dropLog.includes('"library-available"'),
+            dropLog.split('\n').filter(l => /library-/.test(l)).join(' / ') || 'no library events');
+        check('without naming the photos or the folder', !/drop-\d|Photos|photo-slap-e2e-dropout/.test(dropLog.split('\n').filter(l => /library-/.test(l)).join('\n')));
+    }
+
     console.log('jumping through the grid by month');
     if (cdp) cdp.close();
     cdp = null;
@@ -2789,6 +2889,10 @@ try {
     if (autoplayFixture) await fs.rm(autoplayFixture, { recursive: true, force: true });
     if (jumpFixture) await fs.rm(jumpFixture, { recursive: true, force: true });
     if (blankVideoFixture) await fs.rm(blankVideoFixture, { recursive: true, force: true });
+    if (dropoutBase) {
+        spawnSync('hdiutil', ['detach', '-quiet', '-force', path.join(dropoutBase, 'mnt')]);
+        await fs.rm(dropoutBase, { recursive: true, force: true });
+    }
     if (fixtureVolume) {
         spawnSync('hdiutil', ['detach', '-quiet', '-force', fixtureVolume.mount]);
         await fs.rm(fixtureVolume.base, { recursive: true, force: true });

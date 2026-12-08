@@ -113,6 +113,8 @@ interface Window {
         getStore: (key: string) => Promise<any>;
         setStore: (key: string, value: any) => Promise<void>;
         showInFolder: (path: string) => Promise<void>;
+        /** Why a slide that failed to load is not showing: see electron/libraryAvailability.ts. */
+        fileAvailability: (path: string) => Promise<'present' | 'missing' | 'unavailable'>;
         getExif: (path: string) => Promise<ExifData | null>;
         /** Average colour of an image as #rrggbb, for the ambient letterbox. */
         getAmbientColor: (path: string) => Promise<string | null>;

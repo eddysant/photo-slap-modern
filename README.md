@@ -26,6 +26,7 @@ Open a folder from the start screen, drag one onto the window, or run `photo-sla
 - **Ken Burns** pan and zoom, **zoom in** with the scroll wheel or a pinch, and a **camera details** overlay.
 - **Fills the space** around a photo with a blurred copy of it, or its own colour, instead of black bars.
 - **New photos join the show** as you copy or sync them into the folder — no need to reopen it.
+- **An unplugged drive pauses the show** instead of emptying it. Plug it back in and the show picks up where it was.
 - iPhone **HEIC** photos and **.mov** videos just work.
 
 ![Transitions: star wipe, iris and CRT](docs/screenshots/transitions.jpg)

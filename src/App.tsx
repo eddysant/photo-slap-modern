@@ -29,6 +29,7 @@ import { useSlideDecorations } from './hooks/useSlideDecorations'
 import { useSlideSource } from './hooks/useSlideSource'
 import { useToast } from './hooks/useToast'
 import { useSlideshowPlayback } from './hooks/useSlideshowPlayback'
+import { useLibraryOutage } from './hooks/useLibraryOutage'
 import { usePersistedState } from './hooks/usePersistedState'
 import { clampIndex } from './playlist'
 import {
@@ -894,12 +895,30 @@ function App() {
 
   // Slideshow advance: image timer + the watchdog for videos whose `ended`
   // event never arrives (see useSlideshowPlayback).
+  /**
+   * A library that has gone away — its drive unplugged or ejected — puts the
+   * show on hold instead of dropping every slide it fails to load (see
+   * useLibraryOutage). When it is back, the slide on screen is mounted again
+   * so it re-requests what failed, and the show carries on by itself.
+   */
+  const [mediaReload, setMediaReload] = useState(0);
+  const outage = useLibraryOutage(useCallback(() => {
+    setMediaReload(n => n + 1);
+    showToast('The library is back — carrying on');
+  }, [showToast]));
+  const { diagnose: diagnoseFailure, clear: clearOutage } = outage;
+  // A different library is a different question: the wait was for the old one.
+  useEffect(() => { clearOutage(); }, [currentDirs, clearOutage]);
+
   const handleStalledVideo = useCallback((file: MediaFile) => {
-    showToast(`Skipping ${file.name} — it won't play`);
-  }, [showToast]);
+    void diagnoseFailure(file.path).then(action => {
+      if (action === 'skip') showToast(`Skipping ${file.name} — it won't play`);
+    });
+  }, [diagnoseFailure, showToast]);
 
   const { notePlaybackProgress } = useSlideshowPlayback({
-    isPlaying,
+    // Nothing advances while the library is away: every slide would fail.
+    isPlaying: isPlaying && !outage.waiting,
     currentFile: files[currentIndex] ?? null,
     isUserPaused,
     slideDuration,
@@ -920,17 +939,23 @@ function App() {
    * This takes it out of the session only: the file is left alone on disk and
    * its sidecar metadata is NOT pruned, because an image can fail to load for
    * reasons that have nothing to do with it being gone.
+   *
+   * And only once main has said the file's library is still there. When the
+   * drive it lives on has gone, every slide fails and this used to drop them
+   * one after another; that is a wait, not a skip.
    */
-  const handleImageError = useCallback((file: MediaFile) => {
+  const handleImageError = useCallback(async (file: MediaFile) => {
+    if (await diagnoseFailure(file.path) === 'wait') return;
     showToast(`Skipping ${file.name} — it can't be displayed`);
     removeFromView([file.path]);
-  }, [removeFromView, showToast]);
+  }, [diagnoseFailure, removeFromView, showToast]);
 
-  const handleVideoError = useCallback(() => {
+  const handleVideoError = useCallback(async () => {
     const file = files[currentIndex];
+    if (file && await diagnoseFailure(file.path) === 'wait') return;
     showToast(file ? `Can't play ${file.name} — skipping` : "Can't play that video");
     if (isPlaying) nextSlide();
-  }, [files, currentIndex, isPlaying, nextSlide, showToast]);
+  }, [files, currentIndex, isPlaying, nextSlide, showToast, diagnoseFailure]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -1189,7 +1214,7 @@ function App() {
         </div>
       )}
 
-      {showSlideTimer && isPlaying && currentFile.type === 'image' && (
+      {showSlideTimer && isPlaying && !outage.waiting && currentFile.type === 'image' && (
         <div
           className="slide-timer"
           key={`${currentIndex}-${slideDuration}`}
@@ -1283,6 +1308,8 @@ function App() {
             {currentFile.type === 'video' ? (
               <>
                 <video
+                  // Remounted when a missing library comes back, so it asks again.
+                  key={mediaReload}
                   ref={attachVideo}
                   src={fileUrl}
                   className="media-element"
@@ -1317,6 +1344,7 @@ function App() {
             ) : (
               <ZoomPan resetKey={currentFile.path} onZoomChange={setIsZoomed}>
                 <img
+                  key={mediaReload}
                   src={slide.src ?? getDisplayUrl(currentFile.path, slide.dim)}
                   className={`media-element ${isKenBurns && !isZoomed ? `ken-burns-active ${kenBurnsClass}` : ''}`}
                   alt={currentFile.name}
@@ -1333,6 +1361,15 @@ function App() {
             )}
           </motion.div>
         </AnimatePresence>
+        {outage.waiting && (
+          <div className="library-outage" role="status">
+            <div className="library-outage-title">Library unavailable</div>
+            <div className="library-outage-body">
+              The drive or folder this show plays from can't be reached. Nothing has been
+              removed — the show will carry on by itself when it's back.
+            </div>
+          </div>
+        )}
       </div>
 
       <div className={`controls-overlay controls-${controlsSize} ${showControls ? 'visible' : ''} ${controlsPosition === 'left' ? 'position-left' : ''}`} style={{ pointerEvents: isSettingsOpen ? 'none' : 'auto' }}>
