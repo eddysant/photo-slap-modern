@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
+import { renameSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -32,11 +33,21 @@ describe('a library that goes away during a health scan', () => {
         await fs.rm(base, { recursive: true, force: true });
     });
 
+    /**
+     * The drive going away, all at once — as an unmount does. A rename, not
+     * a recursive delete: `rm -rf` removes the photos one by one before the
+     * folder, and in between the library is still there with some of its
+     * photos gone, which is a different and genuine situation (files
+     * deleted) that the scan rightly reports. A loaded CI runner landed
+     * files in that window and failed the release build.
+     */
+    const unplug = () => renameSync(path.join(base, 'Drive'), path.join(base, 'Drive-unplugged'));
+
     /** Asked before each file: the drive goes once a few files are under way. */
     const unplugAfter = (n: number) => {
         let asked = 0;
         return () => {
-            if (++asked === n) void fs.rm(path.join(base, 'Drive'), { recursive: true, force: true });
+            if (++asked === n) unplug();
             return false;
         };
     };
@@ -66,7 +77,7 @@ describe('a library that goes away during a health scan', () => {
             // Fails exactly when the bytes are no longer there to read, as a
             // real decoder does; the fifth decode is the moment the drive goes.
             decode: async filePath => {
-                if (++decodes === 5) await fs.rm(path.join(base, 'Drive'), { recursive: true, force: true });
+                if (++decodes === 5) unplug();
                 return fs.access(filePath).then(() => true, () => false);
             },
         });
@@ -84,7 +95,7 @@ describe('a library that goes away during a health scan', () => {
     });
 
     it('a library already gone when the scan starts is said to be unreachable, not healthy', async () => {
-        await fs.rm(path.join(base, 'Drive'), { recursive: true, force: true });
+        unplug();
         const report = await scanLibraryHealth([root], { deep: true, verified: createDeepVerifyCache() });
         expect(report.issues).toEqual([]);
         expect(report.incomplete).toBe(true);
