@@ -2702,7 +2702,7 @@ try {
         await fs.mkdir(dropMount);
         const attachDrive = () => spawnSync('hdiutil', ['attach', '-quiet', '-nobrowse', '-mountpoint', dropMount, dropImage]).status === 0;
         const detachDrive = () => spawnSync('hdiutil', ['detach', '-quiet', '-force', dropMount]).status === 0;
-        const madeDrive = spawnSync('hdiutil', ['create', '-quiet', '-size', '64m', '-type', 'SPARSE', '-fs', 'APFS', '-volname', 'photo-slap-e2e-drive', dropImage]).status === 0
+        const madeDrive = spawnSync('hdiutil', ['create', '-quiet', '-size', '256m', '-type', 'SPARSE', '-fs', 'APFS', '-volname', 'photo-slap-e2e-drive', dropImage]).status === 0
             && attachDrive();
         process.on('exit', () => { spawnSync('hdiutil', ['detach', '-quiet', '-force', dropMount]); });
         check('a second disk image to unplug', madeDrive);
@@ -2711,11 +2711,25 @@ try {
         // More photos than the preloader keeps decoded and the show reaches in
         // the window it is unplugged for: with eight, every slide was already
         // in memory, nothing failed, and the show simply kept looping.
-        const dropCount = 60;
-        for (let i = 0; i < dropCount; i++) {
+        const dropJpegs = 60;
+        for (let i = 0; i < dropJpegs; i++) {
             await sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 30 * i, g: 120, b: 200 - 20 * i } } })
                 .jpeg().toFile(path.join(dropFixture, `drop-${i}.jpg`));
         }
+        // Large HEICs, last by name so the show never reaches them: a deep
+        // scan decodes them one at a time, a few hundred ms each, which is
+        // the window the drive is pulled in further down.
+        const dropHeics = 20;
+        {
+            const noise = Buffer.alloc(3000 * 2000 * 3);
+            for (let p = 0; p < noise.length; p++) noise[p] = (p * 2654435761) >>> 24;
+            const seedJpg = path.join(dropoutBase, 'seed.jpg');
+            await sharp(noise, { raw: { width: 3000, height: 2000, channels: 3 } }).jpeg({ quality: 90 }).toFile(seedJpg);
+            const seedHeic = path.join(dropoutBase, 'seed.heic');
+            spawnSync('sips', ['-s', 'format', 'heic', seedJpg, '--out', seedHeic], { stdio: 'ignore' });
+            for (let i = 0; i < dropHeics; i++) await fs.copyFile(seedHeic, path.join(dropFixture, `zz-scan-${String(i).padStart(2, '0')}.heic`));
+        }
+        const dropCount = dropJpegs + dropHeics;
         await fs.writeFile(cfg, JSON.stringify({
             shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
             transitionStyle: 'fade', transitionSpeed: 'fast', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
@@ -2760,6 +2774,56 @@ try {
             `counters after the notice: ${[...heldCounters].join(', ')}`);
         check('nor shows a countdown to a next slide that is not coming', holdFrom !== -1 && away.slice(holdFrom).every(s => !s.timer));
 
+        /*
+         * The health scan made the same mistake, and kept it. With the drive
+         * gone every read fails, and a failed read looked exactly like
+         * damage: photos reported corrupt and offered for quarantine, and a
+         * deep scan wrote "did not decode" for each into deep-verify.json, so
+         * every later deep scan called them corrupt without reading them.
+         * Run with the drive still unplugged, through the real panel and the
+         * real cache file, then again once it is back.
+         */
+        // This launch's photos only: the settings folder is shared with the
+        // earlier deep-scan launch, whose truncated photo is a failure on
+        // purpose and is rightly still remembered.
+        const readVerified = async () => Object.fromEntries(Object.entries(
+            JSON.parse(await fs.readFile(path.join(userData.dir, 'deep-verify.json'), 'utf8').catch(() => '{}')),
+        ).filter(([p]) => p.startsWith(dropFixture + path.sep)));
+        const healthAway = await cdp.evaluate(`(async () => {
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const direct = await window.api.scanLibraryHealth(${JSON.stringify([dropFixture])}, { deep: true });
+            document.querySelector('button[title="Settings"]')?.click();
+            await sleep(800);
+            const open = [...document.querySelectorAll('.settings-menu button')].find(b => b.textContent.includes('Library Health'));
+            if (!open) return JSON.stringify({ error: 'no Library Health button' });
+            open.click();
+            for (let i = 0; i < 40 && !document.querySelector('.health-scan-note'); i++) await sleep(250);
+            document.querySelector('.health-deep-toggle input')?.click();
+            let note = null;
+            for (let i = 0; i < 60 && !note; i++) {
+                await sleep(250);
+                note = document.querySelector('.health-scan-note.unreachable');
+            }
+            const corruptBadges = [...document.querySelectorAll('.health-issue .health-badge')].filter(b => b.textContent.includes('Corrupt')).length;
+            const result = {
+                direct: { incomplete: direct.incomplete, corrupt: direct.summary.corrupt, orphans: direct.summary['orphan-sidecar'] },
+                note: note?.textContent ?? null,
+                notes: [...document.querySelectorAll('.health-scan-note')].map(n => n.textContent).join(' / '),
+                deepTicked: !!document.querySelector('.health-deep-toggle input')?.checked,
+                corruptBadges,
+            };
+            document.querySelector('[aria-label="Close library health"]')?.click();
+            await sleep(400);
+            return JSON.stringify(result);
+        })()`).then(JSON.parse);
+        check('a health scan with the drive unplugged calls nothing corrupt', healthAway.direct?.corrupt === 0 && healthAway.corruptBadges === 0,
+            JSON.stringify(healthAway));
+        check('and says the library could not be reached, rather than calling it healthy',
+            healthAway.direct?.incomplete === true && /could not be reached/i.test(healthAway.note ?? '') && healthAway.deepTicked
+            && !/every photo was decoded/i.test(healthAway.notes ?? ''), JSON.stringify(healthAway));
+        check('and remembers no failed decode for a photo it could not read',
+            Object.values(await readVerified()).every(e => e.ok), JSON.stringify(Object.values(await readVerified()).filter(e => !e.ok).length));
+
         check('the drive is plugged back in', attachDrive());
         const back = await watchShow(9000);
         const resumedAt = back.findIndex(s => !s.waiting);
@@ -2771,6 +2835,44 @@ try {
         check('the show carries on by itself', new Set(afterResume.map(s => s.counter)).size > 1, [...new Set(afterResume.map(s => s.counter))].join(' '));
         check('with every photo still in it', afterResume.every(s => totalOf(s) === String(dropCount)),
             [...new Set(back.map(totalOf))].join(', '));
+        /*
+         * And the drive going *during* a deep scan, the case that wrote a
+         * failed decode into the cache. The scan runs in the page while the
+         * drive is pulled from here once it is into the HEICs.
+         */
+        const midScan = cdp.evaluate(`(async () => {
+            window.__healthDone = 0;
+            const stop = window.api.onHealthProgress(p => { window.__healthDone = p.done; });
+            const r = await window.api.scanLibraryHealth(${JSON.stringify([dropFixture])}, { deep: true });
+            stop();
+            return JSON.stringify({ incomplete: r.incomplete, unreachable: r.unreachable, scanned: r.scannedFiles,
+                corrupt: r.issues.filter(i => i.category === 'corrupt').map(i => i.path.split('/').pop()) });
+        })()`).then(JSON.parse);
+        let doneAtUnplug = 0;
+        for (let i = 0; i < 400; i++) {
+            doneAtUnplug = await cdp.evaluate('window.__healthDone ?? 0');
+            if (doneAtUnplug >= dropJpegs + 2) break;
+            await sleep(25);
+        }
+        const unpluggedMidScan = detachDrive();
+        const mid = await midScan;
+        check('the drive is pulled in the middle of a deep scan', unpluggedMidScan && doneAtUnplug < dropCount,
+            `${doneAtUnplug} of ${dropCount} inspected when it went`);
+        check('and the scan calls none of the photos it could no longer read corrupt', mid.corrupt.length === 0 && mid.unreachable > 0 && mid.incomplete === true,
+            JSON.stringify(mid));
+        check('nor remembers a failed decode for any of them', Object.values(await readVerified()).every(e => e.ok),
+            `${Object.values(await readVerified()).filter(e => !e.ok).length} failure(s) remembered`);
+        attachDrive();
+        for (let i = 0; i < 60 && await cdp.evaluate(`!!document.querySelector('.library-outage')`); i++) await sleep(250);
+
+        const healthBack = await cdp.evaluate(`window.api.scanLibraryHealth(${JSON.stringify([dropFixture])}, { deep: true })
+            .then(r => JSON.stringify({ incomplete: r.incomplete, unreachable: r.unreachable, corrupt: r.summary.corrupt, scanned: r.scannedFiles }))`).then(JSON.parse);
+        const verifiedBack = Object.values(await readVerified());
+        check('once the drive is back, a deep scan is complete and finds every photo healthy',
+            healthBack.incomplete === false && healthBack.unreachable === 0 && healthBack.corrupt === 0 && healthBack.scanned === dropCount,
+            JSON.stringify(healthBack));
+        check('and the cache holds a good verdict for every one of them', verifiedBack.length === dropCount && verifiedBack.every(e => e.ok),
+            `${verifiedBack.filter(e => e.ok).length} of ${verifiedBack.length} ok`);
 
         const dropLog = await fs.readFile(path.join(userData.dir, 'photo-slap.log'), 'utf8').catch(() => '');
         check('the log records the outage and its end', dropLog.includes('"library-unavailable"') && dropLog.includes('"library-available"'),

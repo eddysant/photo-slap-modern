@@ -95,7 +95,7 @@ describe('library health scan', () => {
     it('exports a CSV with safely quoted cells', () => {
         const csv = healthReportToCsv({
             roots: ['/lib'], scannedFiles: 1, deep: false, cancelled: false,
-            skippedVerified: 0,
+            skippedVerified: 0, unreachable: 0, incomplete: false,
             issues: [{ category: 'corrupt', path: '/lib/a,b.jpg', detail: 'Could not read "header"' }],
             summary: { corrupt: 1, tiny: 0, unsupported: 0, 'missing-date': 0, 'orphan-sidecar': 0 },
         });

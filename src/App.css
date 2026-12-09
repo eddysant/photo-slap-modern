@@ -1846,6 +1846,8 @@
 .health-loading small { color: #777; font-size: var(--text-xs); }
 .health-loading .retro-button { width: auto; margin-top: 14px; min-height: 36px; }
 .health-scan-note.cancelled { color: #e8b84b; border-bottom-color: #6b5a22; }
+/* The library went away under the scan: louder than a cancel, since nothing the user did explains it. */
+.health-scan-note.unreachable { color: #f0a868; background: rgba(240, 168, 104, 0.08); border-bottom-color: #7a4a22; }
 .health-deep-toggle { display: flex; align-items: flex-start; gap: 10px; padding: 11px 16px; border-bottom: 1px solid #333; cursor: pointer; }
 .health-deep-toggle input { margin-top: 2px; accent-color: #ff4fa3; flex-shrink: 0; }
 .health-deep-toggle span { display: flex; flex-direction: column; gap: 4px; }

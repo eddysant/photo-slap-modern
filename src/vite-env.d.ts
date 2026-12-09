@@ -76,6 +76,10 @@ interface LibraryHealthReport {
     cancelled: boolean;
     /** Photos a previous deep scan had already decoded, so this one skipped them. */
     skippedVerified: number;
+    /** Files not checked because their library could not be reached (a drive unplugged mid-scan). */
+    unreachable: number;
+    /** Part of the library could not be reached: the report covers less than was asked for. */
+    incomplete: boolean;
     issues: LibraryHealthIssue[];
     summary: Record<LibraryHealthCategory, number>;
 }

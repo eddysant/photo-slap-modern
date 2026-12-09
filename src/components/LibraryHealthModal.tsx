@@ -49,11 +49,12 @@ export function LibraryHealthModal({ isOpen, roots, onClose, onReport, onFilesMo
             .then(result => {
                 if (dropped) return;
                 setReport(result);
-                // A cancelled scan is partial by definition. It is shown
-                // here, clearly labelled, but not handed to App: the grid's
-                // health filters would present "no issues" for files nothing
-                // ever looked at.
-                if (!result.cancelled) onReport(result);
+                // A cancelled scan is partial by definition, and so is one
+                // whose library went away under it. Either is shown here,
+                // clearly labelled, but not handed to App: the grid's health
+                // filters would present "no issues" for files nothing ever
+                // looked at.
+                if (!result.cancelled && !result.incomplete) onReport(result);
             })
             .catch(() => { if (!dropped) setError('The library health scan could not be completed.'); })
             .finally(() => { if (!dropped) setProgress(null); });
@@ -147,6 +148,16 @@ export function LibraryHealthModal({ isOpen, roots, onClose, onReport, onFilesMo
                                 </button>
                             ))}
                         </div>
+                        {report.incomplete && (
+                            <div className="health-scan-note unreachable" role="status">
+                                <strong>Part of the library could not be reached.</strong>
+                                {' '}
+                                {report.unreachable > 0
+                                    ? `${report.unreachable} file${report.unreachable === 1 ? ' was' : 's were'} not checked because the drive or folder went away during the scan.`
+                                    : 'A folder in it could not be read and is not there now — is its drive unplugged?'}
+                                {' '}Nothing was marked as damaged for that, and favourites and tags were not examined. Reconnect it and scan again.
+                            </div>
+                        )}
                         <div className={`health-scan-note${report.cancelled ? ' cancelled' : ''}`}>
                             {report.cancelled ? 'Stopped early. ' : ''}
                             Scanned {report.scannedFiles} supported media file{report.scannedFiles === 1 ? '' : 's'} in {report.roots.length} root{report.roots.length === 1 ? '' : 's'}.
@@ -165,7 +176,10 @@ export function LibraryHealthModal({ isOpen, roots, onClose, onReport, onFilesMo
                                     ? (report.skippedVerified === 1
                                         ? 'Deep scan: 1 photo had already been decoded by an earlier scan, so it was not decoded again.'
                                         : `Deep scan: ${report.skippedVerified} photos had already been decoded by an earlier scan, so they were not decoded again.`)
-                                    : 'Deep scan: every photo was decoded.'
+                                    // Not "every photo" when the drive went away
+                                    // under the scan: the note above says what
+                                    // was left out, and this must not contradict it.
+                                    : (report.incomplete ? 'Deep scan: every photo it could reach was decoded.' : 'Deep scan: every photo was decoded.')
                                 : 'Headers and structure only — a deep scan also decodes every photo.'}
                             {report.cancelled && ' Anything not reached was not checked, and sidecar entries were not examined at all.'}
                             {report.cancelled && report.deep && ' Everything it did decode is remembered, so scanning again picks up from there.'}

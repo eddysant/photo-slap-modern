@@ -63,7 +63,7 @@ Favorites and tags are saved in a small hidden file beside your photos, so they 
 
 ## Check your library's health
 
-**Library Health** finds photos and videos that are damaged, unreadable, suspiciously tiny or missing a date, and moves the broken ones to a quarantine folder you can restore from. A **deep scan** reads every photo in full for damage a quick check would miss.
+**Library Health** finds photos and videos that are damaged, unreadable, suspiciously tiny or missing a date, and moves the broken ones to a quarantine folder you can restore from. A **deep scan** reads every photo in full for damage a quick check would miss. If the library's drive is unplugged during a scan, it says so rather than calling your photos damaged.
 
 ## Show it off
 

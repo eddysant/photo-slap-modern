@@ -11,6 +11,7 @@ import { loadLibraryMeta } from './libraryMeta';
 import { isWithin } from './pathAccess';
 import { scanDirectory } from './fileScanner';
 import { type DeepVerifyCache, fileStamp } from './deepVerifyCache';
+import { availabilityOf } from './libraryAvailability';
 
 export type LibraryHealthCategory = 'corrupt' | 'tiny' | 'unsupported' | 'missing-date' | 'orphan-sidecar';
 
@@ -46,6 +47,8 @@ export interface LibraryHealthOptions {
      * outright when `deep` is false rather than trusting its callers.
      */
     verified?: DeepVerifyCache;
+    /** Test seam: the deep scan's pixel decode, so a test can make the drive go away in the middle of one. */
+    decode?: (filePath: string, isHeif: boolean) => Promise<boolean>;
 }
 
 export interface LibraryHealthReport {
@@ -61,9 +64,28 @@ export interface LibraryHealthReport {
      * did not run.
      */
     skippedVerified: number;
+    /**
+     * Files that could not be checked because their library could not be
+     * reached — its drive unplugged or ejected before or during the scan.
+     * They are in no category: a file nobody could read is not evidence of
+     * damage, and calling it corrupt offered it for quarantine.
+     */
+    unreachable: number;
+    /**
+     * Some of the library could not be reached, so the report covers less
+     * than was asked for. Like a cancelled report, it must not stand in for
+     * the library's health anywhere else.
+     */
+    incomplete: boolean;
     issues: LibraryHealthIssue[];
     summary: Record<LibraryHealthCategory, number>;
 }
+
+/**
+ * Returned for a file whose library could not be reached: neither healthy
+ * nor damaged, just not checked.
+ */
+const UNREACHABLE = 'unreachable' as const;
 
 export interface QuarantinedFile {
     source: string;
@@ -200,10 +222,11 @@ async function decodePixels(filePath: string, isHeif: boolean): Promise<boolean>
 }
 
 async function inspectMediaFile(
-    file: { path: string; type: 'image' | 'video' },
+    file: { path: string; type: 'image' | 'video'; root: string },
     deep: boolean,
     verified?: DeepVerifyCache,
-): Promise<LibraryHealthIssue[]> {
+    decode: (filePath: string, isHeif: boolean) => Promise<boolean> = decodePixels,
+): Promise<LibraryHealthIssue[] | typeof UNREACHABLE> {
     const issues: LibraryHealthIssue[] = [];
     const ext = path.extname(file.path).toLowerCase();
     let stat;
@@ -285,7 +308,13 @@ async function inspectMediaFile(
     if (deep) {
         const stamp = fileStamp(stat.size, stat.mtimeMs);
         const remembered = verified?.get(file.path, stamp);
-        const decoded = remembered ?? await decodePixels(file.path, isHeif);
+        const decoded = remembered ?? await decode(file.path, isHeif);
+        // A failure is only a verdict about the file if the file was there to
+        // fail. Remembered, a failure caused by the drive going away would
+        // call a healthy photo corrupt on every later deep scan, unread.
+        if (!decoded && remembered === undefined && await availabilityOf(file.path, file.root) === 'unavailable') {
+            return UNREACHABLE;
+        }
         if (remembered === undefined) verified?.set(file.path, stamp, decoded);
         if (!decoded) {
             return [{
@@ -320,12 +349,17 @@ export async function scanLibraryHealth(roots: string[], options: LibraryHealthO
     // nothing, so it may neither read nor write it.
     const verified = deep ? options.verified : undefined;
     const normalizedRoots = [...new Set(roots.map(root => path.resolve(root)))];
-    const supported = [] as { path: string; type: 'image' | 'video' }[];
+    const supported = [] as { path: string; type: 'image' | 'video'; root: string }[];
     const issues: LibraryHealthIssue[] = [];
+    let unreachable = 0;
+    // A root that could not be read through, and is not there to read: the
+    // scan saw none of it, which is not the same as it being healthy.
+    let unreachableRoot = false;
 
     for (const root of normalizedRoots) {
         const scan = await scanDirectory(root);
-        supported.push(...scan.files);
+        if (scan.errors.length > 0 && await availabilityOf(root, root) === 'unavailable') unreachableRoot = true;
+        supported.push(...scan.files.map(file => ({ ...file, root })));
         const allFiles = await glob('**/*', {
             cwd: root.replace(/\\/g, '/'), absolute: true, onlyFiles: true, dot: false,
         });
@@ -356,7 +390,17 @@ export async function scanLibraryHealth(roots: string[], options: LibraryHealthO
         while (next < supported.length) {
             if (options.isCancelled?.()) { cancelled = true; return; }
             const file = supported[next++];
-            issues.push(...await inspectMediaFile(file, deep, verified));
+            const found = await inspectMediaFile(file, deep, verified, options.decode);
+            // Every finding is checked against the library still being there.
+            // With the drive gone each read fails, and the failure looks just
+            // like damage: "could not be decoded", "header unreadable", "no
+            // capture date". Two stats, and only for a file with something to
+            // report.
+            if (found === UNREACHABLE || (found.length > 0 && await availabilityOf(file.path, file.root) === 'unavailable')) {
+                unreachable++;
+            } else {
+                issues.push(...found);
+            }
             done++;
             report(false);
         }
@@ -373,6 +417,21 @@ export async function scanLibraryHealth(roots: string[], options: LibraryHealthO
         return {
             roots: normalizedRoots, scannedFiles: done, deep, cancelled: true,
             skippedVerified: verified?.hits ?? 0,
+            unreachable, incomplete: unreachable > 0 || unreachableRoot,
+            issues, summary: tally(issues),
+        };
+    }
+
+    // With part of the library unreachable, every favourite on it would point
+    // at a file that "no longer exists", and the repair for that removes the
+    // favourite. Not examined at all, as for a cancelled scan.
+    const incomplete = unreachable > 0 || unreachableRoot;
+    if (incomplete) {
+        issues.sort(byCategoryThenPath);
+        return {
+            roots: normalizedRoots, scannedFiles: supported.length, deep, cancelled: false,
+            skippedVerified: verified?.hits ?? 0,
+            unreachable, incomplete,
             issues, summary: tally(issues),
         };
     }
@@ -396,6 +455,7 @@ export async function scanLibraryHealth(roots: string[], options: LibraryHealthO
     return {
         roots: normalizedRoots, scannedFiles: supported.length, deep, cancelled: false,
         skippedVerified: verified?.hits ?? 0,
+        unreachable: 0, incomplete: false,
         issues, summary: tally(issues),
     };
 }
