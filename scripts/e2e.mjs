@@ -323,7 +323,8 @@ function launchApp(dir) {
         // window has no business interrupting whatever the user is doing.
         env: {
             ...process.env,
-            PHOTO_SLAP_DIR: dir,
+            // No folder: a launch the way a login item makes one, with no arguments.
+            PHOTO_SLAP_DIR: dir ?? '',
             PHOTO_SLAP_DEBUG_PORT: String(PORT),
             PHOTO_SLAP_UNOBTRUSIVE: '1',
             ...userData.env,
@@ -400,6 +401,8 @@ let autoplayFixture = null;
 let jumpFixture = null;
 let dropoutBase = null;
 let blankVideoFixture = null;
+let lateBase = null;
+let lateVolume = null;
 try {
     const page = await waitForPage();
     cdp = await connect(page);
@@ -2880,6 +2883,104 @@ try {
         check('without naming the photos or the folder', !/drop-\d|Photos|photo-slap-e2e-dropout/.test(dropLog.split('\n').filter(l => /library-/.test(l)).join('\n')));
     }
 
+    /*
+     * A photo frame started at login, before its drive. macOS starts a login
+     * item with no arguments, so the folder comes from Reopen At Launch, and
+     * an external drive mounts a few seconds after login items have started.
+     * The old app sat on its start screen for good. This one has to say what
+     * it is waiting for, call nothing deleted, start nothing, and then start
+     * the show by itself once the drive mounts — at /Volumes, where a real
+     * drive goes and the only place "not connected" can be told from
+     * "deleted".
+     */
+    if (process.platform === 'darwin') {
+        console.log('a photo frame launched before its drive');
+        if (cdp) cdp.close();
+        cdp = null;
+        await shutdownApp(child);
+        lateBase = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-late-'));
+        const lateImage = path.join(lateBase, 'drive.sparseimage');
+        const lateName = `photo-slap-e2e-late-${process.pid}`;
+        lateVolume = `/Volumes/${lateName}`;
+        const plugIn = () => spawnSync('hdiutil', ['attach', '-quiet', '-nobrowse', lateImage]).status === 0;
+        const unplug = () => spawnSync('hdiutil', ['detach', '-quiet', '-force', lateVolume]).status === 0;
+        process.on('exit', () => { spawnSync('hdiutil', ['detach', '-quiet', '-force', lateVolume]); });
+        const lateFixture = path.join(lateVolume, 'Photos');
+        const lateCount = 6;
+        let made = spawnSync('hdiutil', ['create', '-quiet', '-size', '32m', '-type', 'SPARSE', '-fs', 'APFS', '-volname', lateName, lateImage]).status === 0
+            && plugIn();
+        if (made) {
+            await fs.mkdir(lateFixture);
+            for (let i = 0; i < lateCount; i++) {
+                await sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 40 * i, g: 90, b: 220 - 30 * i } } })
+                    .jpeg().toFile(path.join(lateFixture, `late-${i}.jpg`));
+            }
+            made = unplug() && !(await fs.stat(lateVolume).then(() => true, () => false));
+        }
+        check('a drive for the frame, mounted where a real one goes and then not connected', made, lateVolume);
+        await fs.writeFile(cfg, JSON.stringify({
+            shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
+            transitionStyle: 'fade', transitionSpeed: 'fast', isShuffle: true, mediaFilter: 'both', sortOrder: 'name',
+            isKenBurns: false, isExifEnabled: false, isSmart: false, isAmbientColor: false, slideDuration: 1500,
+            remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: true, frameMode: false, cullingMode: false,
+            reopenOnLaunch: true, lastDirs: [lateFixture],
+        }));
+        child = launchApp(null);
+        cdp = await connect(await waitForPage());
+        // The page may still be loading when the target first answers.
+        for (let i = 0; i < 80 && !(await cdp.evaluate(`!!document.querySelector('.intro-action-button')`).catch(() => false)); i++) await sleep(250);
+        const watchStart = ms => cdp.evaluate(`(async () => {
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const seen = { notice: [], toasts: new Set(), counters: [] };
+            for (let t = 0; t < ${ms}; t += 250) {
+                seen.notice.push(document.querySelector('.folder-wait')?.textContent ?? null);
+                const toast = document.querySelector('.toast')?.textContent;
+                if (toast) seen.toasts.add(toast);
+                const counter = document.querySelector('.file-info')?.textContent;
+                if (counter) seen.counters.push(counter);
+                await sleep(250);
+            }
+            return JSON.stringify({ notice: seen.notice, toasts: [...seen.toasts], counters: seen.counters });
+        })()`).then(JSON.parse);
+        const away = await watchStart(6000);
+        const shownAt = away.notice.findIndex(n => n !== null);
+        check('with its drive not connected, the frame says it is waiting for it, and names it',
+            shownAt >= 0 && away.notice.slice(shownAt).every(n => n?.includes(lateName)),
+            shownAt >= 0 ? `shown ${(shownAt * 0.25).toFixed(2)}s in: ${away.notice[shownAt]}` : 'no notice in 6s');
+        check('and does not call the folder deleted', !away.toasts.some(t => /exist|no media/i.test(t)), JSON.stringify(away.toasts));
+        check('nor starts a show without it', away.counters.length === 0, JSON.stringify(away.counters.slice(0, 3)));
+
+        // Cancel gives the start screen back; Resume, with the drive still
+        // away, waits again rather than calling the folder deleted.
+        const cancelled = await cdp.evaluate(`(async () => {
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const buttons = () => [...document.querySelectorAll('.intro-action-button')].map(b => b.textContent.trim());
+            document.querySelector('.folder-wait-cancel')?.click();
+            await sleep(400);
+            const afterCancel = { notice: !!document.querySelector('.folder-wait'), buttons: buttons() };
+            [...document.querySelectorAll('.intro-action-button')].find(b => /RESUME/.test(b.textContent))?.click();
+            await sleep(800);
+            return JSON.stringify({ afterCancel, afterResume: document.querySelector('.folder-wait')?.textContent ?? null,
+                toast: document.querySelector('.toast')?.textContent ?? null });
+        })()`).then(JSON.parse);
+        check('Cancel stops waiting and gives the start screen back',
+            !cancelled.afterCancel.notice && cancelled.afterCancel.buttons.some(b => /OPEN FOLDER/.test(b)) && cancelled.afterCancel.buttons.some(b => /RESUME/.test(b)),
+            JSON.stringify(cancelled.afterCancel));
+        check('and Resume, with the drive still away, waits for it again', !!cancelled.afterResume?.includes(lateName) && !/exist/i.test(cancelled.toast ?? ''),
+            JSON.stringify(cancelled));
+
+        const pluggedIn = plugIn();
+        const back = await watchStart(8000);
+        const goneAt = back.notice.findIndex(n => n === null);
+        check('the drive is plugged in', pluggedIn);
+        check('the notice goes once the drive mounts', shownAt >= 0 && goneAt >= 0 && back.notice.slice(goneAt).every(n => n === null),
+            goneAt >= 0 ? `gone ${(goneAt * 0.25).toFixed(2)}s after` : 'still showing 8s after');
+        const distinct = [...new Set(back.counters)];
+        check('and the show starts by itself, with every photo in it',
+            distinct.length >= 2 && distinct.every(c => new RegExp(`^\\d+ / ${lateCount}\\b`).test(c)),
+            distinct.join(' '));
+    }
+
     console.log('jumping through the grid by month');
     if (cdp) cdp.close();
     cdp = null;
@@ -2991,6 +3092,10 @@ try {
     if (autoplayFixture) await fs.rm(autoplayFixture, { recursive: true, force: true });
     if (jumpFixture) await fs.rm(jumpFixture, { recursive: true, force: true });
     if (blankVideoFixture) await fs.rm(blankVideoFixture, { recursive: true, force: true });
+    if (lateBase) {
+        spawnSync('hdiutil', ['detach', '-quiet', '-force', lateVolume]);
+        await fs.rm(lateBase, { recursive: true, force: true });
+    }
     if (dropoutBase) {
         spawnSync('hdiutil', ['detach', '-quiet', '-force', path.join(dropoutBase, 'mnt')]);
         await fs.rm(dropoutBase, { recursive: true, force: true });

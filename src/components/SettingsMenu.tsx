@@ -55,6 +55,8 @@ interface SettingsMenuProps {
     onToggleFrameMode: () => void;
     autoPlayOnOpen: boolean;
     onToggleAutoPlayOnOpen: () => void;
+    reopenOnLaunch: boolean;
+    onToggleReopenOnLaunch: () => void;
     remoteEnabled: boolean;
     onToggleRemote: () => void;
     remoteUrl: string | null;
@@ -196,6 +198,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
                         </div>
                         <div className="toggle-grid">
                             <Toggle checked={props.autoPlayOnOpen} onChange={props.onToggleAutoPlayOnOpen}>Auto-play on open</Toggle>
+                            <Toggle checked={props.reopenOnLaunch} onChange={props.onToggleReopenOnLaunch}>Reopen last folder at launch</Toggle>
                             <Toggle checked={props.remoteEnabled} onChange={props.onToggleRemote}>Phone remote (LAN)</Toggle>
                         </div>
                         {props.remoteEnabled && props.remoteUrl && (

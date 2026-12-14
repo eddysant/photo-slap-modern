@@ -67,7 +67,7 @@ Favorites and tags are saved in a small hidden file beside your photos, so they 
 
 ## Show it off
 
-- **Photo frame** (`P`) adds a clock and the date the photo was taken. With **Auto-Play On Open** and a login item, a spare screen becomes a photo frame.
+- **Photo frame** (`P`) adds a clock and the date the photo was taken. Turn on **Reopen last folder at launch** and **Auto-play on open**, add photo-slap to your login items, and a spare screen becomes a photo frame. If your photos are on an external drive that mounts after login, it waits for the drive and starts the show when it appears.
 - **Send to Display** puts the show full screen on a TV or second monitor. For AirPlay, mirror to the TV as a separate display first (Control Center › Screen Mirroring), then send the show to it.
 - **Phone remote and party mode** — scan a QR code and your phone becomes a remote. Guests can send reactions, pick what plays next and add their own photos to the show.
 - **Presets** set it all up in one click: Photo Frame, Party, Culling or TV.

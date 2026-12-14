@@ -526,6 +526,17 @@
   line-height: 1.45;
 }
 
+/* The start screen while a launch folder's drive is not connected: the
+   outage notice's card, in place of the buttons. */
+.folder-wait {
+  background: #e6e6e6;
+  color: #1a1a1a;
+  border: 4px solid #1a1a1a;
+  box-shadow: 8px 8px 0px rgba(0, 0, 0, 0.8);
+  padding: 1.25rem 1.5rem;
+  text-align: center;
+}
+
 /* Settings Menu */
 .settings-menu {
   position: absolute;

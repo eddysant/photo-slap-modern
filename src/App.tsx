@@ -30,6 +30,7 @@ import { useSlideSource } from './hooks/useSlideSource'
 import { useToast } from './hooks/useToast'
 import { useSlideshowPlayback } from './hooks/useSlideshowPlayback'
 import { useLibraryOutage } from './hooks/useLibraryOutage'
+import { folderWaitMessage, useFolderWait } from './hooks/useFolderWait'
 import { usePersistedState } from './hooks/usePersistedState'
 import { clampIndex } from './playlist'
 import {
@@ -97,6 +98,7 @@ function App() {
   const [showSlideTimer, setShowSlideTimer] = usePersistedState('showSlideTimer', true)
   const [frameMode, setFrameMode] = usePersistedState('frameMode', false)
   const [autoPlayOnOpen, setAutoPlayOnOpen] = usePersistedState('autoPlayOnOpen', false)
+  const [reopenOnLaunch, setReopenOnLaunch] = usePersistedState('reopenOnLaunch', false)
   const [remoteEnabled, setRemoteEnabled] = usePersistedState('remoteEnabled', false)
   const [cullingMode, setCullingMode] = usePersistedState('cullingMode', false)
   const [metadataStorage, setMetadataStorage] = usePersistedState<MetadataStorage>('metadataStorage', 'sidecar')
@@ -194,12 +196,16 @@ function App() {
     if (resetHistory()) showToast('Shuffle history reset');
   }, [resetHistory, showToast]);
 
+  // Folders opened once they are there: a drive mounting after launch
+  const { waitingFor, openWhenReady, cancel: cancelFolderWait } = useFolderWait();
+
   const ingestScanResult = useCallback((result: ScanResult) => {
     if (result.errors.length > 0) {
       showToast(`${result.errors.length} folder${result.errors.length > 1 ? 's' : ''} couldn't be read`);
     }
 
     if (result.files.length > 0) {
+      cancelFolderWait(); // a folder opened by hand replaces one being waited for
       setCurrentDirs(result.paths);
       setHealthReport(null);
       resetDateCache();
@@ -217,7 +223,7 @@ function App() {
     } else {
       showToast('No media files found in that folder');
     }
-  }, [showToast, resetDateCache, setIsPlaying]);
+  }, [showToast, resetDateCache, setIsPlaying, cancelFolderWait]);
 
   // Remember the current position per folder set (debounced)
   useEffect(() => {
@@ -272,42 +278,57 @@ function App() {
     }
   }, [ingestScanResult, showToast]);
 
-  // Resume the folder(s) from the previous session, at the slide left off on
-  const handleResume = useCallback(async () => {
-    if (lastDirs.length === 0) return;
-    try {
-      setIsLoading(true);
-      const results = await Promise.all(lastDirs.map(d => window.api.scanPath(d)));
-      const valid = results.filter((r): r is ScanResult => r !== null);
-      if (valid.length > 0) {
-        const positions = ((await window.api.getStore('resumePositions')) ?? {}) as Record<string, number>;
-        const saved = positions[lastDirs.join('|')];
-        if (saved !== undefined) pinIndex(saved);
+  // Open folders by path once they are there, waiting for a drive that is
+  // not connected yet. `resume` returns to the slide last left off on.
+  const openFolders = useCallback((dirs: string[], resume: boolean) => {
+    const gone = () => showToast(dirs.length > 1 ? "Those folders don't exist anymore" : "That folder doesn't exist anymore");
+    openWhenReady(dirs, async present => {
+      try {
+        setIsLoading(true);
+        const results = await Promise.all(present.map(d => window.api.scanPath(d)));
+        const valid = results.filter((r): r is ScanResult => r !== null);
+        if (valid.length === 0) return gone();
+        if (resume) {
+          const positions = ((await window.api.getStore('resumePositions')) ?? {}) as Record<string, number>;
+          const saved = positions[dirs.join('|')];
+          if (saved !== undefined) pinIndex(saved);
+        }
         ingestScanResult(mergeScans(valid));
-      } else {
-        showToast("That folder doesn't exist anymore");
+      } finally {
+        setIsLoading(false);
       }
-    } finally {
-      setIsLoading(false);
-    }
-  }, [lastDirs, ingestScanResult, pinIndex, showToast]);
+    }, gone);
+  }, [openWhenReady, ingestScanResult, pinIndex, showToast]);
 
-  // Load a directory passed on the command line (or PHOTO_SLAP_DIR in dev)
+  // Resume the folder(s) from the previous session, at the slide left off on
+  const handleResume = useCallback(() => {
+    if (lastDirs.length > 0) openFolders(lastDirs, true);
+  }, [lastDirs, openFolders]);
+
+  /*
+   * At launch: the folder passed on the command line (or PHOTO_SLAP_DIR in
+   * dev), else — with Reopen At Launch on — the folders open last time, which
+   * is what a login item needs, since macOS starts one with no arguments.
+   * Read from the store rather than from state, for the reason
+   * `autoPlayOnOpen` is: this runs before settings have hydrated.
+   */
   const autoOpenedRef = useRef(false);
   useEffect(() => {
     if (autoOpenedRef.current) return;
     autoOpenedRef.current = true;
-    window.api.getAutoOpen()
-      .then(result => { if (result) ingestScanResult(result); })
-      .catch(e => console.error('Auto-open failed:', e));
-  }, [ingestScanResult]);
+    (async () => {
+      const launchDir = await window.api.getLaunchDir();
+      if (launchDir) return openFolders([launchDir], false);
+      if (await window.api.getStore('reopenOnLaunch') !== true) return;
+      const dirs = await window.api.getStore('lastDirs');
+      if (Array.isArray(dirs) && dirs.length > 0) openFolders(dirs, true);
+    })().catch(e => console.error('Auto-open failed:', e));
+  }, [openFolders]);
 
   // A second app launch with a folder argument opens it here
   useEffect(() => {
-    return window.api.on('app:openScan', (_event, result: ScanResult) => {
-      ingestScanResult(result);
-    });
-  }, [ingestScanResult]);
+    return window.api.on('app:openDir', (_event, dir: string) => openFolders([dir], false));
+  }, [openFolders]);
 
   // Drag-and-drop folders onto the window to open them
   useEffect(() => {
@@ -1143,6 +1164,8 @@ function App() {
         onToggleFrameMode={() => setFrameMode(!frameMode)}
         autoPlayOnOpen={autoPlayOnOpen}
         onToggleAutoPlayOnOpen={() => setAutoPlayOnOpen(!autoPlayOnOpen)}
+        reopenOnLaunch={reopenOnLaunch}
+        onToggleReopenOnLaunch={() => setReopenOnLaunch(!reopenOnLaunch)}
         remoteEnabled={remoteEnabled}
         onToggleRemote={() => setRemoteEnabled(!remoteEnabled)}
         remoteUrl={remoteUrl}
@@ -1194,6 +1217,8 @@ function App() {
             onFindDuplicates={() => setIsDedupeOpen(true)}
             onScanHealth={openHealthScan}
             onSpaceReport={openSpaceReport}
+            waitMessage={waitingFor && folderWaitMessage(waitingFor)}
+            onCancelWait={cancelFolderWait}
           />
         </>
       ) : (

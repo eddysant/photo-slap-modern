@@ -18,7 +18,7 @@ const render = (overrides: Partial<Props> = {}) => {
         transitionSpeed: 'normal', onTransitionSpeedChange: noop,
         slideDuration: 3000, onDurationChange: noop, controlsPosition: 'bottom', onControlsPositionChange: noop, controlsSize: 'medium', onControlsSizeChange: noop,
         quickMoveFolders: [null, null, null], onSetQuickMoveFolder: noop, showSlideTimer: true, onToggleSlideTimer: noop,
-        frameMode: false, onToggleFrameMode: noop, autoPlayOnOpen: false, onToggleAutoPlayOnOpen: noop,
+        frameMode: false, onToggleFrameMode: noop, autoPlayOnOpen: false, onToggleAutoPlayOnOpen: noop, reopenOnLaunch: false, onToggleReopenOnLaunch: noop,
         remoteEnabled: false, onToggleRemote: noop, remoteUrl: null, remoteQr: null,
         favoritesOnly: false, onToggleFavoritesOnly: noop, tagFilter: '', onTagFilterChange: noop, tagNames: [],
         cullingMode: false, onToggleCullingMode: noop,

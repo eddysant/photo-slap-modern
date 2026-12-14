@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { availabilityOf } from '../electron/libraryAvailability';
+import { availabilityOf, folderState } from '../electron/libraryAvailability';
 import { __resetAllowedRoots, allowRoot, ownerRootOf } from '../electron/pathAccess';
 
 const err = (code: string) => Object.assign(new Error(code), { code });
@@ -75,5 +75,60 @@ describe('against a real folder that goes away', () => {
         fs.rmSync(path.join(base, 'Drive'), { recursive: true });
         expect(ownerRootOf(photo)).toBe(owner);
         expect(await availabilityOf(photo, ownerRootOf(photo))).toBe('unavailable');
+    });
+});
+
+describe('folderState', () => {
+    const mac = (table: Record<string, string>) => fakeStat({ '/': 'dir', '/Volumes': 'dir', '/Users': 'dir', '/Users/me': 'dir', ...table });
+
+    it('a folder that is there is present', async () => {
+        expect(await folderState('/Volumes/Drive/Photos', mac({ '/Volumes/Drive': 'dir', '/Volumes/Drive/Photos': 'dir' }), 'darwin')).toBe('present');
+    });
+
+    it('a folder on a drive that has not mounted yet is unavailable — waited for, not given up on', async () => {
+        expect(await folderState('/Volumes/Drive/Photos', mac({}), 'darwin')).toBe('unavailable');
+        expect(await folderState('/Volumes/Drive', mac({}), 'darwin')).toBe('unavailable');
+        expect(await folderState('/Volumes/Drive/a/b/c', mac({}), 'darwin')).toBe('unavailable');
+    });
+
+    it('a folder deleted from a drive that is there is missing — waiting would be forever', async () => {
+        expect(await folderState('/Volumes/Drive/Photos', mac({ '/Volumes/Drive': 'dir' }), 'darwin')).toBe('missing');
+        expect(await folderState('/Users/me/Pictures/gone', mac({}), 'darwin')).toBe('missing');
+    });
+
+    it('a file where the folder should be is missing, not present', async () => {
+        expect(await folderState('/Users/me/x', mac({ '/Users/me/x': 'file' }), 'darwin')).toBe('missing');
+    });
+
+    it('a volume answering with an I/O error is unavailable', async () => {
+        expect(await folderState('/Volumes/Share/Photos', mac({ '/Volumes/Share/Photos': 'EIO' }), 'darwin')).toBe('unavailable');
+        expect(await folderState('/Volumes/Share/Photos', mac({ '/Volumes/Share': 'ETIMEDOUT' }), 'darwin')).toBe('unavailable');
+    });
+
+    it('a permission error on the folder is not a drive outage', async () => {
+        expect(await folderState('/Users/me/locked', mac({ '/Users/me/locked': 'EACCES' }), 'darwin')).toBe('missing');
+    });
+
+    it('linux mount containers, and a Windows drive letter with no drive', async () => {
+        const linux = fakeStat({ '/': 'dir', '/media': 'dir', '/media/me': 'dir', '/run': 'dir', '/run/media': 'dir', '/run/media/me': 'dir', '/mnt': 'dir', '/home': 'dir' });
+        expect(await folderState('/media/me/Drive/Photos', linux, 'linux')).toBe('unavailable');
+        expect(await folderState('/run/media/me/Drive', linux, 'linux')).toBe('unavailable');
+        expect(await folderState('/mnt/drive/Photos', linux, 'linux')).toBe('unavailable');
+        expect(await folderState('/home/gone', linux, 'linux')).toBe('missing');
+        expect(await folderState('E:\\Photos', fakeStat({}), 'win32')).toBe('unavailable');
+        expect(await folderState('C:\\Users\\gone', fakeStat({ 'C:\\': 'dir', 'C:\\Users': 'dir' }), 'win32')).toBe('missing');
+    });
+
+    it('against the real disk: a folder here, a deleted one, and an unmounted volume', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'folder-state-'));
+        try {
+            expect(await folderState(dir)).toBe('present');
+            expect(await folderState(path.join(dir, 'gone'))).toBe('missing');
+            if (process.platform === 'darwin') {
+                expect(await folderState('/Volumes/photo-slap-no-such-drive-' + process.pid + '/Photos')).toBe('unavailable');
+            }
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
     });
 });

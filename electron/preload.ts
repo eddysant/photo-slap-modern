@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('api', {
   openDirectory: () => ipcRenderer.invoke('dialog:openDirectory'),
   pickDirectory: () => ipcRenderer.invoke('dialog:pickDirectory'),
   getAutoOpen: () => ipcRenderer.invoke('app:getAutoOpen'),
+  getLaunchDir: () => ipcRenderer.invoke('app:getLaunchDir'),
+  folderStates: (dirs: string[]) => ipcRenderer.invoke('dir:state', dirs),
   scanPath: (path: string) => ipcRenderer.invoke('dir:scan', path),
   watchDirs: (dirs: string[]) => ipcRenderer.invoke('dir:watch', dirs),
   // Dropped File objects no longer carry .path; this resolves it

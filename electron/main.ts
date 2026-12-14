@@ -22,7 +22,7 @@ import { startRemoteServer, stopRemoteServer, getRemoteUrl, RemoteStatus } from 
 import {
   allowRoot, isAllowedPath, assertAllowedPath, assertAllowedPaths, filterAllowedPaths, mediaUrlToPath, ownerRootOf,
 } from './pathAccess'
-import { availabilityOf, type Availability } from './libraryAvailability'
+import { availabilityOf, folderState, type Availability } from './libraryAvailability'
 import { sanitizeUploadName, findFreeUploadPath } from './guestUpload'
 import { createImageDeriver } from './imageDeriver'
 import { openStampedCacheFile, LIBRARY_SIZED_MAX_ENTRIES } from './stampedCache'
@@ -286,13 +286,18 @@ async function scanAndAllow(dir: string) {
 // --------- Auto-open ---------
 // A directory can be passed as a CLI argument (packaged app) or via the
 // PHOTO_SLAP_DIR env var (dev, where electron's argv is taken by vite).
+//
+// An absolute path that does not exist is kept too. It may be a folder on a
+// drive that has not mounted yet — a photo frame started at login, before
+// its external drive — and the renderer asks `dir:state` whether to wait for
+// it. Dropping it here, as this used to, left the app on its start screen.
 function findDirectoryInArgs(args: string[]): string | null {
   for (const candidate of args) {
     if (!candidate || candidate.startsWith('-')) continue;
     try {
       if (statSync(candidate).isDirectory()) return path.resolve(candidate);
     } catch {
-      // not a path — ignore
+      if (path.isAbsolute(candidate)) return path.resolve(candidate);
     }
   }
   return null;
@@ -303,6 +308,10 @@ function resolveAutoOpenDir(): string | null {
     ...process.argv.slice(app.isPackaged ? 1 : 2),
     process.env.PHOTO_SLAP_DIR ?? '',
   ]);
+}
+
+function isDirectory(dir: string): boolean {
+  try { return statSync(dir).isDirectory(); } catch { return false; }
 }
 
 // --------- Single instance ---------
@@ -317,10 +326,10 @@ app.on('second-instance', async (_event, argv) => {
     if (win.isMinimized()) win.restore();
     win.focus();
   }
+  // The renderer opens it, waiting for its drive if need be — the same road
+  // as a folder given at first launch.
   const dir = findDirectoryInArgs(argv.slice(1));
-  if (dir && win) {
-    win.webContents.send('app:openScan', await scanAndAllow(dir));
-  }
+  if (dir && win) win.webContents.send('app:openDir', dir);
 });
 
 // Expose the Chrome DevTools Protocol when explicitly requested (automation/debugging)
@@ -731,7 +740,25 @@ ipcMain.handle('dialog:openDirectory', async () => {
 // Renderer asks on startup whether a directory was passed on launch
 ipcMain.handle('app:getAutoOpen', async () => {
   const dir = resolveAutoOpenDir();
-  return dir ? await scanAndAllow(dir) : null;
+  return dir && isDirectory(dir) ? await scanAndAllow(dir) : null;
+});
+
+// The folder the app was launched with, whether or not it is there yet.
+ipcMain.handle('app:getLaunchDir', () => resolveAutoOpenDir());
+
+/*
+ * Whether each folder about to be opened is there, and if not, whether its
+ * drive is merely not connected (libraryAvailability.ts). A stat per folder
+ * and per ancestor, nothing read and nothing allowlisted: these are folders
+ * the user chose (a launch argument, the last folders opened), not yet open,
+ * and `dir:scan` already accepts any folder by path.
+ */
+ipcMain.handle('dir:state', async (_event, dirs: string[]): Promise<Record<string, Availability>> => {
+  const states: Record<string, Availability> = {};
+  for (const dir of (Array.isArray(dirs) ? dirs : []).filter(d => typeof d === 'string').slice(0, 64)) {
+    states[dir] = await folderState(dir);
+  }
+  return states;
 });
 
 // Pick a directory without scanning it (used by the duplicate finder,

@@ -10,9 +10,12 @@ interface IntroScreenProps {
     onFindDuplicates: () => void;
     onScanHealth: () => void;
     onSpaceReport: () => void;
+    /** Set while a folder to open is waited for: its drive is not connected. */
+    waitMessage?: string | null;
+    onCancelWait?: () => void;
 }
 
-export function IntroScreen({ isLoading, onOpenDirectory, lastDirName, onResume, onOpenSettings, onFindDuplicates, onScanHealth, onSpaceReport }: IntroScreenProps) {
+export function IntroScreen({ isLoading, onOpenDirectory, lastDirName, onResume, onOpenSettings, onFindDuplicates, onScanHealth, onSpaceReport, waitMessage, onCancelWait }: IntroScreenProps) {
     return (
         <div className="intro-container">
             <div className="crt-overlay" />
@@ -25,6 +28,19 @@ export function IntroScreen({ isLoading, onOpenDirectory, lastDirName, onResume,
                 PHOTO<br />SLAP
             </div>
 
+            {waitMessage ? (
+                // In place of the buttons rather than over them: Cancel brings
+                // them back, and nothing on the screen is hidden behind it.
+                <div className="intro-actions">
+                    <div className="folder-wait" role="status">
+                        <div className="library-outage-title">Waiting for the drive</div>
+                        <div className="library-outage-body">{waitMessage}</div>
+                    </div>
+                    <button className="retro-button intro-action-button folder-wait-cancel" onClick={onCancelWait}>
+                        CANCEL
+                    </button>
+                </div>
+            ) : (<>
             <div className="intro-actions">
                 <button className="retro-button intro-action-button" onClick={onOpenDirectory} disabled={isLoading}>
                     {isLoading ? 'SCANNING...' : 'OPEN FOLDER'}
@@ -50,6 +66,7 @@ export function IntroScreen({ isLoading, onOpenDirectory, lastDirName, onResume,
             </div>
 
             <div className="intro-hint">or drop a folder anywhere</div>
+            </>)}
         </div>
     );
 }

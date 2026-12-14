@@ -107,6 +107,8 @@ interface Window {
         openDirectory: () => Promise<ScanResult | null>;
         pickDirectory: () => Promise<string | null>;
         getAutoOpen: () => Promise<ScanResult | null>;
+        getLaunchDir: () => Promise<string | null>;
+        folderStates: (dirs: string[]) => Promise<Record<string, 'present' | 'missing' | 'unavailable'>>;
         scanPath: (path: string) => Promise<ScanResult | null>;
         watchDirs: (dirs: string[]) => Promise<void>;
         getPathForFile: (file: File) => string;

@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
 
 /**
  * Why a file the slideshow could not show is not showing.
@@ -57,4 +58,64 @@ export async function availabilityOf(
     } catch {
         return 'unavailable';
     }
+}
+
+/**
+ * Whether a folder about to be opened is there — and when it is not, whether
+ * that is because it was deleted or because the drive it lives on is not
+ * connected.
+ *
+ * A photo frame starts at login, and an external drive often mounts a few
+ * seconds after login items have started. The folder is simply absent then,
+ * exactly as a deleted one is, and the app used to treat it as deleted: the
+ * launch fell back to the start screen and stayed there. The difference is
+ * in where the absence starts. macOS mounts a drive at `/Volumes/<name>` and
+ * removes that folder on unmount, so a folder whose nearest surviving
+ * ancestor is `/Volumes` itself is on a drive that is not connected; one
+ * whose drive is there but whose folder is gone was deleted or moved.
+ *
+ * - `present` — open it.
+ * - `unavailable` — its drive is not connected, or answered with an
+ *   I/O-class error. Wait for it.
+ * - `missing` — gone from a drive that is there. Say so; waiting would be
+ *   forever.
+ *
+ * A drive mounted somewhere other than a mount container (a custom mount
+ * point, which leaves its empty folder behind) reads as `missing` — the same
+ * limit `availabilityOf` has, and documented with it.
+ */
+export async function folderState(
+    dir: string,
+    stat: Stat = p => fs.stat(p),
+    platform: NodeJS.Platform = process.platform,
+): Promise<Availability> {
+    const p = platform === 'win32' ? path.win32 : path.posix;
+    try {
+        return (await stat(dir)).isDirectory() ? 'present' : 'missing';
+    } catch (error) {
+        if (VOLUME_ERRORS.has((error as NodeJS.ErrnoException).code ?? '')) return 'unavailable';
+    }
+    let child = p.resolve(dir);
+    for (let parent = p.dirname(child); parent !== child; child = parent, parent = p.dirname(parent)) {
+        try {
+            await stat(parent);
+        } catch (error) {
+            if (VOLUME_ERRORS.has((error as NodeJS.ErrnoException).code ?? '')) return 'unavailable';
+            continue;
+        }
+        return isMountContainer(parent, platform) ? 'unavailable' : 'missing';
+    }
+    // Nothing above it exists, down to the root: on Windows that is a drive
+    // letter with no drive behind it.
+    return 'unavailable';
+}
+
+/** Folders whose children are mounted drives, by platform. */
+function isMountContainer(dir: string, platform: NodeJS.Platform): boolean {
+    if (platform === 'darwin') return dir === '/Volumes';
+    if (platform === 'linux') {
+        return dir === '/media' || dir === '/mnt'
+            || path.posix.dirname(dir) === '/media' || path.posix.dirname(dir) === '/run/media';
+    }
+    return false;
 }

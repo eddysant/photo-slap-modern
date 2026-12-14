@@ -58,7 +58,8 @@ src/                      React renderer
                           useSlideshowPlayback, useVideoElement, useLibraryMeta,
                           useShuffleCycle, usePendingDeletes, useImagePreloader,
                           useSlideSource, useSlideDecorations, useAmbientColor,
-                          useRemote, useToast, usePersistedState, useLibraryOutage
+                          useRemote, useToast, usePersistedState, useLibraryOutage,
+                          useFolderWait
   workers/phashWorker.ts  Perceptual hashing off the main thread
   workers/groupWorker.ts  The similarity grouping, off the main thread
   playlist.ts             Filters, sort, and the position maths
@@ -140,9 +141,15 @@ Local media is served through a privileged custom scheme (`protocol.handle('medi
 
 ## Launch options
 
-- `photo-slap <directory>` (packaged) or `PHOTO_SLAP_DIR=<dir> npm run dev` — auto-opens that folder (renderer pulls it via `app:getAutoOpen` on mount; pull, not push, to avoid load-order races).
+- `photo-slap <directory>` (packaged) or `PHOTO_SLAP_DIR=<dir> npm run dev` — auto-opens that folder (renderer pulls the path via `app:getLaunchDir` on mount; pull, not push, to avoid load-order races). An absolute path that does not exist is kept rather than dropped, since it may be on a drive that has not mounted yet (below). `app:getAutoOpen` still returns the launch folder's scan, and the test scripts use it as a re-scan.
+- **Reopen last folder at launch** (`reopenOnLaunch`, persisted, off by default; Options). macOS starts a login item with no arguments, so the photo-frame setup the README describes landed on the start screen every time: nothing reopened a folder by itself. With this on and no launch argument, `lastDirs` is opened at its resume position. Read from the store, not state, for the reason `autoPlayOnOpen` is — the launch-time open runs before settings hydrate. Presets leave it alone.
+- **A launch folder whose drive is not connected is waited for** (`hooks/useFolderWait.ts`, `folderState` in `electron/libraryAvailability.ts`, `dir:state`). An external drive often mounts a few seconds after login items start; the folder was absent at that moment and the launch gave up on it for good. Now the launch folder, the reopened one, Resume and a second launch's argument all go through `openFolders`: a folder that is there opens, one on a drive that is not connected puts a "Waiting for the drive" card in place of the start screen's buttons — naming the folder and the drive — asked about every 2s and opened the moment the drive mounts, and one deleted from a drive that is there still says it does not exist. Cancel gives the buttons back; opening something else by hand replaces the wait. Four details:
+  - **"Not connected" is told from "deleted" by where the absence starts.** macOS mounts a drive at `/Volumes/<name>` and removes that folder on unmount, so a folder whose nearest surviving ancestor is `/Volumes` itself is on a drive that is not there; one whose drive is there was deleted. Linux's `/media`, `/media/<user>`, `/run/media/<user>` and `/mnt` count the same way, and on Windows a drive letter with no drive behind it. A drive at a custom mount point leaves its empty folder behind when unmounted and reads as deleted — the same limit the outage check has.
+  - **A library of several folders waits for all of them**, rather than opening whichever happened to be mounted: the Resume key and the shuffle history belong to the folders together. A folder of the set that was deleted from a drive that is there is dropped.
+  - **An answer that lands after a cancel or a newer open is discarded** (a generation counter), so a slow `dir:state` cannot open a folder the user has walked away from.
+  - The e2e builds a disk image mounted at `/Volumes` — where a real drive goes, and the only place the distinction can be made — unplugs it, launches the app with Reopen At Launch on and no folder, and requires the card naming the drive, no "does not exist", no show; then Cancel giving the buttons back, Resume waiting again, and the show starting by itself, every photo in it, once the image is attached. On the old code it fails the card and the show.
 - `PHOTO_SLAP_DEBUG_PORT=<port>` — exposes the Chrome DevTools Protocol; used by `npm run test:e2e`.
-- The app is **single-instance** (`requestSingleInstanceLock`); a second launch focuses the running window and, if given a directory argument, pushes its scan to the renderer over `app:openScan`. This also means dev and packaged builds can't run simultaneously.
+- The app is **single-instance** (`requestSingleInstanceLock`); a second launch focuses the running window and, if given a directory argument, sends the path to the renderer over `app:openDir`, which opens it the way the launch folder is opened — waiting for its drive if need be. This also means dev and packaged builds can't run simultaneously.
 - Folders can also arrive by **drag-and-drop** (renderer resolves paths via `webUtils.getPathForFile` in the preload — `File.path` no longer exists) or the intro screen's **Resume** button (`lastDirs` in electron-store). All ingestion paths funnel through `ingestScanResult` in App.
 - **The folders on show are watched** (`electron/dirWatcher.ts`), so media copied or synced in while the app runs joins the slideshow instead of waiting for the next launch — a photo frame on a login item runs for weeks. Design notes:
   - **`fs.watch` events are a hint, never the answer.** A change under a root schedules a debounced (1.5s) re-run of `scanDirectory` and a diff against what the watcher last knew. Events are coalesced, duplicated and sometimes nameless depending on the platform, and `fileScanner` is already the single authority on what counts as playable — interpreting events directly would fork that decision.
@@ -169,10 +176,12 @@ Every handler that touches a path runs it through `assertAllowedPath` / `assertA
 | Channel | Direction | Purpose |
 |---|---|---|
 | `dialog:openDirectory` | invoke | Folder picker (multi-select) → recursive scan → `{ paths, files, errors }` |
-| `app:getAutoOpen` | invoke | Scan the CLI/env-provided directory, if any |
+| `app:getAutoOpen` | invoke | Scan the CLI/env-provided directory, if it is there |
+| `app:getLaunchDir` | invoke | The CLI/env-provided directory's path, whether or not it is there yet |
+| `dir:state` | invoke | Per folder: `present`, `missing` (deleted from a drive that is there) or `unavailable` (its drive is not connected); stat only, for folders about to be opened |
 | `dir:scan` | invoke | Scan an arbitrary directory (drag-and-drop, Resume) and allowlist it |
 | `files:getDates` | invoke | Date-taken per path: EXIF `DateTimeOriginal` from the head of the file, mtime fallback (16-way concurrent), remembered in `userData/date-taken.json` against each file's size:mtime |
-| `app:openScan` | main → renderer | Scan result pushed from a second app launch |
+| `app:openDir` | main → renderer | A folder path from a second app launch's argument |
 | `dir:watch` | invoke | Watch exactly these roots for media appearing/vanishing (`[]` stops) |
 | `app:filesChanged` | main → renderer | `{ added, removed }` from a watched root |
 | `file:checkTrash` | invoke | Per path, what would make the Trash refuse it (`locked`, `locked-system`, `folder-read-only`) or `null`; the first few refusals are logged with the full diagnosis |
