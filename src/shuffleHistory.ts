@@ -97,11 +97,26 @@ export function reconcileShuffleOrder<T extends { path: string }>(
     previousOrder: string[],
     seed: number,
 ): T[] {
+    // One walk of the running order, not a sort by position: on a 50,000
+    // photo library the sort was ~1.6 million Map lookups on every delete,
+    // most of the pause a delete under shuffle caused.
+    // Exactly the stable sort by position it replaces, duplicates included:
+    // a path listed twice in either list (a folder opened beside its own
+    // subfolder) lands at its last position, its copies in arrival order.
     const position = new Map(previousOrder.map((path, index) => [path, index]));
-    const known = items.filter(item => position.has(item.path))
-        .sort((a, b) => position.get(a.path)! - position.get(b.path)!);
-    const added = sortByRank(items.filter(item => !position.has(item.path)), seed);
-    return [...added, ...known];
+    const copies = new Map<string, T[]>();
+    const added: T[] = [];
+    for (const item of items) {
+        if (!position.has(item.path)) { added.push(item); continue; }
+        const group = copies.get(item.path);
+        if (group) group.push(item); else copies.set(item.path, [item]);
+    }
+    const known: T[] = [];
+    previousOrder.forEach((path, index) => {
+        const group = copies.get(path);
+        if (group && position.get(path) === index) known.push(...group);
+    });
+    return [...sortByRank(added, seed), ...known];
 }
 
 /**

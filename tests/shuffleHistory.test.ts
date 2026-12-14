@@ -306,3 +306,59 @@ describe('seeded order is independent of how the ranks are computed', () => {
         expect(orderForNoRepeatShuffle(dupes, [], 3).items).toHaveLength(3);
     });
 });
+
+describe('reconcileShuffleOrder against the sort it replaced', () => {
+    /** The previous implementation: a stable sort of the survivors by position. */
+    const reference = <T extends { path: string }>(items: T[], previous: string[], seed: number): T[] => {
+        const position = new Map(previous.map((path, index) => [path, index]));
+        const known = items.filter(item => position.has(item.path))
+            .sort((a, b) => position.get(a.path)! - position.get(b.path)!);
+        // Everything here is new to an empty order, so this is the ranking alone.
+        const added = reconcileShuffleOrder(items.filter(item => !position.has(item.path)), [], seed);
+        return [...added, ...known];
+    };
+    /** A small deterministic generator, so a failure names its case. */
+    const rng = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32);
+
+    it('gives the same list, the same objects in the same order, over a thousand random cases', () => {
+        for (let c = 0; c < 1000; c++) {
+            const r = rng(c + 1);
+            const pool = Array.from({ length: 1 + Math.floor(r() * 30) }, (_, i) => `/lib/${i}.jpg`);
+            const pick = () => pool[Math.floor(r() * pool.length)];
+            // Duplicates on both sides on purpose: a folder opened beside its
+            // own subfolder lists its files twice.
+            const previous = Array.from({ length: Math.floor(r() * 40) }, pick);
+            const items = Array.from({ length: Math.floor(r() * 40) }, (_, id) => ({ path: pick(), id }));
+            const seed = Math.floor(r() * 2 ** 31);
+            expect(reconcileShuffleOrder(items, previous, seed), `case ${c}`).toEqual(reference(items, previous, seed));
+        }
+    });
+
+    it('a delete from a 50,000-photo library keeps every other photo where it was', () => {
+        // Speed is measured in the real app (CLAUDE.md), not asserted here: a
+        // wall-clock bound is a test that fails on a loaded CI runner.
+        const files = lib(50_000);
+        const order = orderForNoRepeatShuffle(files, [], SEED).items.map(f => f.path);
+        const survivors = files.filter((_, i) => i !== 1234);
+        expect(reconcileShuffleOrder(survivors, order, SEED).map(f => f.path)).toEqual(order.filter(p => p !== '/lib/photo-1234.jpg'));
+    });
+});
+
+describe('a shuffle depends on which files there are, not the order they arrive in', () => {
+    // Why the derive can skip the name sort under shuffle: the result is the
+    // same whatever order the list comes in.
+    it('for a new cycle and for a running one', () => {
+        const files = lib(500);
+        const reversed = [...files].reverse();
+        const interleaved = [...files.filter((_, i) => i % 2), ...files.filter((_, i) => !(i % 2))];
+        const viewed = files.slice(0, 120).map(f => f.path);
+        const fresh = orderForNoRepeatShuffle(files, viewed, SEED).items.map(f => f.path);
+        // Running order missing a few paths, so some files come in as new.
+        const running = fresh.filter((_, i) => i % 50 !== 0);
+        const midCycle = reconcileShuffleOrder(files, running, SEED).map(f => f.path);
+        for (const input of [reversed, interleaved]) {
+            expect(orderForNoRepeatShuffle(input, viewed, SEED).items.map(f => f.path)).toEqual(fresh);
+            expect(reconcileShuffleOrder(input, running, SEED).map(f => f.path)).toEqual(midCycle);
+        }
+    });
+});

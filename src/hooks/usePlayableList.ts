@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { applyLibraryFilters, needsDateLookup, sortPlayable } from '../playlist';
+import { applyLibraryFilters, filterByMediaType, needsDateLookup, sortPlayable } from '../playlist';
 import {
     getShuffleProgress, makeShuffleHistoryKey, orderForNoRepeatShuffle,
     reconcileShuffleOrder, retainShuffleOrder,
@@ -102,7 +102,13 @@ export function usePlayableList({
         shuffleKey: string,
         unasked: 'start' | 'stay',
     ) => {
-        const sorted = sortPlayable(unfiltered, currentFilter, sort, dates);
+        // Under shuffle the name (or date) order is thrown away: every shuffle
+        // ordering breaks its ties by path, so it depends on the set of files
+        // and never on the order they arrive in. Sorting 50,000 names on every
+        // delete only to discard the result was a fifth of the pause.
+        const sorted = isShuffled
+            ? [...filterByMediaType(unfiltered, currentFilter)]
+            : sortPlayable(unfiltered, currentFilter, sort, dates);
 
         if (isShuffled) {
             const previousHistory = viewedIn(shuffleKey);
