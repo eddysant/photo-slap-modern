@@ -113,7 +113,7 @@ describe('moveFileInto', () => {
             flags: async () => 0x2,
         });
         expect(result.error).toBe('it is locked (Get Info › Locked in Finder)');
-        expect(moveFailureReason('EPERM', false)).toBe('permission denied');
+        expect(moveFailureReason('EPERM', false)).toBe('permission was denied');
         expect(moveFailureReason('EIO', false)).toBe('the move failed (EIO)');
         for (const code of ['EPERM', 'EACCES', 'ENOSPC', 'EROFS', 'ENOENT', 'EIO', undefined]) {
             expect(moveFailureReason(code, false)).not.toMatch(/\//);

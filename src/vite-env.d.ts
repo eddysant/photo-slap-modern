@@ -97,6 +97,12 @@ interface QuarantineEntry {
     quarantinedAt: string | null;
 }
 
+/** A file a quarantine or restore could not move, and why (a clause, no paths). */
+interface QuarantineFailure {
+    path: string;
+    reason: string;
+}
+
 interface RestoredQuarantineFile {
     quarantinePath: string;
     restoredPath: string;
@@ -134,10 +140,10 @@ interface Window {
             roots: string[],
             action: 'remove-orphans' | 'quarantine-corrupt',
             paths?: string[],
-        ) => Promise<{ removed: string[]; quarantined: QuarantinedFile[] }>;
+        ) => Promise<{ removed: string[]; quarantined: QuarantinedFile[]; failed: QuarantineFailure[] }>;
         exportLibraryHealth: (report: LibraryHealthReport) => Promise<string | null>;
         listQuarantine: (roots: string[]) => Promise<QuarantineEntry[]>;
-        restoreQuarantine: (roots: string[], paths: string[]) => Promise<RestoredQuarantineFile[]>;
+        restoreQuarantine: (roots: string[], paths: string[]) => Promise<{ restored: RestoredQuarantineFile[]; failed: QuarantineFailure[] }>;
         deleteQuarantine: (roots: string[], paths: string[]) => Promise<string[]>;
         exportQuarantine: (roots: string[]) => Promise<string | null>;
         setRemoteEnabled: (enabled: boolean) => Promise<string | null>;

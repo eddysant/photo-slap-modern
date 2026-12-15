@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FiArrowLeft, FiDownload, FiFolder, FiRefreshCw, FiRotateCcw, FiTrash2 } from 'react-icons/fi';
+import { notMovedClause } from '../quickMove';
 
 interface QuarantineManagerProps {
     roots: string[];
@@ -48,13 +49,14 @@ export function QuarantineManager({ roots, onBack, onRestored }: QuarantineManag
         setIsBusy(true);
         setNotice(null);
         try {
-            const restored = await window.api.restoreQuarantine(roots, paths);
-            onRestored(restored.map(file => file.restoredPath));
+            const { restored, failed } = await window.api.restoreQuarantine(roots, paths);
+            if (restored.length > 0) onRestored(restored.map(file => file.restoredPath));
             const collisionCount = restored.filter(file => {
                 const entry = entries?.find(candidate => candidate.quarantinePath === file.quarantinePath);
                 return entry && entry.originalPath !== file.restoredPath;
             }).length;
-            setNotice(`${restored.length} file${restored.length === 1 ? '' : 's'} restored${collisionCount ? `; ${collisionCount} renamed to avoid a collision` : ''}. Health scan refreshed.`);
+            const notMoved = notMovedClause(failed);
+            setNotice(`${restored.length} file${restored.length === 1 ? '' : 's'} restored${collisionCount ? `; ${collisionCount} renamed to avoid a collision` : ''}${notMoved ? `; ${notMoved}` : ''}. Health scan refreshed.`);
             await refresh();
         } catch {
             setNotice('The selected files could not be restored.');

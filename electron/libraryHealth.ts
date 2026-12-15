@@ -9,6 +9,7 @@ import { decodeHeicImage } from './lazyDeps';
 import ExifReader from 'exifreader';
 import { loadLibraryMeta } from './libraryMeta';
 import { isWithin } from './pathAccess';
+import { moveFileInto, realIo } from './moveFile';
 import { scanDirectory } from './fileScanner';
 import { type DeepVerifyCache, fileStamp } from './deepVerifyCache';
 import { availabilityOf } from './libraryAvailability';
@@ -497,14 +498,26 @@ async function writeQuarantineManifest(root: string, manifest: QuarantineManifes
     }
 }
 
-async function moveAcrossDevices(source: string, destination: string): Promise<void> {
-    try {
-        await fs.rename(source, destination);
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
-        await fs.copyFile(source, destination);
-        await fs.unlink(source);
-    }
+/** A file a quarantine or a restore could not move, and why, as a clause. */
+export interface QuarantineFailure {
+    path: string;
+    reason: string;
+}
+
+/**
+ * One file into or out of the quarantine, through the quick-move's mover:
+ * across drives it keeps the date and never leaves the file in two places,
+ * and a locked file is named as one. A file that will not move is reported
+ * and the batch carries on. It used to throw out of the loop, which left the
+ * files before it moved but never reported (the slideshow went on offering
+ * them, the manifest of a restore kept their entries) and the files after it
+ * untried, behind a notice saying nothing had changed.
+ */
+async function moveOne(source: string, destination: string, onFailure?: (failure: QuarantineFailure) => void): Promise<boolean> {
+    const result = await moveFileInto(source, path.dirname(destination), realIo, path.basename(destination));
+    if (result.ok) return true;
+    onFailure?.({ path: source, reason: result.error ?? 'the move failed' });
+    return false;
 }
 
 async function unusedDestination(requested: string): Promise<string> {
@@ -521,7 +534,7 @@ async function unusedDestination(requested: string): Promise<string> {
 }
 
 /** Move selected files into a hidden quarantine folder within their library root. */
-export async function quarantineCorruptFiles(roots: string[], filePaths: string[]): Promise<QuarantinedFile[]> {
+export async function quarantineCorruptFiles(roots: string[], filePaths: string[], onFailure?: (failure: QuarantineFailure) => void): Promise<QuarantinedFile[]> {
     const normalizedRoots = [...new Set(roots.map(root => path.resolve(root)))].sort((a, b) => b.length - a.length);
     const results: QuarantinedFile[] = [];
     for (const requested of [...new Set(filePaths)]) {
@@ -538,7 +551,7 @@ export async function quarantineCorruptFiles(roots: string[], filePaths: string[
         const relative = path.relative(root, source);
         const destination = await unusedDestination(path.join(quarantineRoot(root), relative));
         await fs.mkdir(path.dirname(destination), { recursive: true });
-        await moveAcrossDevices(source, destination);
+        if (!await moveOne(source, destination, onFailure)) continue;
         const manifest = await readQuarantineManifest(root);
         manifest.entries = manifest.entries.filter(entry => entry.quarantined !== toPortableRelative(path.relative(quarantineRoot(root), destination)));
         manifest.entries.push({
@@ -594,7 +607,7 @@ async function removeManifestEntries(root: string, quarantinePaths: Set<string>)
     await writeQuarantineManifest(root, manifest);
 }
 
-export async function restoreQuarantinedFiles(roots: string[], requestedPaths: string[]): Promise<RestoredQuarantineFile[]> {
+export async function restoreQuarantinedFiles(roots: string[], requestedPaths: string[], onFailure?: (failure: QuarantineFailure) => void): Promise<RestoredQuarantineFile[]> {
     const available = await listQuarantinedFiles(roots);
     const byPath = new Map(available.map(entry => [entry.quarantinePath, entry]));
     const restored: RestoredQuarantineFile[] = [];
@@ -604,7 +617,7 @@ export async function restoreQuarantinedFiles(roots: string[], requestedPaths: s
         if (!entry || !isWithin(quarantineRoot(entry.root), requested) || !isWithin(entry.root, entry.originalPath)) continue;
         const destination = await unusedDestination(entry.originalPath);
         await fs.mkdir(path.dirname(destination), { recursive: true });
-        await moveAcrossDevices(requested, destination);
+        if (!await moveOne(requested, destination, onFailure)) continue;
         if (!removedByRoot.has(entry.root)) removedByRoot.set(entry.root, new Set());
         removedByRoot.get(entry.root)!.add(requested);
         restored.push({ quarantinePath: requested, restoredPath: destination });

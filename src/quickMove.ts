@@ -12,6 +12,17 @@ export function moveFailure(name: string, destDir: string, reason?: string): str
     return `Couldn't move ${name} to ${folderLabel(destDir)}${reason ? ` — ${reason}` : ''}`;
 }
 
+/**
+ * The files a batch could not move, as a clause to end its report with:
+ * "2 couldn't be moved because it is locked (…)". The reason given is the
+ * first one; when they differ, it says so rather than implying one cause.
+ */
+export function notMovedClause(failed: { reason: string }[]): string {
+    if (failed.length === 0) return '';
+    const mixed = new Set(failed.map(f => f.reason)).size > 1;
+    return `${failed.length} couldn't be moved because ${failed[0].reason}${mixed ? ', among other reasons' : ''}`;
+}
+
 export interface MoveOutcome {
     moved: string[];
     failed: string[];

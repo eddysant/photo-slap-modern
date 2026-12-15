@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FiActivity, FiArchive, FiDownload, FiFolder, FiTool, FiX } from 'react-icons/fi';
+import { notMovedClause } from '../quickMove';
 import { QuarantineManager } from './QuarantineManager';
 
 interface LibraryHealthModalProps {
@@ -35,13 +36,16 @@ export function LibraryHealthModal({ isOpen, roots, onClose, onReport, onFilesMo
     const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
     useEffect(() => { if (!isOpen) setShowQuarantine(false); }, [isOpen]);
+    // A notice belongs to the panel being open, not to a scan. The scan that
+    // follows a repair used to clear it the moment it appeared, so what a
+    // quarantine had done was never on screen.
+    useEffect(() => { if (isOpen) setNotice(null); }, [isOpen]);
 
     useEffect(() => {
         if (!isOpen || roots.length === 0) return;
         let dropped = false;
         setReport(null);
         setError(null);
-        setNotice(null);
         setProgress(null);
         setActiveCategory('all');
         const stopListening = window.api.onHealthProgress(p => { if (!dropped) setProgress(p); });
@@ -82,11 +86,12 @@ export function LibraryHealthModal({ isOpen, roots, onClose, onReport, onFilesMo
             const changes = [
                 result.quarantined.length > 0 ? `${result.quarantined.length} file${result.quarantined.length === 1 ? '' : 's'} quarantined` : '',
                 result.removed.length > 0 ? `${result.removed.length} sidecar entr${result.removed.length === 1 ? 'y' : 'ies'} cleaned` : '',
+                notMovedClause(result.failed ?? []),
             ].filter(Boolean).join('; ');
-            setNotice(`${changes || 'No items changed'}. Running a fresh scan…`);
+            setNotice(`${changes || 'No items changed'}.`);
             setScanRevision(value => value + 1);
         } catch {
-            setNotice('The repair could not be completed. No remaining items were changed.');
+            setNotice('The repair could not be completed. Running a fresh scan shows what is left.');
         } finally {
             setIsRepairing(false);
         }
@@ -189,7 +194,7 @@ export function LibraryHealthModal({ isOpen, roots, onClose, onReport, onFilesMo
                                 type="checkbox"
                                 checked={deep}
                                 disabled={isRepairing}
-                                onChange={event => setDeep(event.target.checked)}
+                                onChange={event => { setNotice(null); setDeep(event.target.checked); }}
                             />
                             <span>
                                 <strong>Deep scan</strong>

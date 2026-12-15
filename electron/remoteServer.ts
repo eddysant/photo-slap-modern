@@ -49,7 +49,11 @@ export interface RemoteCallbacks {
     getLibrary: (offset: number, limit: number) => LibraryPage;
     /** Queue a slide by index. Returns false when the index is out of range. */
     queueSlide: (index: number) => boolean;
-    saveUpload: (name: string, data: Buffer) => Promise<{ ok: boolean; error?: string }>;
+    /**
+     * Stream one upload to disk. The name is checked before the body is
+     * read; the body is never held in memory whole.
+     */
+    saveUpload: (name: string, body: AsyncIterable<Buffer>, limit: number) => Promise<{ ok: boolean; error?: string; status?: number; bytes?: number }>;
 }
 
 const ALLOWED_ACTIONS = new Set(['next', 'prev', 'toggle-play', 'favorite']);
@@ -385,26 +389,30 @@ export async function startRemoteServer(callbacks: RemoteCallbacks): Promise<str
                 }
             } else if (req.method === 'POST' && url.pathname === '/api/upload') {
                 const name = url.searchParams.get('name') ?? '';
-                const data = await readBody(req, MAX_UPLOAD_BYTES);
-                if (!data || data.length === 0) {
-                    res.writeHead(413);
-                    res.end('File too large or empty');
-                    return;
-                }
-                const reservation = budget.tryReserve(data.length);
-                if (!reservation.ok) {
-                    res.writeHead(507);
-                    res.end(reservation.error);
-                    return;
-                }
-                const result = await callbacks.saveUpload(name, data);
-                if (!result.ok) budget.release(data.length); // rejected: don't spend the budget
+                // Refused before a byte is read where the request says
+                // enough: the declared size, then the session budget. The
+                // body is streamed to disk and the cap enforced as it
+                // arrives, so the declared size is a courtesy, not a trust.
+                const declared = Number(req.headers['content-length']);
+                const known = Number.isFinite(declared) && declared > 0;
+                const refuse = (status: number, message: string) => {
+                    res.writeHead(status, { Connection: 'close' });
+                    res.end(message);
+                    req.destroy();
+                };
+                if (known && declared > MAX_UPLOAD_BYTES) return refuse(413, 'File too large');
+                const held = known ? declared : MAX_UPLOAD_BYTES;
+                const reservation = budget.tryReserve(held);
+                if (!reservation.ok) return refuse(507, reservation.error);
+                const result = await callbacks.saveUpload(name, req, MAX_UPLOAD_BYTES);
+                // The reservation becomes what actually arrived, or nothing.
+                budget.release(held);
+                if (result.ok) budget.tryReserve(result.bytes ?? held);
                 if (result.ok) {
                     res.writeHead(200, { 'Content-Type': 'application/json' });
                     res.end('{"ok":true}');
                 } else {
-                    res.writeHead(400);
-                    res.end(result.error ?? 'Upload rejected');
+                    refuse(result.status ?? 400, result.error ?? 'Upload rejected');
                 }
             } else {
                 res.writeHead(404);

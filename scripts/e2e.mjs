@@ -1842,6 +1842,55 @@ try {
         ui !== null && /already been decoded/.test(ui.note) && ui.corrupt >= 1,
         ui?.note ?? viaUi);
 
+    /*
+     * Moving corrupt files aside, with one of them locked. A file that would
+     * not move used to throw out of the quarantine loop: the files before it
+     * were moved and never reported, the ones after it never tried, and the
+     * panel said nothing had changed. Locked is the likely cause on exFAT,
+     * where a camera's read-only attribute shows up as Finder's lock.
+     */
+    console.log('quarantine carries on past a locked file');
+    // Two files any scan calls corrupt, the first of them locked; and the
+    // panel re-scans by itself when they appear in the library.
+    const lockedCorrupt = path.join(deepFixture, 'a-garbage.jpg');
+    const garbage = path.join(deepFixture, 'b-garbage.jpg');
+    await fs.writeFile(lockedCorrupt, 'not a photo at all');
+    await fs.writeFile(garbage, 'not a photo either');
+    spawnSync('chflags', ['uchg', lockedCorrupt]);
+    try {
+        const quarantine = JSON.parse(await cdp.evaluate(`(async () => {
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const corrupt = () => [...document.querySelectorAll('.health-issue')]
+                .filter(row => row.querySelector('.health-badge')?.textContent.includes('Corrupt') && /garbage/.test(row.textContent)).length;
+            document.querySelector('.health-deep-toggle input')?.click(); // a fresh, shallow scan
+            for (let i = 0; i < 60 && corrupt() < 2; i++) await sleep(500);
+            const found = corrupt();
+            window.confirm = () => true;
+            const button = [...document.querySelectorAll('.health-actions button')].find(b => b.textContent.includes('Move corrupt aside'));
+            button?.click();
+            let notice = '';
+            for (let i = 0; i < 40 && !/quarantined|couldn't|could not/.test(notice); i++) {
+                await sleep(250);
+                notice = document.querySelector('.health-notice')?.textContent ?? '';
+            }
+            await sleep(2500); // and still there once the fresh scan has run
+            const later = document.querySelector('.health-notice')?.textContent ?? '';
+            return JSON.stringify({ found, notice, later, clicked: !!button });
+        })()`));
+        const quarantined = await fs.readdir(path.join(deepFixture, '.photo-slap-quarantine')).catch(() => []);
+        check('both corrupt files are listed, one of them locked', quarantine.found === 2 && quarantine.clicked, JSON.stringify(quarantine));
+        check('the unlocked one is moved aside even though the locked one is not',
+            quarantined.includes('b-garbage.jpg') && fsSync.existsSync(lockedCorrupt) && !fsSync.existsSync(garbage),
+            `quarantine holds ${JSON.stringify(quarantined)}; locked file still in place: ${fsSync.existsSync(lockedCorrupt)}`);
+        check('and the panel says one moved and why the other did not',
+            /1 file quarantined/.test(quarantine.notice) && /1 couldn't be moved because it is locked/.test(quarantine.notice), quarantine.notice);
+        check('and still says so after the scan that follows', quarantine.later === quarantine.notice, JSON.stringify(quarantine));
+    } catch (e) {
+        check('quarantine carries on past a locked file', false, e.message);
+    } finally {
+        spawnSync('chflags', ['nouchg', lockedCorrupt]);
+    }
+
     // ---------------------------------------------------------------
     // Sixth launch: a delete the Trash refuses. The fixture directory is
     // made read-only, so the file cannot be removed from it and

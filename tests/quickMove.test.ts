@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { folderLabel, moveFailure, moveReport } from '../src/quickMove';
+import { folderLabel, moveFailure, moveReport, notMovedClause } from '../src/quickMove';
 
 describe('folderLabel', () => {
     it('names the folder, not the path to it', () => {
@@ -61,5 +61,15 @@ describe('moveFailure', () => {
         expect(moveFailure('a.jpg', '/Volumes/Photos/Keep', 'it is locked (Get Info › Locked in Finder)'))
             .toBe("Couldn't move a.jpg to Keep — it is locked (Get Info › Locked in Finder)");
         expect(moveFailure('a.jpg', '/Volumes/Photos/Keep')).toBe("Couldn't move a.jpg to Keep");
+    });
+});
+
+describe('notMovedClause', () => {
+    it('gives the count and the first reason, and admits when the reasons differ', () => {
+        expect(notMovedClause([])).toBe('');
+        expect(notMovedClause([{ reason: 'it is locked (Get Info › Locked in Finder)' }]))
+            .toBe("1 couldn't be moved because it is locked (Get Info › Locked in Finder)");
+        expect(notMovedClause([{ reason: 'permission was denied' }, { reason: 'the drive is read-only' }]))
+            .toBe("2 couldn't be moved because permission was denied, among other reasons");
     });
 });

@@ -69,8 +69,13 @@ export const ALREADY_THERE = 'a file with that name already exists there';
 
 const exists = (io: MoveIo, p: string) => io.access(p).then(() => true, () => false);
 
-export async function moveFileInto(source: string, targetDir: string, io: MoveIo = realIo): Promise<MoveResult> {
-    const dest = path.join(targetDir, path.basename(source));
+/**
+ * Move `source` into `targetDir`, keeping its name unless `name` says
+ * otherwise (the quarantine keeps a library's folder structure and suffixes a
+ * name that is taken).
+ */
+export async function moveFileInto(source: string, targetDir: string, io: MoveIo = realIo, name = path.basename(source)): Promise<MoveResult> {
+    const dest = path.join(targetDir, name);
     if (await exists(io, dest)) return { ok: false, error: ALREADY_THERE, code: 'EEXIST' };
     try {
         await io.rename(source, dest);
@@ -133,7 +138,7 @@ export function moveFailureReason(code: string | undefined, locked: boolean): st
         case 'ENOSPC': return 'there is not enough space on that drive';
         case 'EROFS': return 'the drive is read-only';
         case 'EPERM':
-        case 'EACCES': return 'permission denied';
+        case 'EACCES': return 'permission was denied';
         case 'ENOENT': return 'it is no longer there';
         default: return code ? `the move failed (${code})` : 'the move failed';
     }

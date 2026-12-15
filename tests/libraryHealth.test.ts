@@ -69,6 +69,64 @@ describe('library health scan', () => {
         expect(await listQuarantinedFiles([root])).toEqual([]);
     });
 
+    /**
+     * A file that will not move used to throw out of the loop: the files
+     * before it had moved and were never reported, the files after it were
+     * never tried. A read-only folder stands in for the cause, because it
+     * refuses the move the same way on every platform CI runs on.
+     */
+    it('quarantines the rest when one file will not move, and says why', async () => {
+        const stuckDir = path.join(root, 'stuck');
+        await fs.mkdir(stuckDir);
+        const stuck = path.join(stuckDir, 'first.jpg');
+        await fs.writeFile(stuck, 'not an image either');
+        await fs.chmod(stuckDir, 0o555);
+        try {
+            const broken = path.join(root, 'broken.jpg');
+            const failed: { path: string; reason: string }[] = [];
+            const result = await quarantineCorruptFiles([root], [stuck, broken], f => failed.push(f));
+            expect(result.map(r => r.source)).toEqual([broken]);
+            expect(failed).toEqual([{ path: stuck, reason: 'permission was denied' }]);
+            await expect(fs.access(stuck)).resolves.toBeUndefined();
+            expect((await listQuarantinedFiles([root])).map(e => e.originalPath)).toEqual([broken]);
+        } finally {
+            await fs.chmod(stuckDir, 0o755);
+        }
+    });
+
+    it('restores the rest when one file will not go back, and keeps only its manifest entry', async () => {
+        const blocked = path.join(root, 'blocked');
+        await fs.mkdir(blocked);
+        const inBlocked = path.join(blocked, 'second.jpg');
+        await fs.writeFile(inBlocked, 'not an image either');
+        const broken = path.join(root, 'broken.jpg');
+        const moved = await quarantineCorruptFiles([root], [inBlocked, broken]);
+        expect(moved).toHaveLength(2);
+        await fs.chmod(blocked, 0o555); // its old folder no longer takes files
+        try {
+            const failed: { path: string; reason: string }[] = [];
+            const restored = await restoreQuarantinedFiles([root], moved.map(m => m.destination), f => failed.push(f));
+            expect(restored.map(r => r.restoredPath)).toEqual([broken]);
+            expect(failed).toEqual([{ path: moved[0].destination, reason: 'permission was denied' }]);
+            expect((await listQuarantinedFiles([root])).map(e => e.originalPath)).toEqual([inBlocked]);
+        } finally {
+            await fs.chmod(blocked, 0o755);
+        }
+    });
+
+    it.skipIf(process.platform !== 'darwin')('names a locked file as locked', async () => {
+        const { execFileSync } = await import('node:child_process');
+        const broken = path.join(root, 'broken.jpg');
+        execFileSync('chflags', ['uchg', broken]);
+        try {
+            const failed: { path: string; reason: string }[] = [];
+            expect(await quarantineCorruptFiles([root], [broken], f => failed.push(f))).toEqual([]);
+            expect(failed[0]?.reason).toBe('it is locked (Get Info › Locked in Finder)');
+        } finally {
+            execFileSync('chflags', ['nouchg', broken]);
+        }
+    });
+
     it('discovers quarantine files created before manifests were introduced', async () => {
         const legacy = path.join(root, '.photo-slap-quarantine', 'nested', 'old.jpg');
         await fs.mkdir(path.dirname(legacy), { recursive: true });

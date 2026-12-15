@@ -15,7 +15,7 @@ import { scanSpace } from './spaceReport'
 import { loadLibraryMeta, saveLibraryMeta, removeOrphanedLibraryMeta, LibraryMeta } from './libraryMeta'
 import {
   scanLibraryHealth, quarantineCorruptFiles, healthReportToCsv, LibraryHealthReport,
-  listQuarantinedFiles, restoreQuarantinedFiles, permanentlyDeleteQuarantinedFiles, quarantineEntriesToCsv,
+  listQuarantinedFiles, restoreQuarantinedFiles, type QuarantineFailure, permanentlyDeleteQuarantinedFiles, quarantineEntriesToCsv,
 } from './libraryHealth'
 import { createDeepVerifyCache, loadDeepVerifyCache, type DeepVerifyRecord } from './deepVerifyCache'
 import { startRemoteServer, stopRemoteServer, getRemoteUrl, RemoteStatus } from './remoteServer'
@@ -23,7 +23,7 @@ import {
   allowRoot, isAllowedPath, assertAllowedPath, assertAllowedPaths, filterAllowedPaths, mediaUrlToPath, ownerRootOf,
 } from './pathAccess'
 import { availabilityOf, folderState, type Availability } from './libraryAvailability'
-import { sanitizeUploadName, findFreeUploadPath } from './guestUpload'
+import { sanitizeUploadName, receiveUpload } from './guestUpload'
 import { createImageDeriver } from './imageDeriver'
 import { openStampedCacheFile, LIBRARY_SIZED_MAX_ENTRIES } from './stampedCache'
 import { lookupDates, DATE_CACHE_VERSION } from './dateTaken'
@@ -890,7 +890,7 @@ ipcMain.on('remote:library', (_event, files: typeof remoteLibrary) => {
 
 const fileExists = (p: string) => fs.access(p).then(() => true, () => false);
 
-async function saveGuestUpload(name: string, data: Buffer): Promise<{ ok: boolean; error?: string }> {
+async function saveGuestUpload(name: string, body: AsyncIterable<Buffer>, limit: number): Promise<{ ok: boolean; error?: string; status?: number; bytes?: number }> {
   const root = remoteStatus.root;
   if (!root || !isAllowedPath(root)) {
     return { ok: false, error: 'Open a folder in photo-slap first' };
@@ -902,10 +902,11 @@ async function saveGuestUpload(name: string, data: Buffer): Promise<{ ok: boolea
   const guestsDir = path.join(root, 'guests');
   await fs.mkdir(guestsDir, { recursive: true });
 
-  // never overwrite: suffix until the name is free
-  const dest = await findFreeUploadPath(guestsDir, sanitized.stem, sanitized.ext, fileExists);
-
-  await fs.writeFile(dest, data);
+  // Streamed to a hidden temp file and renamed to a free name once whole
+  // (guestUpload.ts): never overwrites, never in memory, never half-written.
+  const received = await receiveUpload(body, guestsDir, sanitized.stem, sanitized.ext, limit, fileExists);
+  if (!received.ok) return { ok: false, error: received.error, status: received.status };
+  const dest = received.dest;
   // Announced on its own channel below, so the watcher stays quiet about it.
   mediaWatcher.acknowledge(dest);
   win?.webContents.send('remote:uploaded', {
@@ -913,7 +914,7 @@ async function saveGuestUpload(name: string, data: Buffer): Promise<{ ok: boolea
     path: dest,
     type: sanitized.type,
   });
-  return { ok: true };
+  return { ok: true, bytes: received.bytes };
 }
 
 /** 512px derive for a path we own, or null when it has no still frame. */
@@ -1114,15 +1115,25 @@ ipcMain.handle('library:health', async (_event, roots: string[], options?: { dee
 ipcMain.handle('library:health:repair', async (_event, roots: string[], action: 'remove-orphans' | 'quarantine-corrupt', paths: string[] = []) => {
   const safeRoots = assertAllowedPaths(roots);
   if (action === 'remove-orphans') {
-    return { removed: await removeOrphanedLibraryMeta(safeRoots), quarantined: [] };
+    return { removed: await removeOrphanedLibraryMeta(safeRoots), quarantined: [], failed: [] };
   }
   if (action === 'quarantine-corrupt') {
-    const quarantined = await quarantineCorruptFiles(safeRoots, paths);
+    const failed: QuarantineFailure[] = [];
+    const quarantined = await quarantineCorruptFiles(safeRoots, paths, f => failed.push(f));
     const removed = quarantined.length > 0 ? await removeOrphanedLibraryMeta(safeRoots) : [];
-    return { removed, quarantined };
+    logQuarantineFailures('quarantine-failed', failed);
+    return { removed, quarantined, failed };
   }
   throw new Error('Unknown health repair action');
 });
+
+/** How many, and why — never which: the log carries no names. */
+function logQuarantineFailures(event: string, failed: QuarantineFailure[]) {
+  if (failed.length === 0) return;
+  const reasons: Record<string, number> = {};
+  for (const f of failed) reasons[f.reason] = (reasons[f.reason] ?? 0) + 1;
+  appLog.write(event, { count: failed.length, reasons });
+}
 
 ipcMain.handle('library:health:export', async (_event, report: LibraryHealthReport) => {
   if (!win) return null;
@@ -1141,7 +1152,10 @@ ipcMain.handle('quarantine:list', async (_event, roots: string[]) => {
 });
 
 ipcMain.handle('quarantine:restore', async (_event, roots: string[], paths: string[]) => {
-  return await restoreQuarantinedFiles(assertAllowedPaths(roots), paths);
+  const failed: QuarantineFailure[] = [];
+  const restored = await restoreQuarantinedFiles(assertAllowedPaths(roots), paths, f => failed.push(f));
+  logQuarantineFailures('quarantine-restore-failed', failed);
+  return { restored, failed };
 });
 
 ipcMain.handle('quarantine:delete', async (_event, roots: string[], paths: string[]) => {

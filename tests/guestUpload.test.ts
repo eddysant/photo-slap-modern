@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-import { findFreeUploadPath, sanitizeUploadName, UPLOAD_EXTENSIONS } from '../electron/guestUpload';
+import { findFreeUploadPath, receiveUpload, sanitizeUploadName, UPLOAD_EXTENSIONS } from '../electron/guestUpload';
 import { SUPPORTED_EXTENSIONS } from '../electron/fileScanner';
 
 describe('sanitizeUploadName', () => {
@@ -101,5 +103,49 @@ describe('findFreeUploadPath', () => {
         const taken = new Set([path.join(dir, 'pic.jpg'), path.join(dir, 'pic-1.jpg')]);
         const result = await findFreeUploadPath(dir, 'pic', '.jpg', async c => taken.has(c));
         expect(result).toBe(path.join(dir, 'pic-2.jpg'));
+    });
+});
+
+describe('receiveUpload', () => {
+    let dir: string;
+    beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-upload-')); });
+    afterEach(async () => { await fs.rm(dir, { recursive: true, force: true }); });
+
+    const exists = (p: string) => fs.access(p).then(() => true, () => false);
+    async function* chunks(parts: Buffer[], failAfter?: number) {
+        for (let i = 0; i < parts.length; i++) {
+            if (failAfter === i) throw new Error('ECONNRESET');
+            yield parts[i];
+        }
+    }
+    const part = (n: number, fill: number) => Buffer.alloc(n, fill);
+
+    it('writes the file as it arrives and publishes it under a free name', async () => {
+        await fs.writeFile(path.join(dir, 'party.jpg'), 'already here');
+        const result = await receiveUpload(chunks([part(1000, 1), part(500, 2)]), dir, 'party', '.jpg', 10_000, exists);
+        expect(result).toEqual({ ok: true, dest: path.join(dir, 'party-1.jpg'), bytes: 1500 });
+        expect((await fs.readFile(path.join(dir, 'party-1.jpg'))).length).toBe(1500);
+        expect(await fs.readFile(path.join(dir, 'party.jpg'), 'utf8')).toBe('already here');
+        expect((await fs.readdir(dir)).sort()).toEqual(['party-1.jpg', 'party.jpg']);
+    });
+
+    it('stops at the cap and leaves nothing behind', async () => {
+        let pulled = 0;
+        async function* endless() { for (; ;) { pulled++; yield part(1000, 3); } }
+        const result = await receiveUpload(endless(), dir, 'big', '.mp4', 2500, exists);
+        expect(result).toMatchObject({ ok: false, status: 413 });
+        expect(pulled).toBe(3); // stopped reading, not merely discarded
+        expect(await fs.readdir(dir)).toEqual([]);
+    });
+
+    it('never leaves a half-received file under a real name', async () => {
+        const result = await receiveUpload(chunks([part(1000, 4), part(1000, 5)], 1), dir, 'cut', '.jpg', 10_000, exists);
+        expect(result).toMatchObject({ ok: false, status: 500 });
+        expect(await fs.readdir(dir)).toEqual([]);
+    });
+
+    it('refuses an empty upload', async () => {
+        expect(await receiveUpload(chunks([]), dir, 'empty', '.jpg', 10_000, exists)).toMatchObject({ ok: false, status: 413 });
+        expect(await fs.readdir(dir)).toEqual([]);
     });
 });
