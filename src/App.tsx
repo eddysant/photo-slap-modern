@@ -38,7 +38,7 @@ import {
   type ConcreteTransitionStyle, type TransitionStyle, type TransitionSpeed,
 } from './transitions'
 import { getFileUrl, getDisplayUrl } from './utils'
-import { folderLabel, moveReport } from './quickMove'
+import { folderLabel, moveFailure, moveReport } from './quickMove'
 import { canUndoMove, undoMoves, undoMoveReport, type HeldMove } from './moveUndo'
 import { cullingActionForKey } from './culling'
 import { isUndoChord } from './shortcuts'
@@ -728,7 +728,7 @@ function App() {
       handleFilesMoved(moves);
       announceMove(`Moved to ${folderLabel(destDir)}`, moves, [file], destDir);
     } else {
-      showToast(result.error ?? 'Move failed');
+      showToast(moveFailure(file.name, destDir, result.error));
     }
   }, [files, currentIndex, quickMoveFolders, showToast, handleFilesMoved, announceMove]);
 

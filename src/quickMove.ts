@@ -4,6 +4,14 @@ export function folderLabel(destDir: string): string {
     return parts.length > 0 ? parts[parts.length - 1] : destDir;
 }
 
+/**
+ * One file that would not move, with the reason main gave. The reason used to
+ * be shown on its own — the OS's message, with both full paths in it.
+ */
+export function moveFailure(name: string, destDir: string, reason?: string): string {
+    return `Couldn't move ${name} to ${folderLabel(destDir)}${reason ? ` — ${reason}` : ''}`;
+}
+
 export interface MoveOutcome {
     moved: string[];
     failed: string[];

@@ -12,6 +12,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -300,11 +301,17 @@ await fs.mkdir(path.dirname(cfg), { recursive: true });
  */
 const quickMoveDir = path.join(fixture, 'Keep');
 await fs.mkdir(quickMoveDir, { recursive: true });
+/**
+ * And one on another drive. The fixture lives on a disk image, so a folder
+ * on the startup disk is a real cross-drive move: a copy, not a rename.
+ */
+const offDriveDir = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-e2e-offdrive-'));
+process.on('exit', () => { try { fsSync.rmSync(offDriveDir, { recursive: true, force: true }); } catch { /* best effort */ } });
 await fs.writeFile(cfg, JSON.stringify({
     shortcutsHintSeen: true, // the first-run hint has its own check, in the last launch
     transitionStyle: 'star', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
     isKenBurns: false, isExifEnabled: false, isSmart: false, slideDuration: 3000,
-    quickMoveFolders: [quickMoveDir, null, null],
+    quickMoveFolders: [quickMoveDir, offDriveDir, null],
     // Stated rather than left to the default. The remote check *toggles* the
     // checkbox, so it only passes from off — seeded on, the click would stop
     // the server and the check would sit waiting for a URL that never comes.
@@ -1252,6 +1259,63 @@ try {
             `favorites=${JSON.stringify(sidecar.favorites)} home=${home[0]}`);
     } catch (e) {
         check('⌘Z puts the file back where it was, under its old name', false, e.message);
+    }
+
+    /*
+     * Across drives a move is a copy, and it used to be a bare copyFile and
+     * unlink: the copy was dated the moment it was made, and a locked file
+     * (on exFAT, the Windows read-only attribute) copied, refused the unlink,
+     * and was left in both places with an error carrying two full paths.
+     */
+    console.log('a quick-move to another drive keeps the date and never leaves two copies');
+    try {
+        const onScreen = async () => {
+            const title = await cdp.evaluate(`document.querySelector('.title-bar')?.textContent ?? ''`);
+            const all = (await fs.readdir(fixture, { recursive: true })).filter(f => !f.startsWith('Keep') && !path.basename(f).startsWith('.'));
+            const rel = all.filter(f => title.includes(path.basename(f))).sort((x, y) => y.length - x.length)[0];
+            return rel ? path.join(fixture, rel) : null;
+        };
+        // Waits for a toast that was not already up: the previous check ends
+        // on one ("Moved back from Keep"), and reading that as this press's
+        // answer would race the move it is meant to report.
+        const press = (key, extra = '') => cdp.evaluate(`(async () => {
+            const before = document.querySelector('.toast')?.textContent ?? '';
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}${extra}, bubbles: true }));
+            let toast = '';
+            for (let i = 0; i < 50; i++) {
+                await new Promise(r => setTimeout(r, 100));
+                toast = document.querySelector('.toast')?.textContent ?? '';
+                if (toast !== before && /Moved|move/.test(toast)) break;
+            }
+            return toast;
+        })()`);
+        const src = await onScreen();
+        if (!src) throw new Error('could not tell which file is on screen');
+        const when = new Date('2019-06-07T08:09:10Z');
+        await fs.utimes(src, when, when);
+        const moveToast = await press('2');
+        const landed = path.join(offDriveDir, path.basename(src));
+        const arrived = await fs.stat(landed).catch(() => null);
+        check('a cross-drive quick-move moves the file', arrived !== null && !fsSync.existsSync(src), `${moveToast} — landed: ${arrived !== null}, source still there: ${fsSync.existsSync(src)}`);
+        check('and keeps its modified date', arrived !== null && Math.floor(arrived.mtimeMs / 1000) === when.getTime() / 1000,
+            `mtime ${arrived?.mtime.toISOString()} against ${when.toISOString()}`);
+        const undoToast = await press('z', ', metaKey: true');
+        await new Promise(r => setTimeout(r, 500));
+        const back = await fs.stat(src).catch(() => null);
+        check('and keeps it on the way back', back !== null && !fsSync.existsSync(landed) && Math.floor(back.mtimeMs / 1000) === when.getTime() / 1000,
+            `${undoToast} — back: ${back?.mtime.toISOString() ?? 'no'}, still off-drive: ${fsSync.existsSync(landed)}`);
+
+        await new Promise(r => setTimeout(r, 1500));
+        const locked = await onScreen();
+        if (!locked) throw new Error('could not tell which file is on screen');
+        spawnSync('chflags', ['uchg', locked]);
+        const lockedToast = await press('2');
+        spawnSync('chflags', ['nouchg', locked]);
+        const strays = await fs.readdir(offDriveDir);
+        check('a locked file is not copied and left behind', strays.length === 0 && fsSync.existsSync(locked), `the other drive holds ${JSON.stringify(strays)}`);
+        check('and the toast says it is locked, without a path', /locked/.test(lockedToast) && !lockedToast.includes(fixture), lockedToast);
+    } catch (e) {
+        check('a cross-drive quick-move keeps the date and never leaves two copies', false, e.message);
     }
 
     // ---------- playback resilience, undo, help ----------

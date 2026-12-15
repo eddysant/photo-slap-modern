@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -387,5 +387,55 @@ describe('remembering where the sidecars are', () => {
             expect(data.favorites).toEqual(['a.jpg']);
             expect(data.tagNames).toEqual(['beach']);
         }
+    });
+});
+
+describe('a sidecar is never left half-written, or written over when unreadable', () => {
+    let root: string;
+    beforeEach(async () => {
+        root = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-atomic-'));
+        invalidateSidecarDirs();
+    });
+    afterEach(async () => {
+        vi.restoreAllMocks();
+        await fs.rm(root, { recursive: true, force: true });
+    });
+
+    const many = (n: number) => Array.from({ length: n }, (_, i) => path.join(root, `p${i}.jpg`));
+    const meta = (favorites: string[]) => ({ favorites, tags: {}, tagNames: [], ratings: {}, culling: {} });
+
+    it('keeps the previous sidecar whole when a save is cut off part-way', async () => {
+        await saveLibraryMeta([root], meta(many(500)));
+        // The write gets half its bytes out and then the process, the power
+        // or the drive goes — modelled as a write that stops and throws.
+        const real = fs.writeFile;
+        vi.spyOn(fs, 'writeFile').mockImplementation((async (file: Parameters<typeof fs.writeFile>[0], data: Parameters<typeof fs.writeFile>[1]) => {
+            const bytes = Buffer.from(data as Buffer);
+            await real(file, bytes.subarray(0, bytes.length >> 1));
+            throw Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO' });
+        }) as typeof fs.writeFile);
+        await expect(saveLibraryMeta([root], meta(many(3)))).rejects.toThrow(/EIO/);
+        vi.restoreAllMocks();
+
+        invalidateSidecarDirs();
+        const loaded = await loadLibraryMeta([root]);
+        expect(loaded.favorites).toHaveLength(500);
+        expect((await fs.readdir(root)).filter(n => n !== SIDECAR_NAME)).toEqual([]); // no temp file left
+    });
+
+    it('moves an unreadable sidecar aside rather than saving over it', async () => {
+        const broken = '{"version":1,"favorites":["a.jpg","b.jpg"'; // truncated
+        await fs.writeFile(path.join(root, SIDECAR_NAME), broken);
+        const loaded = await loadLibraryMeta([root]);
+        expect(loaded.favorites).toEqual([]);
+
+        await saveLibraryMeta([root], meta([path.join(root, 'c.jpg')]));
+        // Once: the sidecar written in its place is a good one, and the next
+        // save — with no load between to re-read it — must leave it be.
+        await saveLibraryMeta([root], meta([path.join(root, 'd.jpg')]));
+        const aside = (await fs.readdir(root)).filter(n => n.startsWith(`${SIDECAR_NAME}.unreadable-`));
+        expect(aside).toHaveLength(1);
+        expect(await fs.readFile(path.join(root, aside[0]), 'utf8')).toBe(broken);
+        expect((await loadLibraryMeta([root])).favorites).toEqual([path.join(root, 'd.jpg')]);
     });
 });

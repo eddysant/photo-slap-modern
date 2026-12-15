@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import glob from 'fast-glob';
 import { isWithin } from './pathAccess';
+import { writeCacheEntry as writeAtomically } from './imageCache';
 
 /**
  * Favorites and tags live WITH the photo library, not in app storage:
@@ -154,13 +155,39 @@ export function invalidateSidecarDirs(roots?: string[]): void {
     for (const root of roots) sidecarDirsByRoot.delete(path.resolve(root));
 }
 
+/**
+ * Sidecars that are there but would not parse, by directory. Loading skips
+ * one, so the app carries on without its entries — and the next save would
+ * then have written the app's state over it, destroying whatever could still
+ * have been recovered from it by hand. It is moved aside instead
+ * (`setAside`), once, and the save goes ahead.
+ */
+const unreadableSidecars = new Set<string>();
+
 async function readSidecar(file: string): Promise<Sidecar | null> {
+    let text: string;
     try {
-        const data = JSON.parse(await fs.readFile(file, 'utf8')) as SidecarData;
-        return { dir: path.dirname(file), data };
+        text = await fs.readFile(file, 'utf8');
     } catch {
-        return null; // missing or malformed — ignore
+        return null; // gone, or the drive is — nothing to protect
     }
+    const dir = path.dirname(file);
+    try {
+        const data = JSON.parse(text) as SidecarData;
+        if (!data || typeof data !== 'object') throw new Error('not a sidecar');
+        unreadableSidecars.delete(dir);
+        return { dir, data };
+    } catch {
+        unreadableSidecars.add(dir);
+        return null;
+    }
+}
+
+/** An unreadable sidecar, renamed out of the way of the next save. Hidden, like the sidecar. */
+async function setAside(dir: string): Promise<void> {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    await fs.rename(path.join(dir, SIDECAR_NAME), path.join(dir, `${SIDECAR_NAME}.unreadable-${stamp}-${Math.random().toString(16).slice(2, 8)}`)).catch(() => { });
+    unreadableSidecars.delete(dir);
 }
 
 export async function loadLibraryMeta(roots: string[]): Promise<LibraryMeta> {
@@ -248,7 +275,13 @@ export async function saveLibraryMeta(roots: string[], meta: LibraryMeta): Promi
                 ratings: bucket?.ratings ?? {},
                 culling: bucket?.culling ?? {},
             };
-            await fs.writeFile(path.join(dir, SIDECAR_NAME), JSON.stringify(data, null, 2));
+            if (unreadableSidecars.has(dir)) await setAside(dir);
+            // Written to a temporary name and renamed into place. Written in
+            // place, a quit, a power cut or a drive pulled mid-write left a
+            // truncated file, which the next load reads as no sidecar at all
+            // — and the next heart press then saved that emptiness over
+            // every favorite, tag, rating and decision the folder had.
+            await writeAtomically(path.join(dir, SIDECAR_NAME), Buffer.from(JSON.stringify(data, null, 2)));
             // A sidecar this save created is one the next save must know
             // about, or the entries in it would migrate to a shallower file.
             rememberSidecarDir(dir);

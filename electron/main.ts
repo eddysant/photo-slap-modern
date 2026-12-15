@@ -33,6 +33,7 @@ import { inspectHeifStructure } from './heifStructure'
 import { createAppLog } from './appLog'
 import { diagnoseTrashFailure, redactMessage } from './trashDiagnosis'
 import { checkTrashable, unlockFile } from './trashCheck'
+import { moveFileInto } from './moveFile'
 import ExifReader from 'exifreader';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -848,33 +849,22 @@ ipcMain.handle('file:move', async (_event, filePath: string, destDir: string) =>
     // The destination is user-chosen in Settings rather than opened as a
     // library root, so it is allowlisted here on first use.
     const target = allowRoot(destDir);
-    const dest = path.join(target, path.basename(source));
-    try {
-      await fs.access(dest);
-      return { ok: false, error: 'A file with that name already exists there' };
-    } catch {
-      // destination free
-    }
-    try {
-      await fs.rename(source, dest);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'EXDEV') {
-        // cross-volume move
-        await fs.copyFile(source, dest);
-        await fs.unlink(source);
-      } else {
-        throw e;
-      }
+    // Across drives this is a copy, and moveFile.ts keeps it from leaving
+    // the file in two places or dated today.
+    const result = await moveFileInto(source, target);
+    if (!result.ok) {
+      appLog.write('move-failed', { code: result.code, crossVolume: result.crossVolume ?? false, ext: path.extname(source).toLowerCase() });
+      return { ok: false, error: result.error };
     }
     // The user filed this photo away; if the target sits inside the library
     // the watcher must not hand it straight back as new media.
-    mediaWatcher.acknowledge(dest);
+    mediaWatcher.acknowledge(result.dest!);
     // The renderer needs the new path to carry the file's favorite, tags,
     // rating and culling decision across with it.
-    return { ok: true, dest };
+    return { ok: true, dest: result.dest };
   } catch (e) {
     console.error('Failed to move file', e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: 'the move failed' };
   }
 });
 

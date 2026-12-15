@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { folderLabel, moveReport } from '../src/quickMove';
+import { folderLabel, moveFailure, moveReport } from '../src/quickMove';
 
 describe('folderLabel', () => {
     it('names the folder, not the path to it', () => {
@@ -53,5 +53,13 @@ describe('moveReport', () => {
             .toBe('Couldn\'t move that file to Keep');
         expect(moveReport({ moved: [], failed: ['/a.jpg', '/b.jpg'] }, dest))
             .toBe('Couldn\'t move 2 files to Keep');
+    });
+});
+
+describe('moveFailure', () => {
+    it('names the file and the folder, then the reason main gave', () => {
+        expect(moveFailure('a.jpg', '/Volumes/Photos/Keep', 'it is locked (Get Info › Locked in Finder)'))
+            .toBe("Couldn't move a.jpg to Keep — it is locked (Get Info › Locked in Finder)");
+        expect(moveFailure('a.jpg', '/Volumes/Photos/Keep')).toBe("Couldn't move a.jpg to Keep");
     });
 });

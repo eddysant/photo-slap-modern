@@ -2112,22 +2112,28 @@
   color: #00aaff;
 }
 
-/* Slide timer bar */
+/* Slide timer bar.
+   Grown with a transform, not its width: a width animation is a layout and
+   a repaint on the main thread every frame for as long as the show runs,
+   while scaleX is composited on its own. Measured in the packaged app (see
+   CLAUDE.md, Slide timer bar). */
 .slide-timer {
   position: absolute;
   bottom: 0;
   left: 0;
   height: 3px;
-  width: 0;
+  width: 100%;
   background: #00aaff;
   z-index: 60;
+  transform-origin: left;
+  transform: scaleX(0);
   animation: slide-timer-progress linear forwards;
   pointer-events: none;
 }
 
 @keyframes slide-timer-progress {
-  from { width: 0; }
-  to { width: 100%; }
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
 }
 
 /* Favorite heart on the current slide */
