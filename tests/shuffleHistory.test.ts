@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+    createProgressTracker,
     getShuffleProgress, hasSeenEverything, makeShuffleHistoryKey, newShuffleSeed,
     orderForNoRepeatShuffle, recordViewed, reconcileShuffleOrder, retainShuffleOrder,
 } from '../src/shuffleHistory';
@@ -359,6 +360,75 @@ describe('a shuffle depends on which files there are, not the order they arrive 
         for (const input of [reversed, interleaved]) {
             expect(orderForNoRepeatShuffle(input, viewed, SEED).items.map(f => f.path)).toEqual(fresh);
             expect(reconcileShuffleOrder(input, running, SEED).map(f => f.path)).toEqual(midCycle);
+        }
+    });
+});
+
+describe('createProgressTracker', () => {
+    /**
+     * It exists to give the same answers as `getShuffleProgress` and
+     * `hasSeenEverything` without building a set of the library per slide,
+     * so the test is that it does, through everything that can happen to a
+     * cycle: slides recorded, the list re-derived, another library, the
+     * viewed list replaced outright, a slide seen twice.
+     */
+    it('agrees with counting from scratch, whatever happens to the cycle', () => {
+        let seed = 7;
+        const random = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 2 ** 32; };
+        const all = Array.from({ length: 30 }, (_, i) => ({ path: `/lib/${i}.jpg` }));
+        for (let run = 0; run < 200; run++) {
+            const tracker = createProgressTracker();
+            let items = all.slice(0, 20);
+            let key = 'a';
+            let history: Record<string, string[]> = {};
+            for (let step = 0; step < 60; step++) {
+                const roll = random();
+                if (roll < 0.7) {
+                    const pool = random() < 0.9 && items.length > 0 ? items : all;
+                    const path = pool[Math.floor(random() * pool.length)].path;
+                    const before = history[key] ?? [];
+                    history = recordViewed(history, key, path);
+                    const progress = tracker.record(items, key, before, history[key] ?? [], path);
+                    expect(progress).toEqual(getShuffleProgress(items, history[key] ?? []));
+                } else if (roll < 0.8) {
+                    items = all.filter(() => random() < 0.7);
+                } else if (roll < 0.88) {
+                    key = key === 'a' ? 'b' : 'a';
+                } else if (roll < 0.95) {
+                    history = { ...history, [key]: (history[key] ?? []).filter(() => random() < 0.5) };
+                } else {
+                    items = [...items]; // same files, new array: a re-derive that changed nothing
+                }
+                if (random() < 0.3) {
+                    expect(tracker.seenEverything(items, key, history[key] ?? [])).toBe(hasSeenEverything(items, history[key] ?? []));
+                }
+            }
+        }
+    });
+
+    /** A list it did not see grow — a new cycle, a history pruned — is counted afresh. */
+    it('counts again when the viewed list was replaced rather than grown', () => {
+        const tracker = createProgressTracker();
+        const items = [{ path: '/a' }, { path: '/b' }];
+        tracker.record(items, 'k', [], ['/a'], '/a');
+        tracker.record(items, 'k', ['/a'], ['/a', '/b'], '/b');
+        expect(tracker.record(items, 'k', [], ['/a'], '/a')).toEqual({ viewed: 1, total: 2 });
+        const seenBoth = ['/a', '/b'];
+        tracker.record(items, 'k', ['/a'], seenBoth, '/b');
+        expect(tracker.seenEverything(items, 'k', seenBoth)).toBe(true);
+        expect(tracker.seenEverything(items, 'k', ['/a'])).toBe(false);
+    });
+
+    it('says a cycle is over only when it is', () => {
+        const tracker = createProgressTracker();
+        const items = [{ path: '/a' }, { path: '/b' }];
+        expect(tracker.seenEverything([], 'k', [])).toBe(false);
+        let history: Record<string, string[]> = {};
+        for (const path of ['/a', '/a', '/b']) {
+            const before = history.k ?? [];
+            history = recordViewed(history, 'k', path);
+            tracker.record(items, 'k', before, history.k, path);
+            expect(tracker.seenEverything(items, 'k', history.k)).toBe(path === '/b');
         }
     });
 });

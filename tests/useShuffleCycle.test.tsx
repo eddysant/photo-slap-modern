@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HISTORY_WRITE_DEBOUNCE_MS, useShuffleCycle } from '../src/hooks/useShuffleCycle';
+import { HISTORY_WRITE_DELAY_MS, useShuffleCycle } from '../src/hooks/useShuffleCycle';
 
 const KEY = '/lib::both';
 const file = (name: string) => ({ path: `/lib/${name}` });
@@ -168,9 +168,29 @@ describe('writing to disk', () => {
             result.current.recordView(KEY, '/lib/c.jpg', library);
         });
         expect(historyWrites()).toHaveLength(0);
-        act(() => { vi.advanceTimersByTime(HISTORY_WRITE_DEBOUNCE_MS); });
+        act(() => { vi.advanceTimersByTime(HISTORY_WRITE_DELAY_MS); });
         expect(historyWrites()).toHaveLength(1);
         expect((historyWrites()[0].value as Record<string, string[]>)[KEY]).toHaveLength(3);
+    });
+
+    /**
+     * The write used to be a debounce, pushed back by every slide. A slide
+     * every 3s against a 5s debounce never let it land: the history was
+     * written on a clean quit and at no other time, so a frame that lost
+     * power showed its cycle again from the start.
+     */
+    it('lands while the show is running, not only when it stops', async () => {
+        const { result } = await mount();
+        vi.useFakeTimers();
+        const many = Array.from({ length: 100 }, (_, i) => file(`${i}.jpg`));
+        for (let i = 0; i < 40; i++) {
+            act(() => { result.current.recordView(KEY, many[i].path, many); });
+            act(() => { vi.advanceTimersByTime(3000); });
+        }
+        expect(historyWrites().length).toBeGreaterThanOrEqual(1);
+        expect(historyWrites().length).toBeLessThanOrEqual(2);
+        const last = historyWrites()[historyWrites().length - 1].value as Record<string, string[]>;
+        expect(last[KEY].length).toBeGreaterThanOrEqual(20);
     });
 
     it('reports the newest state from memory before the write lands', async () => {

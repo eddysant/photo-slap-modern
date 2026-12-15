@@ -147,6 +147,60 @@ export function recordViewed(history: ShuffleHistory, key: string, path: string)
     return { ...history, [key]: [...current, path] };
 }
 
+/**
+ * Progress through a cycle, kept up to date one slide at a time.
+ *
+ * `getShuffleProgress` and `hasSeenEverything` build a set of the whole
+ * library every time they are asked, and they are asked on every slide —
+ * once to update the counter and once to decide whether the cycle is over —
+ * at the very moment a transition starts. Measured at 50,000 photos, about
+ * 9ms of the renderer per slide, against a 16ms frame. The answer only
+ * changes by one when one slide is recorded, so this remembers the library it
+ * last counted against and adds one; anything else — a different list, a
+ * different library, a viewed list it did not see grow — is counted again in
+ * full, which is the same answer the two functions above give.
+ */
+export function createProgressTracker() {
+    let items: readonly { path: string }[] | null = null;
+    let key: string | null = null;
+    let viewedRef: string[] | null = null;
+    let eligible = new Set<string>();
+    let seen = new Set<string>();
+
+    const recount = (nextItems: readonly { path: string }[], nextKey: string, viewed: string[]) => {
+        if (nextItems !== items) eligible = new Set(nextItems.map(item => item.path));
+        items = nextItems;
+        key = nextKey;
+        seen = new Set(viewed.filter(path => eligible.has(path)));
+        viewedRef = viewed;
+    };
+
+    const current = (nextItems: readonly { path: string }[], nextKey: string, viewed: string[]) => {
+        if (nextItems !== items || nextKey !== key || viewed !== viewedRef) recount(nextItems, nextKey, viewed);
+    };
+
+    return {
+        /**
+         * `before` is the viewed list as it was, `after` the list with `path`
+         * recorded. When `before` is the list last counted, `after` only adds
+         * `path`, and the count moves by at most one.
+         */
+        record(nextItems: readonly { path: string }[], nextKey: string, before: string[], after: string[], path: string) {
+            if (nextItems === items && nextKey === key && before === viewedRef) {
+                if (after !== before && eligible.has(path)) seen.add(path);
+                viewedRef = after;
+            } else {
+                recount(nextItems, nextKey, after);
+            }
+            return { viewed: seen.size, total: eligible.size };
+        },
+        seenEverything(nextItems: readonly { path: string }[], nextKey: string, viewed: string[]) {
+            current(nextItems, nextKey, viewed);
+            return eligible.size > 0 && seen.size >= eligible.size;
+        },
+    };
+}
+
 export function getShuffleProgress<T extends { path: string }>(items: T[], viewedPaths: string[]): { viewed: number; total: number } {
     const eligible = new Set(items.map(item => item.path));
     const viewed = new Set(viewedPaths.filter(path => eligible.has(path)));

@@ -22,6 +22,7 @@ const CACHE_LIMIT = 8;
  */
 export function useImagePreloader(files: MediaFile[], currentIndex: number, maxDim?: number) {
     const cache = useRef(new Map<string, HTMLImageElement>());
+    const decoded = useRef(new WeakSet<HTMLImageElement>());
 
     useEffect(() => {
         if (files.length === 0) return;
@@ -31,22 +32,27 @@ export function useImagePreloader(files: MediaFile[], currentIndex: number, maxD
             if (file.type !== 'image') continue;
 
             const url = getDisplayUrl(file.path, maxDim);
-            if (cache.current.has(url)) {
+            let img = cache.current.get(url);
+            if (img) {
                 // Refresh recency so the window we are moving through survives
-                const img = cache.current.get(url)!;
                 cache.current.delete(url);
-                cache.current.set(url, img);
-                continue;
+            } else {
+                img = new Image();
+                img.src = url;
             }
+            cache.current.set(url, img);
 
-            const img = new Image();
-            img.src = url;
             // decode() warms the pixel cache so the incoming slide paints on
             // the first transition frame instead of decoding mid-wipe. Only
             // the slides close enough to be transitioned to are worth the
-            // bitmap; beyond that the fetch alone is the win.
-            if (i <= DECODE_COUNT) img.decode().catch(() => { });
-            cache.current.set(url, img);
+            // bitmap; beyond that the fetch alone is the win. Asked as a slide
+            // comes within reach, not only when it is first fetched: in a show
+            // moving forward every slide is first fetched six ahead, and
+            // deciding on entry alone meant none was ever decoded early.
+            if (i <= DECODE_COUNT && !decoded.current.has(img)) {
+                decoded.current.add(img);
+                img.decode().catch(() => { });
+            }
         }
 
         while (cache.current.size > CACHE_LIMIT) {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createDelayedWrite, type DelayedWrite } from '../delayedWrite';
 import {
-    getShuffleProgress,
+    createProgressTracker,
     newShuffleSeed,
     orderForNoRepeatShuffle,
     recordViewed,
@@ -16,9 +17,10 @@ import {
  *
  * - **Viewed paths** persist in app storage, not the library sidecar, so the
  *   show does not repeat itself after a restart without writing to anyone's
- *   photo folders. Written on a debounce — every slide appends one path, and
- *   saving on each meant serialising a library-sized list every few seconds
- *   for data only read at startup.
+ *   photo folders. Written at most once a minute (`createDelayedWrite`) —
+ *   every slide appends one path, and the settings file it lives in is
+ *   rewritten whole on every write. A minute is the most a power cut can
+ *   cost: twenty slides shown again out of the library.
  * - **Seeds** persist beside them rather than inside them, so an older saved
  *   history (a bare array of paths) still loads and a library without a seed
  *   simply gets one.
@@ -28,7 +30,7 @@ import {
  * Everything is keyed by library — sorted roots plus the media filter — so
  * opening a different folder set does not disturb this one's cycle.
  */
-export const HISTORY_WRITE_DEBOUNCE_MS = 5000;
+export const HISTORY_WRITE_DELAY_MS = 60_000;
 
 export interface ShuffleProgress {
     viewed: number;
@@ -39,6 +41,7 @@ export function useShuffleCycle() {
     const historyRef = useRef<ShuffleHistory>({});
     const seedsRef = useRef<ShuffleSeeds>({});
     const orderRef = useRef<Record<string, string[]>>({});
+    const [tracker] = useState(createProgressTracker);
 
     const [ready, setReady] = useState(false);
     const [progress, setProgressState] = useState<ShuffleProgress>({ viewed: 0, total: 0 });
@@ -74,23 +77,17 @@ export function useShuffleCycle() {
             .finally(() => setReady(true));
     }, []);
 
-    const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-    const flush = useCallback(() => {
-        if (!writeTimer.current) return;
-        clearTimeout(writeTimer.current);
-        writeTimer.current = null;
-        window.api.setStore('shuffleHistory', historyRef.current);
-    }, []);
+    const writerRef = useRef<DelayedWrite | null>(null);
+    const writer = useCallback(() => (writerRef.current ??= createDelayedWrite(
+        () => window.api.setStore('shuffleHistory', historyRef.current),
+        HISTORY_WRITE_DELAY_MS,
+    )), []);
+    const flush = useCallback(() => writer().flush(), [writer]);
 
     const persist = useCallback((history: ShuffleHistory) => {
         historyRef.current = history;
-        if (writeTimer.current) clearTimeout(writeTimer.current);
-        writeTimer.current = setTimeout(() => {
-            writeTimer.current = null;
-            window.api.setStore('shuffleHistory', historyRef.current);
-        }, HISTORY_WRITE_DEBOUNCE_MS);
-    }, []);
+        writer().request();
+    }, [writer]);
 
     // Don't lose the tail of a session on quit or reload
     useEffect(() => {
@@ -139,10 +136,15 @@ export function useShuffleCycle() {
     const recordView = useCallback(<T extends { path: string }>(
         key: string, path: string, items: T[],
     ) => {
+        const before = historyRef.current[key] ?? [];
         const next = recordViewed(historyRef.current, key, path);
         if (next !== historyRef.current) persist(next);
-        setProgress(getShuffleProgress(items, next[key] ?? []));
-    }, [persist, setProgress]);
+        setProgress(tracker.record(items, key, before, next[key] ?? [], path));
+    }, [persist, setProgress, tracker]);
+
+    /** Has every file in `items` been seen this cycle? */
+    const seenEverything = useCallback(<T extends { path: string }>(key: string, items: T[]) =>
+        tracker.seenEverything(items, key, historyRef.current[key] ?? []), [tracker]);
 
     /** Forget what has been seen, without touching the order. */
     const clearViewed = useCallback((key: string, total: number) => {
@@ -178,10 +180,11 @@ export function useShuffleCycle() {
         seedFor,
         setViewed,
         recordView,
+        seenEverything,
         clearViewed,
         startNewCycle,
     }), [
         ready, progress, setProgress, viewedIn, orderIn, rememberOrder, forgetOrder,
-        seedFor, setViewed, recordView, clearViewed, startNewCycle,
+        seedFor, setViewed, recordView, seenEverything, clearViewed, startNewCycle,
     ]);
 }

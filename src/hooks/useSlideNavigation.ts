@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { hasSeenEverything } from '../shuffleHistory';
 
 /** 1 = forward, -1 = backward. Directional transitions mirror on -1. */
 export type NavDirection = 1 | -1;
@@ -35,7 +34,7 @@ interface NavigationOptions {
     /** The shuffle history/seed key for the open roots and media filter. */
     shuffleKey: string | null;
     shuffle: {
-        viewedIn: (key: string) => string[];
+        seenEverything: (key: string, items: MediaFile[]) => boolean;
         startNewCycle: (key: string, items: MediaFile[]) => MediaFile[];
         clearViewed: (key: string, total: number) => void;
         forgetOrder: () => void;
@@ -112,7 +111,7 @@ export function useSlideNavigation({
         // landed on the last slide, and the next press then reshuffled the
         // whole library.
         if (isShuffle && shuffleKey) {
-            if (hasSeenEverything(files, shuffle.viewedIn(shuffleKey))) {
+            if (shuffle.seenEverything(shuffleKey, files)) {
                 replaceFiles(shuffle.startNewCycle(shuffleKey, files));
                 goTo(0);
                 return;

@@ -32,6 +32,7 @@ import { useSlideshowPlayback } from './hooks/useSlideshowPlayback'
 import { useLibraryOutage } from './hooks/useLibraryOutage'
 import { folderWaitMessage, useFolderWait } from './hooks/useFolderWait'
 import { usePersistedState } from './hooks/usePersistedState'
+import { useResumePositions } from './hooks/useResumePositions'
 import { clampIndex } from './playlist'
 import {
   slideTransitions, presenceModeFor, resolveTransition, scaleSlideTransition,
@@ -111,11 +112,11 @@ function App() {
   // changes with every slide. An effect or callback naming `shuffle` re-runs
   // on every slide, and an effect that also reports progress re-runs forever.
   const {
-    ready: shuffleReady, recordView, viewedIn, startNewCycle, clearViewed, forgetOrder,
+    ready: shuffleReady, recordView, seenEverything, startNewCycle, clearViewed, forgetOrder,
   } = shuffle
   const shuffleOps = useMemo(
-    () => ({ viewedIn, startNewCycle, clearViewed, forgetOrder }),
-    [viewedIn, startNewCycle, clearViewed, forgetOrder],
+    () => ({ seenEverything, startNewCycle, clearViewed, forgetOrder }),
+    [seenEverything, startNewCycle, clearViewed, forgetOrder],
   )
 
   /**
@@ -225,17 +226,12 @@ function App() {
     }
   }, [showToast, resetDateCache, setIsPlaying, cancelFolderWait]);
 
-  // Remember the current position per folder set (debounced)
+  // Remember the current position per folder set (written at most once a minute)
+  const { record: recordResume, positionFor: resumePositionFor } = useResumePositions();
   useEffect(() => {
     if (files.length === 0 || lastDirs.length === 0) return;
-    const key = lastDirs.join('|');
-    const timer = setTimeout(async () => {
-      const positions = ((await window.api.getStore('resumePositions')) ?? {}) as Record<string, number>;
-      positions[key] = currentIndex;
-      window.api.setStore('resumePositions', positions);
-    }, 500);
-    return () => clearTimeout(timer);
-  }, [currentIndex, lastDirs, files.length]);
+    recordResume(lastDirs.join('|'), currentIndex);
+  }, [currentIndex, lastDirs, files.length, recordResume]);
 
 
 
@@ -289,8 +285,7 @@ function App() {
         const valid = results.filter((r): r is ScanResult => r !== null);
         if (valid.length === 0) return gone();
         if (resume) {
-          const positions = ((await window.api.getStore('resumePositions')) ?? {}) as Record<string, number>;
-          const saved = positions[dirs.join('|')];
+          const saved = await resumePositionFor(dirs.join('|'));
           if (saved !== undefined) pinIndex(saved);
         }
         ingestScanResult(mergeScans(valid));
@@ -298,7 +293,7 @@ function App() {
         setIsLoading(false);
       }
     }, gone);
-  }, [openWhenReady, ingestScanResult, pinIndex, showToast]);
+  }, [openWhenReady, ingestScanResult, pinIndex, showToast, resumePositionFor]);
 
   // Resume the folder(s) from the previous session, at the slide left off on
   const handleResume = useCallback(() => {

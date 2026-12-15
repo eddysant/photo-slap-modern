@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { takeQueued, useSlideNavigation } from '../src/hooks/useSlideNavigation';
+import { hasSeenEverything } from '../src/shuffleHistory';
 
 const file = (name: string) => ({ name, path: `/lib/${name}`, type: 'image' as const });
 const library = ['a.jpg', 'b.jpg', 'c.jpg'].map(file);
@@ -38,7 +39,7 @@ const mount = (options: Harness = {}) => {
         queued: [] as MediaFile[],
     };
     const shuffle = {
-        viewedIn: () => options.viewed ?? [],
+        seenEverything: (_key: string, items: MediaFile[]) => hasSeenEverything(items, options.viewed ?? []),
         startNewCycle: (key: string, items: MediaFile[]) => {
             calls.cycles.push(key);
             return [...items].reverse();
