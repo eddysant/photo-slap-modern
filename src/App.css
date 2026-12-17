@@ -1198,6 +1198,21 @@
   background-color: var(--bg-primary);
 }
 
+/* The CRT power-on's glow. A fixed shadow on a layer of its own, faded by
+   --crt-glow: animating box-shadow on the slide itself repainted the whole
+   slide every frame, and the GPU process kept the discarded tiles (~115MB).
+   Its own layer (will-change) is what makes the fade a compositor change
+   rather than a repaint of the photo; at opacity 0 it is never drawn. */
+.slide-frame::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  box-shadow: 0 0 70px 30px rgba(255, 255, 255, 0.9);
+  opacity: var(--crt-glow, 0);
+  pointer-events: none;
+  will-change: opacity;
+}
+
 /* The slide wrapper. Its ::after is a white layer that is invisible unless a
    transition drives --crt-flash (CRT Power-Off burns the picture out to a
    bright line). An animated CSS variable rather than `filter`, which

@@ -645,11 +645,13 @@ try {
                     tf: getComputedStyle(el).transform,
                     sy: new DOMMatrix(getComputedStyle(el).transform).d,
                     flash: parseFloat(getComputedStyle(el, '::after').opacity),
+                    glow: parseFloat(getComputedStyle(el, '::before').opacity),
+                    shadow: getComputedStyle(el).boxShadow,
                 })));
             }
             await sleep(800);
             const rest = [...document.querySelectorAll('.viewer-container > .slide-frame')]
-                .map(el => ({ clip: getComputedStyle(el).clipPath, tf: getComputedStyle(el).transform, flash: getComputedStyle(el, '::after').opacity }));
+                .map(el => ({ clip: getComputedStyle(el).clipPath, tf: getComputedStyle(el).transform, flash: getComputedStyle(el, '::after').opacity, glow: getComputedStyle(el, '::before').opacity }));
             out[style] = { samples, rest };
         }
         // Its opacity can animate perfectly while the photo paints over it —
@@ -685,6 +687,16 @@ try {
     check('and the white paints over the photo, not under it',
         transitionsSeen.layering.layer > transitionsSeen.layering.photo, JSON.stringify(transitionsSeen.layering));
     // The burn-out layer is on every slide; nothing but the power-off may light it.
+    // The power-on's glow fades a layer of its own. It used to animate the
+    // slide's own box-shadow, which repainted the whole slide every frame and
+    // cost ~115MB of GPU memory for as long as the show ran.
+    const on = transitionsSeen.crt.samples.flat();
+    const glowLevels = new Set(on.map(s => s.glow.toFixed(2)));
+    check('CRT power-on glows as the picture comes on', Math.max(...on.map(s => s.glow)) > 0.5 && glowLevels.size >= 3,
+        `peak ${Math.max(...on.map(s => s.glow)).toFixed(2)}, ${glowLevels.size} levels`);
+    check('from a layer of its own — the slide itself is never given a shadow to repaint',
+        on.every(s => s.shadow === 'none'), [...new Set(on.map(s => s.shadow))].join(' | '));
+    check('and the glow is out once the picture is on', transitionsSeen.crt.rest.every(r => r.glow === '0'), JSON.stringify(transitionsSeen.crt.rest));
     check('the CRT power-on is untouched by the burn-out layer',
         transitionsSeen.crt.samples.flat().every(s => s.flash === 0), `peak ${Math.max(...transitionsSeen.crt.samples.flat().map(s => s.flash))}`);
 

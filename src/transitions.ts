@@ -109,12 +109,17 @@ export const slideTransitions: Record<ConcreteTransitionStyle, SlideTransition> 
      * CRT power-on: the slide collapses to a horizontal line and snaps back
      * out, overshooting sideways the way an old tube did. Not directional — a
      * tube doesn't care which way you navigated.
+     *
+     * The glow is a fixed box-shadow on .slide-frame::before (App.css), faded
+     * by --crt-glow. Animating the slide's own boxShadow repainted the whole
+     * window-sized slide on every frame, and Chromium's GPU process held on to
+     * the discarded tiles: ~115MB more GPU memory for as long as the show ran.
      */
     crt: {
         variants: {
-            enter: { scaleY: 0.004, scaleX: 1.4, opacity: 1, boxShadow: '0px 0px 70px 30px rgba(255,255,255,0.9)' },
-            center: { scaleY: 1, scaleX: 1, opacity: 1, boxShadow: '0px 0px 0px 0px rgba(255,255,255,0)' },
-            exit: { scaleY: 0.004, scaleX: 1.4, opacity: 0, boxShadow: '0px 0px 70px 30px rgba(255,255,255,0.9)' },
+            enter: { scaleY: 0.004, scaleX: 1.4, opacity: 1, '--crt-glow': 1 },
+            center: { scaleY: 1, scaleX: 1, opacity: 1, '--crt-glow': 0 },
+            exit: { scaleY: 0.004, scaleX: 1.4, opacity: 0, '--crt-glow': 1 },
         },
         transition: { duration: 0.42, ease: [0.16, 1, 0.3, 1] },
     },

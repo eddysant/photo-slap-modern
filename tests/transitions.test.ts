@@ -136,6 +136,46 @@ describe('resolveTransition', () => {
     });
 });
 
+/**
+ * A transition may only animate what the compositor can move on its own:
+ * transform, opacity, clip-path, or a CSS variable read by a layer that
+ * fades. CRT power-on animated the slide's boxShadow, which repainted the
+ * whole window-sized slide on every frame; the GPU process kept the
+ * discarded tiles, measured at ~115MB more for as long as the show ran.
+ * (`filter` is excluded for a different reason: it does not tween here.)
+ */
+describe('what a transition animates', () => {
+    const PAINTED = ['boxShadow', 'box-shadow', 'filter', 'backgroundColor', 'background', 'textShadow'];
+    const keysOf = (value: unknown, out: string[] = []): string[] => {
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+            for (const [k, v] of Object.entries(value)) { out.push(k); keysOf(v, out); }
+        }
+        return out;
+    };
+    for (const style of CONCRETE_TRANSITIONS) {
+        it(`${style} animates nothing that must be repainted`, () => {
+            const { variants } = slideTransitions[style];
+            for (const name of ['enter', 'center', 'exit']) {
+                const v = variants[name];
+                // Directional variants are functions of the direction.
+                const resolved = [typeof v === 'function' ? (v as (d: number) => unknown)(1) : v,
+                    typeof v === 'function' ? (v as (d: number) => unknown)(-1) : v];
+                for (const r of resolved) {
+                    const painted = keysOf(r).filter(k => PAINTED.includes(k));
+                    expect(painted, `${style}.${name}`).toEqual([]);
+                }
+            }
+        });
+    }
+
+    it('the CRT power-on glow is a faded layer, lit on the way in and out', () => {
+        const { variants } = slideTransitions.crt;
+        expect((variants.enter as Record<string, unknown>)['--crt-glow']).toBe(1);
+        expect((variants.center as Record<string, unknown>)['--crt-glow']).toBe(0);
+        expect((variants.exit as Record<string, unknown>)['--crt-glow']).toBe(1);
+    });
+});
+
 describe('presenceModeFor', () => {
     it('keeps both slides mounted only for the reveals', () => {
         // sync is what lets the outgoing slide stay visible under the clip-path
