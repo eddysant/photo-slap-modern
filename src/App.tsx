@@ -1237,7 +1237,9 @@ function App() {
       {showSlideTimer && isPlaying && !outage.waiting && currentFile.type === 'image' && (
         <div
           className="slide-timer"
-          key={`${currentIndex}-${slideDuration}`}
+          // Keyed like the timer it shows: by the slide, not its position,
+          // which moves when photos arrive ahead of it under a name sort.
+          key={`${currentFile.path}-${slideDuration}`}
           style={{ animationDuration: `${slideDuration}ms` }}
         />
       )}

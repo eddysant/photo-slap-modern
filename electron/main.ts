@@ -10,6 +10,7 @@ import sharp from 'sharp'
 import { scanDirectory } from './fileScanner'
 import { EXIF_HEAD_BYTES, shouldReadWholeFile } from './exifRead'
 import { DirectoryWatcher } from './dirWatcher'
+import { createCoalescedStore } from './settingsStore'
 import { findExactDuplicates, scanFiles } from './dedupe'
 import { scanSpace } from './spaceReport'
 import { loadLibraryMeta, saveLibraryMeta, removeOrphanedLibraryMeta, LibraryMeta } from './libraryMeta'
@@ -69,6 +70,12 @@ if (process.env.PHOTO_SLAP_USER_DATA) {
 }
 
 const store = new Store();
+// Writes gathered into one rewrite of the file — see settingsStore.ts.
+const settings = createCoalescedStore({
+  get: key => store.get(key),
+  set: values => store.set(values),
+  delete: key => store.delete(key),
+});
 
 // The app's own log (appLog.ts), in its settings folder — so a test run's
 // throwaway folder gets its own, and the user's is never written by a test.
@@ -1007,11 +1014,11 @@ ipcMain.handle('file:showInFolder', async (_event, filePath: string) => {
 });
 
 ipcMain.handle('store:get', (_event, key) => {
-  return store.get(key);
+  return settings.get(key);
 });
 
 ipcMain.handle('store:set', (_event, key, value) => {
-  store.set(key, value);
+  settings.set(key, value);
 });
 
 ipcMain.handle('dedupe:scan:exact', async (_event, dirPaths: string[], includeVideos: boolean = true) => {
@@ -1366,6 +1373,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('will-quit', () => {
+  settings.close()
   mediaWatcher.close()
   // Best effort: the debounce may still be holding the last batch.
   void dateCacheFile.flush()

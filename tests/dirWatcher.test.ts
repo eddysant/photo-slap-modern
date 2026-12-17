@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
-    DirectoryWatcher, RecentAdmissions, diffScan, findGrownFiles, isIgnoredWatchPath,
+    DirectoryWatcher, MAX_WAIT_MS, RecentAdmissions, diffScan, findGrownFiles, isIgnoredWatchPath,
     scanForChanges, settleFiles, type WatchChange,
 } from '../electron/dirWatcher';
 
@@ -372,6 +372,42 @@ describe('DirectoryWatcher', () => {
 
         await watcher.rescan(dir);
         expect(changes).toEqual([]);
+    });
+});
+
+describe('DirectoryWatcher under a steady stream of events', () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    /**
+     * Each event pushed the scan back, so a stream of them — a large video
+     * being copied in, a file written to steadily — held it off for as long
+     * as the stream lasted, and nothing else arriving meanwhile joined the
+     * show.
+     */
+    it('still scans while the events keep coming', () => {
+        vi.useFakeTimers();
+        const watcher = new DirectoryWatcher(() => { });
+        const scans: number[] = [];
+        watcher.rescan = async () => { scans.push(Date.now()); };
+        const start = Date.now();
+        for (let t = 0; t < 30_000; t += 500) {
+            watcher.schedule('/lib');
+            vi.advanceTimersByTime(500);
+        }
+        expect(scans.length).toBeGreaterThanOrEqual(2);
+        expect(scans[0] - start).toBeLessThanOrEqual(MAX_WAIT_MS);
+        watcher.close();
+    });
+
+    it('still waits out a short burst before scanning once', () => {
+        vi.useFakeTimers();
+        const watcher = new DirectoryWatcher(() => { });
+        const scans: number[] = [];
+        watcher.rescan = async () => { scans.push(Date.now()); };
+        for (let i = 0; i < 5; i++) { watcher.schedule('/lib'); vi.advanceTimersByTime(200); }
+        vi.advanceTimersByTime(5000);
+        expect(scans).toHaveLength(1);
+        watcher.close();
     });
 });
 

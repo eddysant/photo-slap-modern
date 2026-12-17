@@ -21,6 +21,15 @@ import { isWithin } from './pathAccess';
 
 /** Long enough to coalesce a burst (a Photos export, a sync) into one scan. */
 const DEBOUNCE_MS = 1500;
+/**
+ * The longest a stream of events can hold a scan off. Each event pushes the
+ * scan back by `DEBOUNCE_MS`, which is right for a burst and wrong for a
+ * stream: a large video being copied in, or any file written to steadily,
+ * fires events for as long as it lasts, and nothing else that arrived in the
+ * meantime joined the show until it stopped. A pass mid-stream is safe — a
+ * file still growing is held back by the settle check and looked at again.
+ */
+export const MAX_WAIT_MS = 10_000;
 /** Gap between the two size samples that decide a file has finished writing. */
 const SETTLE_MS = 700;
 /**
@@ -212,6 +221,8 @@ export class DirectoryWatcher {
     /** Per root, what the last few admissions measured — see findGrownFiles. */
     private recent = new Map<string, RecentAdmissions>();
     private timers = new Map<string, ReturnType<typeof setTimeout>>();
+    /** Per root, when the first event not yet scanned for arrived. */
+    private waitingSince = new Map<string, number>();
     private scanning = new Set<string>();
     /** Roots that changed again mid-scan, or that still hold a growing file. */
     private dirty = new Set<string>();
@@ -298,6 +309,7 @@ export class DirectoryWatcher {
         const timer = this.timers.get(root);
         if (timer) clearTimeout(timer);
         this.timers.delete(root);
+        this.waitingSince.delete(root);
         this.watchers.get(root)?.close();
         this.watchers.delete(root);
         this.known.delete(root);
@@ -305,13 +317,18 @@ export class DirectoryWatcher {
         this.dirty.delete(root);
     }
 
-    private schedule(root: string, delay = DEBOUNCE_MS) {
+    /** Exposed for tests: an event under `root`, as the platform watcher reports one. */
+    schedule(root: string, delay = DEBOUNCE_MS) {
+        const now = Date.now();
+        const since = this.waitingSince.get(root) ?? now;
+        this.waitingSince.set(root, since);
         const existing = this.timers.get(root);
         if (existing) clearTimeout(existing);
         this.timers.set(root, setTimeout(() => {
             this.timers.delete(root);
+            this.waitingSince.delete(root);
             void this.rescan(root);
-        }, delay));
+        }, Math.max(0, Math.min(delay, since + MAX_WAIT_MS - now))));
     }
 
     /** Test seam — run a pass now instead of waiting for an event. */

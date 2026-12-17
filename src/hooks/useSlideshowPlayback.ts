@@ -49,7 +49,23 @@ export function useSlideshowPlayback({
     }, []);
 
     const isVideo = currentFile?.type === 'video';
+    const isImage = currentFile?.type === 'image';
     const currentPath = currentFile?.path ?? null;
+
+    // The callbacks are new whenever the playable list is — a delete, a
+    // re-sort, a photo arriving through the folder watcher. Listed as
+    // dependencies they restarted the timer each time, so photos arriving
+    // every couple of seconds (an import, a sync) held a 3s show on one
+    // slide for as long as they kept coming. The timers are about the slide
+    // on screen; the callbacks are read when they fire.
+    const onAdvanceRef = useRef(onAdvance);
+    const onStalledRef = useRef(onStalled);
+    useEffect(() => {
+        onAdvanceRef.current = onAdvance;
+        onStalledRef.current = onStalled;
+    }, [onAdvance, onStalled]);
+    const currentFileRef = useRef(currentFile);
+    useEffect(() => { currentFileRef.current = currentFile; }, [currentFile]);
 
     // A new slide starts with a clean progress clock.
     useEffect(() => {
@@ -58,22 +74,23 @@ export function useSlideshowPlayback({
 
     // Images: plain interval.
     useEffect(() => {
-        if (!isPlaying || !currentFile || currentFile.type !== 'image') return;
-        const interval = setInterval(onAdvance, slideDuration);
+        if (!isPlaying || !isImage || !currentPath) return;
+        const interval = setInterval(() => onAdvanceRef.current(), slideDuration);
         return () => clearInterval(interval);
-    }, [isPlaying, currentFile, slideDuration, onAdvance]);
+    }, [isPlaying, isImage, currentPath, slideDuration]);
 
     // Videos: watchdog for the `ended` event that never comes.
     useEffect(() => {
-        if (!isPlaying || !isVideo || isUserPaused || !currentFile) return;
+        if (!isPlaying || !isVideo || isUserPaused || !currentPath) return;
         const check = setInterval(() => {
             if (Date.now() - lastProgressAt.current < VIDEO_STALL_TIMEOUT_MS) return;
             lastProgressAt.current = Date.now(); // don't re-fire while advancing
-            onStalled(currentFile);
-            onAdvance();
+            const file = currentFileRef.current;
+            if (file) onStalledRef.current(file);
+            onAdvanceRef.current();
         }, 1_000);
         return () => clearInterval(check);
-    }, [isPlaying, isVideo, isUserPaused, currentFile, onAdvance, onStalled]);
+    }, [isPlaying, isVideo, isUserPaused, currentPath]);
 
     return { notePlaybackProgress };
 }
