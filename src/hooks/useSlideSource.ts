@@ -30,7 +30,10 @@ export function useSlideSource(path: string | null, type: string | undefined, is
         return () => window.removeEventListener('resize', onResize);
     }, []);
 
-    const [upgraded, setUpgraded] = useState<string | null>(null);
+    // Remembered with the photo it is of. Cleared by an effect on the next
+    // slide, it was still in place for that slide's first render, which then
+    // asked for the previous photo's full-size variant.
+    const [upgraded, setUpgraded] = useState<{ path: string; url: string } | null>(null);
 
     useEffect(() => {
         if (!isZoomed || !path || type !== 'image' || Math.max(dim.w, dim.h) >= MAX_SLIDE_DIM) return;
@@ -40,16 +43,19 @@ export function useSlideSource(path: string | null, type: string | undefined, is
         const img = new Image();
         img.src = url;
         img.decode()
-            .then(() => { if (!cancelled) setUpgraded(url); })
+            .then(() => { if (!cancelled) setUpgraded({ path, url }); })
             .catch(() => { /* leave the window-sized variant in place */ });
         return () => { cancelled = true; };
     }, [isZoomed, path, type, dim]);
 
-    // A new slide starts from the window-sized variant again.
+    // A new slide starts from the window-sized variant again, which is also
+    // what releases the larger texture.
     useEffect(() => { setUpgraded(null); }, [path]);
 
     return {
         dim,
-        src: path === null ? null : upgraded ?? getDisplayUrl(path, dim),
+        src: path === null ? null
+            : upgraded?.path === path ? upgraded.url
+            : getDisplayUrl(path, dim),
     };
 }

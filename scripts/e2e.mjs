@@ -845,6 +845,39 @@ try {
     const pinchScale = parseFloat(pinchTransform.match(/scale\(([\d.]+)\)/)?.[1] ?? '1');
     check('two-finger pinch zooms ~4x', pinchScale > 2.5 && pinchScale < 6, pinchTransform);
 
+    // A zoom fetches the full-size variant, and must stop doing so once the
+    // show moves on. Each slide has its own ZoomPan, and the zoomed one was
+    // thrown away without saying so: every later slide asked for w=4096 for
+    // the rest of the session, a texture several times the window's size.
+    console.log('zoom does not outlive its slide');
+    const zoomCarry = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const img = () => [...document.querySelectorAll('.slide-frame img.media-element')].at(-1);
+        const zp = document.querySelector('.zoom-pan');
+        const r = zp.getBoundingClientRect();
+        zp.dispatchEvent(new WheelEvent('wheel', { deltaY: -500, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+        let zoomedSrc = '';
+        for (let i = 0; i < 40 && !/w=4096/.test(zoomedSrc); i++) { await sleep(100); zoomedSrc = img()?.getAttribute('src') ?? ''; }
+        const before = img()?.alt;
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+        for (let i = 0; i < 40 && (img()?.alt === before || document.querySelectorAll('.slide-frame').length > 1); i++) await sleep(100);
+        await sleep(600);
+        const next = img();
+        const nextSrc = next?.getAttribute('src') ?? '', after = next?.alt;
+        // Back to where the checks after this one expect to be, which is also
+        // the photo that was zoomed: it comes back at 1x, and window-sized.
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+        for (let i = 0; i < 40 && (img()?.alt !== before || document.querySelectorAll('.slide-frame').length > 1); i++) await sleep(100);
+        await sleep(600);
+        return JSON.stringify({ zoomedSrc, before, after, nextSrc, back: img()?.alt, backSrc: img()?.getAttribute('src') ?? '' });
+    })()`).then(JSON.parse);
+    check('a zoom upgrades the slide to the full-size variant', /w=4096/.test(zoomCarry.zoomedSrc), zoomCarry.zoomedSrc.slice(-60));
+    check('the next slide is fetched at window size, not full size',
+        zoomCarry.after && zoomCarry.after !== zoomCarry.before && !/w=4096/.test(zoomCarry.nextSrc) && /box=/.test(zoomCarry.nextSrc),
+        `${zoomCarry.before} -> ${zoomCarry.after}: ${zoomCarry.nextSrc.slice(-60)}`);
+    check('the zoomed photo, come back to, is at window size again',
+        zoomCarry.back === zoomCarry.before && !/w=4096/.test(zoomCarry.backSrc), `${zoomCarry.back}: ${zoomCarry.backSrc.slice(-60)}`);
+
     console.log('slide timer, favorites, tags');
     const extras = await cdp.evaluate(`(async () => {
         const sleep = ms => new Promise(r => setTimeout(r, ms));

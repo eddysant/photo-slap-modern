@@ -62,7 +62,7 @@ src/                      React renderer
                           useShuffleCycle, usePendingDeletes, useImagePreloader,
                           useSlideSource, useSlideDecorations, useAmbientColor,
                           useRemote, useToast, usePersistedState, useLibraryOutage,
-                          useFolderWait, useResumePositions
+                          useFolderWait, useResumePositions, useSlideZoom
   workers/phashWorker.ts  Perceptual hashing off the main thread
   workers/groupWorker.ts  The similarity grouping, off the main thread
   playlist.ts             Filters, sort, and the position maths
@@ -484,6 +484,19 @@ runs) and is the number to compare when a change is a startup cost.
   it is ready — setting `src` on a visible `<img>` blanks it until the new
   bitmap arrives. The upgrade is dropped on the next slide, which is what
   releases the larger texture again.
+  **And "zoomed" is a fact about one photo** (`hooks/useSlideZoom.ts`). It was
+  a bare flag, and each slide has a ZoomPan of its own inside the keyed slide
+  wrapper, so moving on threw the zoomed one away without it ever reporting
+  that it had stopped: after one zoom (a stray scroll on a trackpad is
+  enough) every later slide fetched `?w=4096` and Ken Burns stayed paused,
+  for the rest of the session. Found in the packaged app while probing an
+  unrelated report. App now holds *which* path is zoomed and asks whether it
+  is the one on screen; ZoomPan names its key in every report and reports on
+  unmount, so coming back to a photo finds it at 1x, as its fresh ZoomPan is.
+  The upgrade is remembered with its path for the same reason: cleared by an
+  effect, it was still there for the next slide's first render.
+  `tests/slideZoom.test.tsx` drives the keyed arrangement App uses, and the
+  e2e zooms, moves on and back, and reads both slides' `src`.
 - **Only the slides a transition can reach are decoded.** The preloader
   fetches six ahead but calls `decode()` on two: a decoded slide costs
   width x height x 4 bytes resident, and the rest are warm in the HTTP cache

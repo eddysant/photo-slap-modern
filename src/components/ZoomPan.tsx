@@ -3,7 +3,8 @@ import { useRef, useEffect, useCallback } from 'react';
 interface ZoomPanProps {
     /** Zoom/pan reset whenever this changes (use the file path). */
     resetKey: string;
-    onZoomChange?: (zoomed: boolean) => void;
+    /** Told when the content zooms in or back out, and which key it was. */
+    onZoomChange?: (zoomed: boolean, key: string) => void;
     children: React.ReactNode;
 }
 
@@ -24,6 +25,18 @@ export function ZoomPan({ resetKey, onZoomChange, children }: ZoomPanProps) {
     // Multi-touch pinch state
     const pointers = useRef(new Map<number, { x: number; y: number }>());
     const pinch = useRef<{ startDist: number; startScale: number; lastMid: { x: number; y: number } } | null>(null);
+    // Read when a report is made, so `apply` stays stable: the reset effect
+    // depends on it, and a new callback must not reset someone's zoom.
+    const onZoomChangeRef = useRef(onZoomChange);
+    useEffect(() => { onZoomChangeRef.current = onZoomChange; }, [onZoomChange]);
+    // The key the current zoom belongs to.
+    const keyRef = useRef(resetKey);
+
+    const report = useCallback((zoomed: boolean) => {
+        if (zoomed === zoomedRef.current) return;
+        zoomedRef.current = zoomed;
+        onZoomChangeRef.current?.(zoomed, keyRef.current);
+    }, []);
 
     const apply = useCallback(() => {
         const { scale, tx, ty } = state.current;
@@ -32,12 +45,8 @@ export function ZoomPan({ resetKey, onZoomChange, children }: ZoomPanProps) {
             el.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
             el.style.cursor = scale > 1 ? 'grab' : '';
         }
-        const zoomed = scale > 1.001;
-        if (zoomed !== zoomedRef.current) {
-            zoomedRef.current = zoomed;
-            onZoomChange?.(zoomed);
-        }
-    }, [onZoomChange]);
+        report(scale > 1.001);
+    }, [report]);
 
     // Keep the (container-sized) content covering the viewport
     const clampPan = useCallback(() => {
@@ -60,11 +69,18 @@ export function ZoomPan({ resetKey, onZoomChange, children }: ZoomPanProps) {
         apply();
     }, [apply, clampPan]);
 
-    // Reset on slide change
+    // Reset on slide change. The zoom being dropped is reported against the
+    // key it was made on, before the new key takes over.
     useEffect(() => {
+        report(false);
+        keyRef.current = resetKey;
         state.current = { scale: 1, tx: 0, ty: 0 };
         apply();
-    }, [resetKey, apply]);
+    }, [resetKey, apply, report]);
+
+    // Thrown away while zoomed — which is what moving to the next slide does,
+    // since each slide has a ZoomPan of its own — still has to say so.
+    useEffect(() => () => report(false), [report]);
 
     // Wheel zoom — attached manually so it can be non-passive (preventDefault)
     useEffect(() => {

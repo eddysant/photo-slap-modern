@@ -27,6 +27,7 @@ import { useVideoElement } from './hooks/useVideoElement'
 import { usePlayableList } from './hooks/usePlayableList'
 import { useSlideDecorations } from './hooks/useSlideDecorations'
 import { useSlideSource } from './hooks/useSlideSource'
+import { useSlideZoom } from './hooks/useSlideZoom'
 import { useToast } from './hooks/useToast'
 import { useSlideshowPlayback } from './hooks/useSlideshowPlayback'
 import { useLibraryOutage } from './hooks/useLibraryOutage'
@@ -131,8 +132,6 @@ function App() {
    */
   const [activeTransition, setActiveTransition] = useState<ConcreteTransitionStyle>('fade')
 
-  // Zoom state (per-slide; ZoomPan reports in so Ken Burns can pause)
-  const [isZoomed, setIsZoomed] = useState(false)
 
   // Last opened folder(s), for the intro screen's Resume button
   const [lastDirs, setLastDirs] = useState<string[]>([])
@@ -880,6 +879,9 @@ function App() {
   const handleVideoSeek = (e: React.ChangeEvent<HTMLInputElement>) =>
     video.seekToPercent(parseFloat(e.target.value));
 
+  // Which photo is zoomed, not whether "a" photo is (see useSlideZoom);
+  // ZoomPan reports in so Ken Burns can pause and the full-size variant load.
+  const { isZoomed, onZoomChange } = useSlideZoom(currentFile?.path ?? null);
   // Never fetch or decode more pixels than the window can show; zooming is
   // the one thing that can, and upgrades on demand.
   const slide = useSlideSource(currentFile?.path ?? null, currentFile?.type, isZoomed);
@@ -1364,7 +1366,7 @@ function App() {
                 )}
               </>
             ) : (
-              <ZoomPan resetKey={currentFile.path} onZoomChange={setIsZoomed}>
+              <ZoomPan resetKey={currentFile.path} onZoomChange={onZoomChange}>
                 <img
                   key={mediaReload}
                   src={slide.src ?? getDisplayUrl(currentFile.path, slide.dim)}
