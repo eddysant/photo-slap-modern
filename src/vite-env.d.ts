@@ -154,6 +154,8 @@ interface Window {
         }) => void;
         /** Mirror the playable list to main so the remote can browse it. */
         sendRemoteLibrary: (files: MediaFile[]) => void;
+        /** What moved the slideshow, when something looked wrong (slideTrace.ts) */
+        logSlideTrace: (payload: unknown) => void;
         setPowerBlocked: (blocked: boolean) => Promise<void>;
         scanDedupeExact: (dirs: string[], includeVideos: boolean) => Promise<{ hash: string; files: string[] }[]>;
         scanDedupeFiles: (dirs: string[], kind: 'images' | 'videos') => Promise<string[]>;

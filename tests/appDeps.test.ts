@@ -34,7 +34,7 @@ describe('App does not make a hook object a dependency', () => {
     it('finds both dependency arrays', () => {
         const deps = listenerDeps();
         expect(deps).toHaveLength(2);
-        for (const { deps: list } of deps) expect(list).toContain('nextSlide');
+        for (const { deps: list } of deps) expect(list).toContain('nextFrom');
     });
 
     it('names callbacks, not the objects they came from', () => {

@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('api', {
   setRemoteEnabled: (enabled: boolean) => ipcRenderer.invoke('remote:setEnabled', enabled),
   sendRemoteStatus: (status: unknown) => ipcRenderer.send('remote:status', status),
   sendRemoteLibrary: (files: unknown) => ipcRenderer.send('remote:library', files),
+  logSlideTrace: (payload: unknown) => ipcRenderer.send('log:slide-trace', payload),
   setPowerBlocked: (blocked: boolean) => ipcRenderer.invoke('power:setBlocked', blocked),
   // Dedupe
   scanDedupeExact: (dirs: string[], includeVideos: boolean) => ipcRenderer.invoke('dedupe:scan:exact', dirs, includeVideos),

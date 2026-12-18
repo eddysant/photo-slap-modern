@@ -1125,9 +1125,30 @@ try {
         const floating = await cdp.evaluate(`document.querySelectorAll('.reaction-float').length`);
         check('reaction floats over the show', floating >= 1, `${floating} floating`);
 
+        // Two requests for the next slide arriving together is what a skipped
+        // slide looks like from inside, and the app's log keeps what moved the
+        // show when it happens (src/slideTrace.ts). Through the real remote,
+        // preload and main's check, and with no file name in what is written.
+        await Promise.all([1, 2].map(() => fetch(`${remoteBase.origin}/api/action?t=${token}`, { method: 'POST', body: JSON.stringify({ action: 'next' }) })));
+        let traceLine = '';
+        for (let i = 0; i < 30 && !traceLine; i++) {
+            await sleep(200);
+            traceLine = (await fs.readFile(path.join(userData.dir, 'photo-slap.log'), 'utf8').catch(() => ''))
+                .split('\n').find(l => l.includes('"slide-trace"')) ?? '';
+        }
+        const trace = traceLine ? JSON.parse(traceLine) : null;
+        const menuRequests = trace?.entries.filter(e => e.kind === 'request' && e.cause === 'menu').length ?? 0;
+        check('a slide asked for twice at once is written to the log, with its causes',
+            trace?.reason === 'double-request' && menuRequests >= 2 && trace.entries.some(e => e.kind === 'change' && e.to !== undefined),
+            traceLine.slice(0, 160) || 'no slide-trace line');
+        check('and the trace names no file', traceLine !== '' && !/\.(jpe?g|png|heic|gif|webp|mp4|mov)\b/i.test(traceLine) && !traceLine.includes(fixture),
+            traceLine.slice(0, 120));
+
         // back to the first slide so the dedupe assertions start from 1 / N
-        await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))`);
-        await sleep(1200);
+        for (let i = 0; i < 3; i++) {
+            await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))`);
+            await sleep(1200);
+        }
     }
 
     console.log('dedupe (worker + transitive groups + slideshow refresh)');

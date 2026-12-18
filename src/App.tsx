@@ -28,6 +28,7 @@ import { usePlayableList } from './hooks/usePlayableList'
 import { useSlideDecorations } from './hooks/useSlideDecorations'
 import { useSlideSource } from './hooks/useSlideSource'
 import { useSlideZoom } from './hooks/useSlideZoom'
+import { createSlideTrace, type TraceCause } from './slideTrace'
 import { useToast } from './hooks/useToast'
 import { useSlideshowPlayback } from './hooks/useSlideshowPlayback'
 import { useLibraryOutage } from './hooks/useLibraryOutage'
@@ -186,6 +187,14 @@ function App() {
     direction, isPlaying, setIsPlaying, queuedCount,
     nextSlide, prevSlide, togglePlay, jumpTo, resetHistory,
   } = nav;
+
+  // What moved the show, kept for the log when a slide is skipped
+  // (slideTrace.ts). Every caller that moves the show says why.
+  const slideTrace = useMemo(() => createSlideTrace({ write: p => window.api.logSlideTrace(p) }), []);
+  const nextFrom = useCallback((cause: TraceCause) => { slideTrace.request(cause, 'next'); nextSlide(); }, [slideTrace, nextSlide]);
+  const prevFrom = useCallback((cause: TraceCause) => { slideTrace.request(cause, 'prev'); prevSlide(); }, [slideTrace, prevSlide]);
+  const advanceOnTimer = useCallback(() => nextFrom('timer'), [nextFrom]);
+  const jumpFrom = useCallback((cause: TraceCause, index: number, from: number) => { slideTrace.request(cause, 'jump'); jumpTo(index, from); }, [slideTrace, jumpTo]);
 
   // List-shaping settings just persist; the effect above re-derives the list
   const toggleShuffle = () => {
@@ -736,8 +745,8 @@ function App() {
     const file = files[currentIndex];
     if (!file) return;
     meta.setCulling([file.path], decision);
-    nextSlide();
-  }, [files, currentIndex, meta, nextSlide]);
+    nextFrom('culling');
+  }, [files, currentIndex, meta, nextFrom]);
 
   const batchDelete = useCallback((paths: string[]) => {
     const known = new Map(files.map(f => [f.path, f]));
@@ -872,7 +881,7 @@ function App() {
   // Video End Handler
   const handleVideoEnded = () => {
     if (isPlaying) {
-      nextSlide();
+      nextFrom('video-ended');
     }
   };
 
@@ -885,6 +894,22 @@ function App() {
   // Never fetch or decode more pixels than the window can show; zooming is
   // the one thing that can, and upgrades on demand.
   const slide = useSlideSource(currentFile?.path ?? null, currentFile?.type, isZoomed);
+
+  // Every move of the show, for the trace: which slide it went from and to,
+  // and whether the photo changed at all or only its position in the list.
+  const traceAtRef = useRef<{ path: string; index: number } | null>(null);
+  useEffect(() => {
+    if (!currentFile) return;
+    const prev = traceAtRef.current;
+    traceAtRef.current = { path: currentFile.path, index: currentIndex };
+    if (!prev || (prev.path === currentFile.path && prev.index === currentIndex)) return;
+    slideTrace.change({
+      from: prev.index, to: currentIndex, total: files.length,
+      media: currentFile.type === 'video' ? 'video' : 'image',
+      playing: isPlaying, transition: activeTransition,
+      samePhoto: prev.path === currentFile.path,
+    });
+  }, [currentFile, currentIndex, files.length, isPlaying, activeTransition, slideTrace]);
   useImagePreloader(files, currentIndex, slide.dim);
 
   // Auto-hide controls logic
@@ -929,10 +954,11 @@ function App() {
   useEffect(() => { clearOutage(); }, [currentDirs, clearOutage]);
 
   const handleStalledVideo = useCallback((file: MediaFile) => {
+    slideTrace.request('video-stall', 'next'); // the timer's advance follows
     void diagnoseFailure(file.path).then(action => {
       if (action === 'skip') showToast(`Skipping ${file.name} — it won't play`);
     });
-  }, [diagnoseFailure, showToast]);
+  }, [diagnoseFailure, showToast, slideTrace]);
 
   const { notePlaybackProgress } = useSlideshowPlayback({
     // Nothing advances while the library is away: every slide would fail.
@@ -940,7 +966,7 @@ function App() {
     currentFile: files[currentIndex] ?? null,
     isUserPaused,
     slideDuration,
-    onAdvance: nextSlide,
+    onAdvance: advanceOnTimer,
     onStalled: handleStalledVideo,
   });
 
@@ -964,16 +990,17 @@ function App() {
    */
   const handleImageError = useCallback(async (file: MediaFile) => {
     if (await diagnoseFailure(file.path) === 'wait') return;
+    slideTrace.request('image-skip', 'skip');
     showToast(`Skipping ${file.name} — it can't be displayed`);
     removeFromView([file.path]);
-  }, [diagnoseFailure, removeFromView, showToast]);
+  }, [diagnoseFailure, removeFromView, showToast, slideTrace]);
 
   const handleVideoError = useCallback(async () => {
     const file = files[currentIndex];
     if (file && await diagnoseFailure(file.path) === 'wait') return;
     showToast(file ? `Can't play ${file.name} — skipping` : "Can't play that video");
-    if (isPlaying) nextSlide();
-  }, [files, currentIndex, isPlaying, nextSlide, showToast, diagnoseFailure]);
+    if (isPlaying) nextFrom('video-error');
+  }, [files, currentIndex, isPlaying, nextFrom, showToast, diagnoseFailure]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -1006,10 +1033,10 @@ function App() {
 
       switch (e.key) {
         case 'ArrowRight':
-          nextSlide();
+          nextFrom('key');
           break;
         case 'ArrowLeft':
-          prevSlide();
+          prevFrom('key');
           break;
         case ' ':
           e.preventDefault(); // Don't scroll or re-trigger focused buttons
@@ -1059,7 +1086,7 @@ function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [nextSlide, prevSlide, togglePlay, deleteCurrentFile, undoLast, showCurrentInFinder, seekBy, quickMove, toggleFavorite, frameMode, setFrameMode, cullingMode, markCurrentCulling]);
+  }, [nextFrom, prevFrom, togglePlay, deleteCurrentFile, undoLast, showCurrentInFinder, seekBy, quickMove, toggleFavorite, frameMode, setFrameMode, cullingMode, markCurrentCulling]);
 
   // Update window title
   useEffect(() => {
@@ -1074,8 +1101,8 @@ function App() {
   useEffect(() => {
     // Items in the Actions menu mirror the keyboard shortcuts
     const actions: Record<string, () => void> = {
-      'next': nextSlide,
-      'prev': prevSlide,
+      'next': () => nextFrom('menu'),
+      'prev': () => prevFrom('menu'),
       'toggle-play': togglePlay,
       'grid': () => setIsGridOpen(prev => !prev),
       'frame': () => setFrameMode(!frameMode),
@@ -1099,7 +1126,7 @@ function App() {
       window.api.on('menu:action', (_event, name: string) => actions[name]?.()),
     ];
     return () => cleanups.forEach(c => c());
-  }, [handleOpenDirectory, showCurrentInFinder, nextSlide, prevSlide, togglePlay, seekBy, deleteCurrentFile, undoLast, toggleFavorite, frameMode, setFrameMode, markCurrentCulling]);
+  }, [handleOpenDirectory, showCurrentInFinder, nextFrom, prevFrom, togglePlay, seekBy, deleteCurrentFile, undoLast, toggleFavorite, frameMode, setFrameMode, markCurrentCulling]);
 
   const fileUrl = currentFile ? getFileUrl(currentFile.path) : '';
   // Memoized because framer-motion reads `variants` when the incoming slide
@@ -1441,7 +1468,7 @@ function App() {
             </div>
           )}
 
-          <button className="control-btn" onClick={prevSlide} title="Previous (Left Arrow)">
+          <button className="control-btn" onClick={() => prevFrom('button')} title="Previous (Left Arrow)">
             <FiSkipBack size={24} />
           </button>
 
@@ -1449,7 +1476,7 @@ function App() {
             {isPlaying ? <FiPause size={24} /> : <FiPlay size={24} />}
           </button>
 
-          <button className="control-btn" onClick={nextSlide} title="Next (Right Arrow)">
+          <button className="control-btn" onClick={() => nextFrom('button')} title="Next (Right Arrow)">
             <FiSkipForward size={24} />
           </button>
 
@@ -1481,7 +1508,7 @@ function App() {
           healthIssues={healthReport ? healthIssues : null}
           quickMoveFolders={quickMoveFolders}
           onSelect={(i) => {
-            jumpTo(i, currentIndex);
+            jumpFrom('grid', i, currentIndex);
             setIsGridOpen(false);
           }}
           onClose={() => setIsGridOpen(false)}
@@ -1523,7 +1550,7 @@ function App() {
           const i = files.findIndex(f => f.path === path);
           if (i < 0) return false;
           setIsSpaceOpen(false);
-          jumpTo(i, currentIndex);
+          jumpFrom('grid', i, currentIndex);
           return true;
         }}
       />

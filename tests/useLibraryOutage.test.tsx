@@ -138,7 +138,7 @@ describe('App wiring (reads source)', () => {
     it('a failed or stalled video is diagnosed before it is skipped', () => {
         const error = body('handleVideoError');
         expect(error.indexOf('diagnoseFailure(')).toBeGreaterThan(-1);
-        expect(error.indexOf('diagnoseFailure(')).toBeLessThan(error.indexOf('nextSlide()'));
+        expect(error.indexOf('diagnoseFailure(')).toBeLessThan(error.indexOf("nextFrom('video-error')"));
         expect(body('handleStalledVideo')).toContain('diagnoseFailure(');
     });
 

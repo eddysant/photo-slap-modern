@@ -33,6 +33,7 @@ import { decodeHeicImage } from './lazyDeps'
 import { inspectHeifStructure } from './heifStructure'
 import { fittedDim, parseBox, type PhotoShape } from './displayFit'
 import { createAppLog } from './appLog'
+import { sanitizeTrace } from '../src/slideTrace'
 import { diagnoseTrashFailure, redactMessage } from './trashDiagnosis'
 import { checkTrashable, unlockFile } from './trashCheck'
 import { moveFileInto } from './moveFile'
@@ -920,6 +921,14 @@ ipcMain.handle('file:move', async (_event, filePath: string, destDir: string) =>
 let remoteStatus: RemoteStatus = {
   name: null, index: null, total: 0, playing: false, favorite: false, queued: 0, path: null, root: null,
 };
+
+// What moved the slideshow, written only when the renderer saw something
+// wrong (src/slideTrace.ts). Checked again here: positions, causes and
+// kinds only, never a name.
+ipcMain.on('log:slide-trace', (_event, payload: unknown) => {
+  const clean = sanitizeTrace(payload);
+  if (clean) appLog.write('slide-trace', clean);
+});
 
 ipcMain.on('remote:status', (_event, status: RemoteStatus) => {
   remoteStatus = status;
