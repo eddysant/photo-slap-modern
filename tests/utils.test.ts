@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
     MAX_SLIDE_DIM, formatBytes, getDisplayUrl, getFileUrl,
-    slideDisplayDim, thumbDisplayDim,
+    slideDisplayBox, slideDisplayDim, thumbDisplayDim,
 } from '../src/utils';
 
 describe('formatBytes', () => {
@@ -70,6 +70,29 @@ describe('slideDisplayDim', () => {
     });
 });
 
+describe('slideDisplayBox', () => {
+    it('is the window in device pixels, each side bucketed', () => {
+        // The user's screen, fullscreen: 1470x956 points at 2x.
+        expect(slideDisplayBox(1470, 956, 2)).toEqual({ w: 3072, h: 2048 });
+        expect(slideDisplayBox(1200, 800, 2)).toEqual({ w: 2560, h: 2048 });
+    });
+
+    it('keeps a portrait window portrait', () => {
+        expect(slideDisplayBox(800, 1600, 1)).toEqual({ w: 1024, h: 2048 });
+    });
+
+    it('keeps the floor on the longest side', () => {
+        expect(slideDisplayBox(320, 240, 1)).toEqual({ w: 1024, h: 512 });
+    });
+
+    it('agrees with slideDisplayDim, so ?w= means what it always did', () => {
+        for (const [w, h, d] of [[1920, 1080, 1], [1200, 800, 2], [800, 1600, 1], [6016, 3384, 2], [320, 240, 1]]) {
+            const box = slideDisplayBox(w, h, d);
+            expect(Math.max(box.w, box.h)).toBe(slideDisplayDim(w, h, d));
+        }
+    });
+});
+
 describe('thumbDisplayDim', () => {
     it('sizes a thumbnail to its cell', () => {
         expect(thumbDisplayDim(180, 2)).toBe(384);
@@ -88,6 +111,11 @@ describe('thumbDisplayDim', () => {
 describe('getDisplayUrl', () => {
     it('asks for the variant it is given', () => {
         expect(getDisplayUrl('/lib/a.jpg', 2048)).toBe('media://local/lib/a.jpg?w=2048');
+    });
+
+    it('sends a slide box as its longest side plus the box', () => {
+        expect(getDisplayUrl('/lib/a.jpg', { w: 3072, h: 2048 })).toBe('media://local/lib/a.jpg?w=3072&box=3072x2048');
+        expect(getDisplayUrl('/lib/a.mp4', { w: 3072, h: 2048 })).toBe('media://local/lib/a.mp4');
     });
 
     // Resizing a GIF would drop the animation; a video has no variant at all.

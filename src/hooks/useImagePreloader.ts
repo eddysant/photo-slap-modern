@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { getDisplayUrl } from '../utils';
+import { getDisplayUrl, type SlideBox } from '../utils';
 
 /** Slides fetched ahead, so a transition never waits on the disk. */
 const PRELOAD_COUNT = 6;
@@ -20,7 +20,7 @@ const CACHE_LIMIT = 8;
  * slide: advancing one slide previously threw away ten Image objects and
  * created ten more, nine of which were the same URLs it had just discarded.
  */
-export function useImagePreloader(files: MediaFile[], currentIndex: number, maxDim?: number) {
+export function useImagePreloader(files: MediaFile[], currentIndex: number, maxDim?: number | SlideBox) {
     const cache = useRef(new Map<string, HTMLImageElement>());
     const decoded = useRef(new WeakSet<HTMLImageElement>());
 

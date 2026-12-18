@@ -473,6 +473,50 @@ try {
     check('?w=512 serves a downscaled variant', base.scaled.w === 512 && base.scaled.h === 384, `${base.scaled.w}x${base.scaled.h}`);
     check('slideshow paints display-sized images', base.slideUsesDisplayVariant === true);
 
+    // A slide is sized to the photo inside the window, not to the window's
+    // longest side: a portrait photo on a landscape screen fills the height
+    // and needs a fraction of the width. Two portraits — one stored upright,
+    // one stored landscape and turned by EXIF, the way a phone writes it —
+    // asked for in a wide, short box. Dot-named so the scanner and the
+    // watcher leave them out of the show.
+    {
+        const upright = path.join(fixture, '.fit-upright.jpg');
+        const turned = path.join(fixture, '.fit-turned.jpg');
+        await sharp({ create: { width: 1800, height: 2400, channels: 3, background: '#3a6ea5' } }).jpeg().toFile(upright);
+        await sharp({ create: { width: 2400, height: 1800, channels: 3, background: '#a53a6e' } }).jpeg().withMetadata({ orientation: 6 }).toFile(turned);
+        // The same photo as a HEIC: Apple's encoder stores it landscape with an
+        // `irot` to turn it, as an iPhone does, and the decoder turns it back.
+        const turnedHeic = path.join(fixture, '.fit-turned.heic');
+        let heicMade = false;
+        if (process.platform === 'darwin') {
+            heicMade = spawnSync('sips', ['-s', 'format', 'heic', turned, '--out', turnedHeic], { stdio: 'ignore' }).status === 0;
+        }
+        try {
+            const url = p => `media://local${p.split('/').map(encodeURIComponent).join('/')}`;
+            const fit = await cdp.evaluate(`(async () => {
+                const size = async u => { const b = await createImageBitmap(await (await fetch(u)).blob()); return b.width + 'x' + b.height; };
+                return JSON.stringify({
+                    slideSrc: document.querySelector('img.media-element')?.src ?? '',
+                    upright: await size(${JSON.stringify(url(upright))} + '?w=4096&box=4096x1024'),
+                    turned: await size(${JSON.stringify(url(turned))} + '?w=4096&box=4096x1024'),
+                    noBox: await size(${JSON.stringify(url(upright))} + '?w=2048'),
+                    heic: ${heicMade} ? await size(${JSON.stringify(url(turnedHeic))} + '?w=4096&box=4096x1024') : null,
+                });
+            })()`).then(JSON.parse);
+            check('a slide asks for the window box as well as its longest side', /[?&]w=\d+&box=\d+x\d+$/.test(fit.slideSrc), fit.slideSrc.split('?')[1] ?? fit.slideSrc);
+            check('a portrait photo in a wide box is sized by the height it fills', fit.upright === '768x1024', fit.upright);
+            check('and so is one turned upright by EXIF', fit.turned === '768x1024', fit.turned);
+            check('a request without a box is sized as before', fit.noBox === '1536x2048', fit.noBox);
+            if (process.platform === 'darwin') {
+                check('and so is a HEIC turned upright by irot', fit.heic === '768x1024', fit.heic ?? 'sips made no HEIC');
+            }
+        } finally {
+            await fs.rm(upright, { force: true });
+            await fs.rm(turned, { force: true });
+            await fs.rm(turnedHeic, { force: true });
+        }
+    }
+
     if (heicPath) {
         console.log('HEIC transcoding');
         const heic = await cdp.evaluate(`(async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { MAX_SLIDE_DIM, getDisplayUrl, slideDisplayDim } from '../utils';
+import { MAX_SLIDE_DIM, getDisplayUrl, sameBox, slideDisplayBox } from '../utils';
 
 /**
  * How big a slide should be fetched, and the URL to paint for the one on
@@ -15,13 +15,17 @@ import { MAX_SLIDE_DIM, getDisplayUrl, slideDisplayDim } from '../utils';
  * the larger texture again.
  */
 export function useSlideSource(path: string | null, type: string | undefined, isZoomed: boolean) {
-    const [dim, setDim] = useState(() => slideDisplayDim());
+    const [dim, setDim] = useState(() => slideDisplayBox());
 
     // A window moved to a bigger display, or made fullscreen, needs more
     // pixels than it did; the bucket keeps this from firing on every frame
     // of a drag-resize.
     useEffect(() => {
-        const onResize = () => setDim(slideDisplayDim());
+        // Same buckets, same object: the preloader keys its effect on this.
+        const onResize = () => setDim(prev => {
+            const next = slideDisplayBox();
+            return sameBox(prev, next) ? prev : next;
+        });
         window.addEventListener('resize', onResize);
         return () => window.removeEventListener('resize', onResize);
     }, []);
@@ -29,7 +33,7 @@ export function useSlideSource(path: string | null, type: string | undefined, is
     const [upgraded, setUpgraded] = useState<string | null>(null);
 
     useEffect(() => {
-        if (!isZoomed || !path || type !== 'image' || dim >= MAX_SLIDE_DIM) return;
+        if (!isZoomed || !path || type !== 'image' || Math.max(dim.w, dim.h) >= MAX_SLIDE_DIM) return;
         const url = getDisplayUrl(path, MAX_SLIDE_DIM);
         if (url === getDisplayUrl(path, dim)) return; // not a scalable image
         let cancelled = false;

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { inspectHeifStructure } from '../electron/heifStructure';
-import { ftyp, heicFile, ispe, largeBox, mdat, meta, properties } from './heifFixture';
+import { box, ftyp, heicFile, ispe, largeBox, mdat, meta, properties } from './heifFixture';
 
 describe('reading a HEIC without decoding it', () => {
     let dir: string;
@@ -31,6 +31,24 @@ describe('reading a HEIC without decoding it', () => {
      * holds a tile per cell. Picking the first `ispe` encountered would hand
      * the health check a 320x240 thumbnail and report the photo as "tiny".
      */
+    /**
+     * A phone keeps a portrait photo stored landscape, with an `irot` saying
+     * to turn it — what Apple's own encoder writes, checked with `sips` — and
+     * the decoder hands it back turned. A slide sized from the stored extent
+     * would treat every portrait as a landscape.
+     */
+    it('says when irot turns the picture a quarter, and only then', async () => {
+        const irot = (angle: number) => box('irot', Buffer.from([angle]));
+        expect(await write('turned.heic', heicFile({ extents: [ispe(512, 512), ispe(4032, 3024), irot(3)] })))
+            .toEqual({ kind: 'intact', width: 4032, height: 3024, turned: true });
+        expect(await write('quarter.heic', heicFile({ extents: [ispe(4032, 3024), irot(1)] })))
+            .toMatchObject({ turned: true });
+        expect(await write('half.heic', heicFile({ extents: [ispe(4032, 3024), irot(2)] })))
+            .toEqual({ kind: 'intact', width: 4032, height: 3024 });
+        expect(await write('none.heic', heicFile({ extents: [ispe(4032, 3024), irot(0)] })))
+            .toEqual({ kind: 'intact', width: 4032, height: 3024 });
+    });
+
     it('takes the largest image in the file, not the first', async () => {
         const thumbnailFirst = heicFile({ extents: [ispe(320, 240), ispe(4032, 3024)] });
         expect(await write('thumb-first.heic', thumbnailFirst))

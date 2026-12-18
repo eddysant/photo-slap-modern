@@ -44,6 +44,7 @@ electron/                 Main & preload (bundled to dist-electron/)
   guestUpload.ts          Filename sanitizing and collision-free naming
   imageDeriver.ts         HEIC transcodes + downscales, the disk cache, variant reuse
   imageCache.ts           Atomic writes into the derived-image cache
+  displayFit.ts           How big a slide variant needs to be for the photo's shape in the window
   stampedCache.ts         A value remembered against a file's size:mtime, and its JSON file
   dateTaken.ts            Date taken from EXIF, remembered across launches
   settingsStore.ts        Settings writes gathered into one rewrite of the file
@@ -454,6 +455,29 @@ runs) and is the number to compare when a change is a startup cost.
   not re-derive on every frame, and the disk cache does not end up holding
   one entry per window width. Grid thumbnails do the same against their cell
   (`thumbDisplayDim`) rather than a fixed 512.
+- **And no larger than the photo takes up inside it** (`electron/displayFit.ts`,
+  `slideDisplayBox` in `utils.ts`). The longest window side is only the
+  right size for a photo that fills it that way; a photo is fitted, so a
+  portrait one on a landscape screen fills the height and needs a fraction
+  of the width — on the user's screen (1470x956 points at 2x) the slide was
+  fetched at 2304x3072 for a picture shown at 1536x2048, 2.25 times the
+  pixels in the decoded bitmap and the GPU texture. The renderer now sends
+  the window's box with the request (`?w=3072&box=3072x2048`) and main sizes
+  the variant from the photo's header: `imageShape` for anything sharp
+  reads, EXIF orientation applied so a phone's sideways-stored portrait
+  counts as portrait, and the HEIF box reader for a HEIC, which now also
+  reports an `irot` quarter turn (`turned`): an iPhone stores a portrait
+  landscape with one, Apple's encoder writes it the same way (checked with
+  `sips`), and `heic-decode` hands the picture back turned. `?w=` alone means
+  what it always did.
+  Measured on packaged builds at the user's screen size, a 30-photo fixture
+  half portrait, CRT and shuffle, two interleaved rounds: **the whole app
+  637-648MB before, 525-560MB after; the GPU process 450-466MB before,
+  355-385MB after.** A 4:3 landscape gains nothing on a 16:10 screen, since
+  the 512 buckets already round the height-limited size back up to the
+  longest side; the saving is the portraits. The e2e asks for portraits in
+  a wide box — upright, turned by EXIF, and a `sips` HEIC turned by `irot` —
+  and requires each sized by the height.
 - **Zoom is the exception, and upgrades on demand** (`hooks/useSlideSource.ts`).
   Zooming is the one thing that can show more detail than the window holds,
   so it fetches the full-size variant, decodes it, and swaps it in only once

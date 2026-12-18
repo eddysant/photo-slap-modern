@@ -21,10 +21,14 @@ const SCALABLE_IMAGE = /\.(jpe?g|png|webp|bmp|heic|heif)$/i;
  * slideshow never paints originals. Non-scalable files (videos, GIFs) get
  * their plain URL.
  */
-export function getDisplayUrl(filePath: string, maxDim = MAX_SLIDE_DIM): string {
+export function getDisplayUrl(filePath: string, size: number | SlideBox = MAX_SLIDE_DIM): string {
     const base = getFileUrl(filePath);
-    return SCALABLE_IMAGE.test(filePath) ? `${base}?w=${maxDim}` : base;
+    if (!SCALABLE_IMAGE.test(filePath)) return base;
+    return typeof size === 'number'
+        ? `${base}?w=${size}`
+        : `${base}?w=${Math.max(size.w, size.h)}&box=${size.w}x${size.h}`;
 }
+
 
 /** Upper bound on any slide variant, and the size a zoomed slide upgrades to. */
 export const MAX_SLIDE_DIM = 4096;
@@ -48,9 +52,34 @@ export function slideDisplayDim(
     height = window.innerHeight,
     dpr = window.devicePixelRatio || 1,
 ): number {
-    const needed = Math.max(width, height) * dpr;
-    const bucketed = Math.ceil(needed / SLIDE_DIM_BUCKET) * SLIDE_DIM_BUCKET;
-    return Math.min(MAX_SLIDE_DIM, Math.max(MIN_SLIDE_DIM, bucketed));
+    const box = slideDisplayBox(width, height, dpr);
+    return Math.max(box.w, box.h);
+}
+
+/**
+ * The window a slide is fitted into, in device pixels, each side bucketed —
+ * what the slideshow actually asks for. Sent alongside `?w=` (its longest
+ * side, `slideDisplayDim`) so main can size the variant to the photo's own
+ * shape inside it (`electron/displayFit.ts`): a portrait photo on a
+ * landscape screen fills the height, and needs a fraction of the width.
+ */
+export interface SlideBox { w: number; h: number }
+
+export function slideDisplayBox(
+    width = window.innerWidth,
+    height = window.innerHeight,
+    dpr = window.devicePixelRatio || 1,
+): SlideBox {
+    const side = (n: number) => Math.min(MAX_SLIDE_DIM, Math.ceil((n * dpr) / SLIDE_DIM_BUCKET) * SLIDE_DIM_BUCKET);
+    const w = side(width);
+    const h = side(height);
+    // The floor is on the longest side, so a tiny window still has
+    // something to zoom into.
+    return w >= h ? { w: Math.max(MIN_SLIDE_DIM, w), h } : { w, h: Math.max(MIN_SLIDE_DIM, h) };
+}
+
+export function sameBox(a: SlideBox, b: SlideBox): boolean {
+    return a.w === b.w && a.h === b.h;
 }
 
 export function formatBytes(bytes: number): string {

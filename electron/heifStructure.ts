@@ -25,8 +25,13 @@ import { INVALID_HEADER, parseBoxHeader, SHORT_HEADER } from './isoBmff';
  */
 
 export type HeifStructure =
-    /** The box tree is complete and self-consistent; dimensions came from `ispe`. */
-    | { kind: 'intact'; width: number; height: number }
+    /**
+     * The box tree is complete and self-consistent; dimensions came from
+     * `ispe`, as stored. `turned` is set when an `irot` property turns the
+     * picture a quarter: the way a phone keeps a portrait, stored landscape,
+     * and displayed — and decoded — the other way round.
+     */
+    | { kind: 'intact'; width: number; height: number; turned?: true }
     /** The file contradicts itself — almost always truncation. */
     | { kind: 'damaged'; detail: string }
     /** Not understood here. The caller must fall back to a real decode. */
@@ -132,6 +137,25 @@ function collectSpatialExtents(buf: Buffer, box: Box, depth: number): { width: n
     return found;
 }
 
+/**
+ * Whether any `irot` under a `meta` box turns the picture by 90 or 270
+ * degrees. A plain box of one byte, the low two bits the anticlockwise angle
+ * in quarters. Thumbnails and grid tiles carry none, so one that turns is the
+ * picture's own.
+ */
+function hasQuarterTurn(buf: Buffer, box: Box, depth: number): boolean {
+    if (depth > 6) return false;
+    const walk = children(buf, box, box.type === 'meta' ? 4 : 0);
+    if (!walk) return false;
+    return walk.boxes.some(child => {
+        if (child.type === 'irot') {
+            return child.payloadStart < child.end && child.payloadStart < buf.length
+                && (buf[child.payloadStart] & 1) === 1;
+        }
+        return (child.type === 'iprp' || child.type === 'ipco') && hasQuarterTurn(buf, child, depth + 1);
+    });
+}
+
 function hasBox(walk: BoxWalk, type: string): boolean {
     return walk.boxes.some(box => box.type === type);
 }
@@ -200,5 +224,7 @@ export async function inspectHeifStructure(filePath: string, fileSize: number): 
     // "the first one" is specifically wrong: a 4032x3024 photo out of Apple's
     // own encoder leads with its 512x512 tile extent.
     const largest = usable.reduce((a, b) => (a.width * a.height >= b.width * b.height ? a : b));
-    return { kind: 'intact', width: largest.width, height: largest.height };
+    return hasQuarterTurn(head, meta, 0)
+        ? { kind: 'intact', width: largest.width, height: largest.height, turned: true }
+        : { kind: 'intact', width: largest.width, height: largest.height };
 }

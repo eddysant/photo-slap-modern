@@ -31,6 +31,7 @@ import { lookupDates, DATE_CACHE_VERSION } from './dateTaken'
 import { lookupHashes, storeHashes, isHash, HASH_CACHE_VERSION } from './perceptualHashCache'
 import { decodeHeicImage } from './lazyDeps'
 import { inspectHeifStructure } from './heifStructure'
+import { fittedDim, parseBox, type PhotoShape } from './displayFit'
 import { createAppLog } from './appLog'
 import { diagnoseTrashFailure, redactMessage } from './trashDiagnosis'
 import { checkTrashable, unlockFile } from './trashCheck'
@@ -177,7 +178,7 @@ const deriveImage = imageDeriver.derive;
  * every request for an already-small photo would re-open the file.
  */
 const IMAGE_SHAPE_CACHE_MAX = 2000;
-const imageShapeCache = new Map<string, { longest: number; rotated: boolean }>();
+const imageShapeCache = new Map<string, { longest: number; rotated: boolean; shape: PhotoShape }>();
 
 async function imageShape(filePath: string) {
   let key: string;
@@ -192,9 +193,11 @@ async function imageShape(filePath: string) {
   try {
     const { width, height, orientation } = await sharp(filePath).metadata();
     if (!width || !height) return null;
+    const turned = orientation !== undefined && orientation >= 5;
     const shape = {
       longest: Math.max(width, height),
       rotated: orientation !== undefined && orientation > 1,
+      shape: { w: turned ? height : width, h: turned ? width : height, orientationKnown: true },
     };
     if (imageShapeCache.size >= IMAGE_SHAPE_CACHE_MAX) {
       imageShapeCache.delete(imageShapeCache.keys().next().value!);
@@ -204,6 +207,35 @@ async function imageShape(filePath: string) {
   } catch {
     return null;
   }
+}
+
+/**
+ * A HEIC's size from its box tree, without a decode (`sharp` cannot read the
+ * format), turned the way `irot` says — which is the way the decoder will
+ * hand it back.
+ */
+const heicShapeCache = new Map<string, PhotoShape | null>();
+
+async function heicShape(filePath: string): Promise<PhotoShape | null> {
+  let key: string;
+  let size: number;
+  try {
+    const stat = await fs.stat(filePath);
+    key = `${filePath}:${stat.mtimeMs}:${stat.size}`;
+    size = stat.size;
+  } catch {
+    return null;
+  }
+  if (heicShapeCache.has(key)) return heicShapeCache.get(key)!;
+  const found = await inspectHeifStructure(filePath, size).catch(() => null);
+  const shape = found?.kind !== 'intact' ? null
+    : found.turned ? { w: found.height, h: found.width, orientationKnown: true }
+    : { w: found.width, h: found.height, orientationKnown: true };
+  if (heicShapeCache.size >= IMAGE_SHAPE_CACHE_MAX) {
+    heicShapeCache.delete(heicShapeCache.keys().next().value!);
+  }
+  heicShapeCache.set(key, shape);
+  return shape;
 }
 
 async function handleMediaRequest(request: Request): Promise<Response> {
@@ -218,6 +250,15 @@ async function handleMediaRequest(request: Request): Promise<Response> {
   // it); any scalable image can request a display-sized version via ?w=.
   const requestedDim = Number(url.searchParams.get('w')) || null;
   let maxDim = requestedDim && isScalableImage(filePath) ? requestedDim : null;
+
+  // Sized to the photo inside the window's box, not to the window's longest
+  // side: a portrait photo on a landscape screen needs a fraction of that.
+  const box = maxDim ? parseBox(url.searchParams.get('box')) : null;
+  if (maxDim && box) {
+    maxDim = fittedDim(maxDim, box, isHeic(filePath)
+      ? await heicShape(filePath)
+      : (await imageShape(filePath))?.shape ?? null);
+  }
 
   // A photo already no larger than what was asked for has nothing to gain
   // from the pipeline: the downscale is a no-op, so all it does is decode
