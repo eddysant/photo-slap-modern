@@ -12,6 +12,7 @@ import { TagEditor } from './components/TagEditor'
 import { SettingsMenu, MediaFilter, ControlsPosition, ControlsSize, SortOrder } from './components/SettingsMenu'
 import { ShortcutsOverlay } from './components/ShortcutsOverlay'
 import { Toast } from './components/Toast'
+import { SlidePhoto } from './components/SlidePhoto'
 import { ZoomPan } from './components/ZoomPan'
 import { useAmbientColor } from './hooks/useAmbientColor'
 import { useImagePreloader } from './hooks/useImagePreloader'
@@ -26,6 +27,7 @@ import { useSlideNavigation } from './hooks/useSlideNavigation'
 import { useVideoElement } from './hooks/useVideoElement'
 import { usePlayableList } from './hooks/usePlayableList'
 import { useSlideDecorations } from './hooks/useSlideDecorations'
+import { useShownPhotos } from './hooks/useShownPhotos'
 import { useSlideSource } from './hooks/useSlideSource'
 import { useSlideZoom } from './hooks/useSlideZoom'
 import { createSlideTrace, type TraceCause } from './slideTrace'
@@ -928,7 +930,9 @@ function App() {
       samePhoto: prev.path === currentFile.path,
     });
   }, [currentFile, currentIndex, files.length, isPlaying, activeTransition, slideTrace]);
-  useImagePreloader(files, currentIndex, slide.dim);
+  const nextPhotoReady = useImagePreloader(files, currentIndex, slide.dim);
+  const { shown: shownPhotos, onShown: onPhotoShown, onGone: onPhotoGone } = useShownPhotos();
+  const isPhotoShown = currentFile !== null && shownPhotos.has(currentFile.path);
 
   // Auto-hide controls logic
   const [showControls, setShowControls] = useState(false);
@@ -981,6 +985,8 @@ function App() {
     // Nothing advances while the library is away: every slide would fail.
     isPlaying: isPlaying && !outage.waiting,
     currentFile: files[currentIndex] ?? null,
+    isShown: isPhotoShown,
+    nextReady: nextPhotoReady,
     isUserPaused,
     slideDuration,
     onAdvance: nextFrom,
@@ -1290,7 +1296,7 @@ function App() {
         </div>
       )}
 
-      {showSlideTimer && isPlaying && !outage.waiting && currentFile.type === 'image' && (
+      {showSlideTimer && isPlaying && !outage.waiting && currentFile.type === 'image' && isPhotoShown && (
         <div
           className="slide-timer"
           // Keyed like the timer it shows: by the slide, not its position,
@@ -1425,8 +1431,11 @@ function App() {
               </>
             ) : (
               <ZoomPan resetKey={currentFile.path} onZoomChange={onZoomChange}>
-                <img
+                <SlidePhoto
                   key={mediaReload}
+                  path={currentFile.path}
+                  onShown={onPhotoShown}
+                  onGone={onPhotoGone}
                   src={slide.src ?? getDisplayUrl(currentFile.path, slide.dim)}
                   className={`media-element ${isKenBurns && !isZoomed ? `ken-burns-active ${kenBurnsClass}` : ''}`}
                   alt={currentFile.name}

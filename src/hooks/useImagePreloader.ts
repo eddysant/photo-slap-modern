@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { getDisplayUrl, type SlideBox } from '../utils';
 
 /** Slides fetched ahead, so a transition never waits on the disk. */
@@ -19,12 +19,20 @@ const CACHE_LIMIT = 8;
  * Entries are kept in an insertion-ordered cache rather than rebuilt per
  * slide: advancing one slide previously threw away ten Image objects and
  * created ten more, nine of which were the same URLs it had just discarded.
+ *
+ * Returns `nextReady`: null when the next slide could be painted now, or a
+ * promise that settles once it can — or cannot be at all, which is for the
+ * slide itself to find out and report.
  */
 export function useImagePreloader(files: MediaFile[], currentIndex: number, maxDim?: number | SlideBox) {
     const cache = useRef(new Map<string, HTMLImageElement>());
     const decoded = useRef(new WeakSet<HTMLImageElement>());
+    /** Decodes still going, and which image is the next slide's. */
+    const waits = useRef(new Map<HTMLImageElement, Promise<void>>());
+    const nextImg = useRef<HTMLImageElement | null>(null);
 
     useEffect(() => {
+        nextImg.current = null; // a video, or nothing: no photo to wait for
         if (files.length === 0) return;
 
         for (let i = 1; i <= PRELOAD_COUNT; i++) {
@@ -51,8 +59,10 @@ export function useImagePreloader(files: MediaFile[], currentIndex: number, maxD
             // deciding on entry alone meant none was ever decoded early.
             if (i <= DECODE_COUNT && !decoded.current.has(img)) {
                 decoded.current.add(img);
-                img.decode().catch(() => { });
+                const settled = () => { waits.current.delete(img); };
+                waits.current.set(img, img.decode().then(settled, settled));
             }
+            if (i === 1) nextImg.current = img;
         }
 
         while (cache.current.size > CACHE_LIMIT) {
@@ -70,6 +80,8 @@ export function useImagePreloader(files: MediaFile[], currentIndex: number, maxD
         for (const img of cacheRef.current.values()) release(img);
         cacheRef.current.clear();
     }, [cacheRef]);
+
+    return useCallback(() => (nextImg.current && waits.current.get(nextImg.current)) ?? null, []);
 }
 
 /**

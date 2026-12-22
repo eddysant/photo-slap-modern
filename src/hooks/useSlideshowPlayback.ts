@@ -7,15 +7,28 @@ import { useCallback, useEffect, useRef } from 'react';
  */
 export const VIDEO_STALL_TIMEOUT_MS = 15_000;
 
+/** How long a slide may stay up past its time for the next photo to be ready. */
+export const NEXT_PHOTO_WAIT_MS = 15_000;
+
+/**
+ * A photo that has neither appeared nor failed after this long is passed
+ * over: a request to a drive that hangs may never be answered at all.
+ */
+export const PHOTO_LOAD_LIMIT_MS = 30_000;
+
 interface PlaybackOptions {
     isPlaying: boolean;
     /** The slide currently on screen, or null when there is none. */
     currentFile: MediaFile | null;
+    /** The current photo's pixels are on the page (`SlidePhoto`). */
+    isShown: boolean;
+    /** Settles once the next photo could be painted; null when it can be now. */
+    nextReady: () => Promise<void> | null;
     /** Video paused by the user (click / pause overlay). */
     isUserPaused: boolean;
     slideDuration: number;
     /** Why it advanced travels with it: one move is one request in the trace. */
-    onAdvance: (cause: 'timer' | 'video-stall') => void;
+    onAdvance: (cause: 'timer' | 'video-stall' | 'image-stall') => void;
     onStalled: (file: MediaFile) => void;
 }
 
@@ -36,6 +49,8 @@ interface PlaybackOptions {
 export function useSlideshowPlayback({
     isPlaying,
     currentFile,
+    isShown,
+    nextReady,
     isUserPaused,
     slideDuration,
     onAdvance,
@@ -61,10 +76,12 @@ export function useSlideshowPlayback({
     // on screen; the callbacks are read when they fire.
     const onAdvanceRef = useRef(onAdvance);
     const onStalledRef = useRef(onStalled);
+    const nextReadyRef = useRef(nextReady);
     useEffect(() => {
         onAdvanceRef.current = onAdvance;
         onStalledRef.current = onStalled;
-    }, [onAdvance, onStalled]);
+        nextReadyRef.current = nextReady;
+    }, [onAdvance, onStalled, nextReady]);
     const currentFileRef = useRef(currentFile);
     useEffect(() => { currentFileRef.current = currentFile; }, [currentFile]);
 
@@ -73,12 +90,41 @@ export function useSlideshowPlayback({
         lastProgressAt.current = Date.now();
     }, [currentPath]);
 
-    // Images: plain interval.
+    /*
+     * Images: an interval that starts when the photo can be seen, not when
+     * the counter moved to it. Counted from the counter, a photo that took
+     * 2.9s to arrive was on screen for 84ms of its 3s and one that took
+     * longer was never seen at all — "a photo for a moment, then another, and
+     * the counter up by two", with nothing having asked for two moves.
+     *
+     * And at the end of it the slide stays until the next photo is ready,
+     * within reason, rather than changing to a blank one.
+     */
     useEffect(() => {
         if (!isPlaying || !isImage || !currentPath) return;
-        const interval = setInterval(() => onAdvanceRef.current('timer'), slideDuration);
-        return () => clearInterval(interval);
-    }, [isPlaying, isImage, currentPath, slideDuration]);
+        if (!isShown) {
+            const limit = setTimeout(() => onAdvanceRef.current('image-stall'), PHOTO_LOAD_LIMIT_MS);
+            return () => clearTimeout(limit);
+        }
+        let over = false;
+        let waiting = false;
+        let patience: ReturnType<typeof setTimeout> | undefined;
+        const interval = setInterval(() => {
+            if (waiting) return;
+            const ready = nextReadyRef.current();
+            if (!ready) { onAdvanceRef.current('timer'); return; }
+            waiting = true;
+            const advance = () => {
+                if (over || !waiting) return; // the slide changed, or the other one got here first
+                waiting = false;
+                clearTimeout(patience);
+                onAdvanceRef.current('timer');
+            };
+            patience = setTimeout(advance, NEXT_PHOTO_WAIT_MS);
+            void ready.then(advance);
+        }, slideDuration);
+        return () => { over = true; clearInterval(interval); clearTimeout(patience); };
+    }, [isPlaying, isImage, currentPath, slideDuration, isShown]);
 
     // Videos: watchdog for the `ended` event that never comes.
     useEffect(() => {

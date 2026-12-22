@@ -16,7 +16,7 @@
  */
 
 export const TRACE_CAUSES = [
-    'timer', 'video-ended', 'video-error', 'video-stall', 'key', 'menu', 'button',
+    'timer', 'video-ended', 'video-error', 'video-stall', 'image-stall', 'key', 'menu', 'button',
     'culling', 'grid', 'image-skip',
 ] as const;
 export type TraceCause = typeof TRACE_CAUSES[number];
