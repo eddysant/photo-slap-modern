@@ -29,6 +29,7 @@ import { usePlayableList } from './hooks/usePlayableList'
 import { useSlideDecorations } from './hooks/useSlideDecorations'
 import { useShownPhotos } from './hooks/useShownPhotos'
 import { useSlideSource } from './hooks/useSlideSource'
+import { useSubjects } from './hooks/useSubjects'
 import { useSlideZoom } from './hooks/useSlideZoom'
 import { createSlideTrace, type TraceCause } from './slideTrace'
 import { useToast } from './hooks/useToast'
@@ -96,6 +97,7 @@ function App() {
   const [isSmartVideoEnabled, setIsSmartVideoEnabled] = usePersistedState('isSmartVideoEnabled', true)
   const [isStretch, setIsStretch] = usePersistedState('isStretch', false)
   const [isKenBurns, setIsKenBurns] = usePersistedState('isKenBurns', false)
+  const [isSubjectZoom, setIsSubjectZoom] = usePersistedState('isSubjectZoom', false)
   const [isExifEnabled, setIsExifEnabled] = usePersistedState('isExifEnabled', false)
   const [transitionStyle, setTransitionStyle] = usePersistedState<TransitionStyle>('transitionStyle', 'fade')
   const [transitionSpeed, setTransitionSpeed] = usePersistedState<TransitionSpeed>('transitionSpeed', 'normal')
@@ -933,6 +935,10 @@ function App() {
   const nextPhotoReady = useImagePreloader(files, currentIndex, slide.dim);
   const { shown: shownPhotos, onShown: onPhotoShown, onGone: onPhotoGone } = useShownPhotos();
   const isPhotoShown = currentFile !== null && shownPhotos.has(currentFile.path);
+  const subject = useSubjects(files, currentIndex, isSubjectZoom, shownPhotos);
+  // Ken Burns fills the window and wanders; moving in on a subject starts from
+  // the whole photo. One or the other, so it waits to hear there is no subject.
+  const isPanning = isKenBurns && (!isSubjectZoom || subject === 'none');
 
   // Auto-hide controls logic
   const [showControls, setShowControls] = useState(false);
@@ -1195,6 +1201,8 @@ function App() {
         onToggleStretch={() => setIsStretch(!isStretch)}
         isKenBurns={isKenBurns}
         onToggleKenBurns={() => setIsKenBurns(!isKenBurns)}
+        isSubjectZoom={isSubjectZoom}
+        onToggleSubjectZoom={() => setIsSubjectZoom(!isSubjectZoom)}
         isExifEnabled={isExifEnabled}
         onToggleExif={() => setIsExifEnabled(!isExifEnabled)}
         transitionStyle={transitionStyle}
@@ -1436,16 +1444,20 @@ function App() {
                   path={currentFile.path}
                   onShown={onPhotoShown}
                   onGone={onPhotoGone}
+                  zoomTo={typeof subject === 'object' && !isZoomed ? subject : null}
+                  zoomMs={Math.min(slideDuration, 10_000)}
+                  isZoomPaused={!isPlaying}
+                  data-subject={typeof subject === 'object' ? 'found' : subject}
                   src={slide.src ?? getDisplayUrl(currentFile.path, slide.dim)}
-                  className={`media-element ${isKenBurns && !isZoomed ? `ken-burns-active ${kenBurnsClass}` : ''}`}
+                  className={`media-element ${isPanning && !isZoomed ? `ken-burns-active ${kenBurnsClass}` : ''}`}
                   alt={currentFile.name}
                   onError={() => handleImageError(currentFile)}
                   style={{
-                    objectFit: isStretch ? 'contain' : (isKenBurns ? 'cover' : 'contain'),
-                    width: isStretch || isKenBurns ? '100%' : 'auto',
-                    height: isStretch || isKenBurns ? '100%' : 'auto',
-                    maxWidth: isStretch ? '100%' : (isKenBurns ? 'none' : '100%'),
-                    maxHeight: isStretch ? '100%' : (isKenBurns ? 'none' : '100%')
+                    objectFit: isStretch ? 'contain' : (isPanning ? 'cover' : 'contain'),
+                    width: isStretch || isPanning ? '100%' : 'auto',
+                    height: isStretch || isPanning ? '100%' : 'auto',
+                    maxWidth: isStretch ? '100%' : (isPanning ? 'none' : '100%'),
+                    maxHeight: isStretch ? '100%' : (isPanning ? 'none' : '100%')
                   }}
                 />
               </ZoomPan>

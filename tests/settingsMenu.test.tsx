@@ -13,7 +13,7 @@ const render = (overrides: Partial<Props> = {}) => {
         isShuffle: false, onToggleShuffle: noop, shuffleProgress: { viewed: 0, total: 0 }, onResetShuffle: noop,
         isSmart: false, onToggleSmart: noop, isAmbientColor: false, onToggleAmbientColor: noop,
         isSmartVideoEnabled: true, onToggleSmartVideo: noop, isStretch: false, onToggleStretch: noop,
-        isKenBurns: false, onToggleKenBurns: noop, isExifEnabled: false, onToggleExif: noop,
+        isKenBurns: false, isSubjectZoom: false, onToggleSubjectZoom: noop, onToggleKenBurns: noop, isExifEnabled: false, onToggleExif: noop,
         transitionStyle: 'fade', onTransitionChange: noop, sortOrder: 'name', onSortChange: noop,
         transitionSpeed: 'normal', onTransitionSpeedChange: noop,
         slideDuration: 3000, onDurationChange: noop, controlsPosition: 'bottom', onControlsPositionChange: noop, controlsSize: 'medium', onControlsSizeChange: noop,

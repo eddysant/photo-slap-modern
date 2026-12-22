@@ -1556,6 +1556,18 @@
   animation: ken-burns-zoom-out 15s ease-out infinite alternate;
 }
 
+/* Moving in on what the photo is of. SlidePhoto works out where to; the
+   duration comes with it, and it stays there until the slide goes. */
+@keyframes subject-zoom {
+  to {
+    transform: var(--subject-move);
+  }
+}
+
+.subject-zoom {
+  animation: subject-zoom ease-in-out both;
+}
+
 .exif-overlay {
   position: absolute;
   top: 60px;

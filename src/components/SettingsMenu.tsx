@@ -33,6 +33,8 @@ interface SettingsMenuProps {
     onToggleStretch: () => void;
     isKenBurns: boolean;
     onToggleKenBurns: () => void;
+    isSubjectZoom: boolean;
+    onToggleSubjectZoom: () => void;
     isExifEnabled: boolean;
     onToggleExif: () => void;
     transitionStyle: TransitionStyle;
@@ -154,6 +156,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
                             <Toggle checked={props.isSmart} onChange={props.onToggleSmart}>Smart background</Toggle>
                             <Toggle checked={props.isStretch} onChange={props.onToggleStretch}>Fit edge to edge</Toggle>
                             <Toggle checked={props.isKenBurns} onChange={props.onToggleKenBurns}>Ken Burns motion</Toggle>
+                            <Toggle checked={props.isSubjectZoom} onChange={props.onToggleSubjectZoom}>Zoom to subject</Toggle>
                             <Toggle checked={props.isExifEnabled} onChange={props.onToggleExif}>EXIF details</Toggle>
                             <Toggle checked={props.showSlideTimer} onChange={props.onToggleSlideTimer}>Timer bar</Toggle>
                             <Toggle checked={props.frameMode} onChange={props.onToggleFrameMode}>Photo frame overlay</Toggle>

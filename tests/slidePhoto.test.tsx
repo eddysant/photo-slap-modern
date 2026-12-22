@@ -49,3 +49,31 @@ describe('which photos can be seen', () => {
         expect(shown(container)).toBe('a');
     });
 });
+
+describe('moving in on a subject', () => {
+    const size = (el: HTMLElement, w: number, h: number) => {
+        for (const [k, v] of Object.entries({ offsetWidth: w, offsetHeight: h, naturalWidth: w, naturalHeight: h })) Object.defineProperty(el, k, { value: v, configurable: true });
+    };
+    const none = () => { };
+    const slide = (props: object) => (
+        <div className="slide-frame"><SlidePhoto path="a" alt="a" onShown={none} onGone={none} zoomMs={3000} {...props} /></div>
+    );
+    const box = { x: 0.6, y: 0.4, w: 0.1, h: 0.1 };
+
+    it('waits for the photo, takes the slide\'s time, and holds while paused', () => {
+        const { container, getByAltText, rerender } = render(slide({ zoomTo: box }));
+        const img = getByAltText('a');
+        size(container.querySelector('.slide-frame')!, 1600, 1000);
+        size(img, 1500, 1000);
+        expect(img.className).not.toContain('subject-zoom');
+        fireEvent.load(img);
+        expect(img.className).toContain('subject-zoom');
+        expect(img.style.getPropertyValue('--subject-move')).toMatch(/scale\(1\.800\)/);
+        expect(img.style.animationDuration).toBe('3000ms');
+        expect(img.style.animationPlayState).toBe('running');
+        rerender(slide({ zoomTo: box, isZoomPaused: true }));
+        expect(img.style.animationPlayState).toBe('paused');
+        rerender(slide({ zoomTo: null }));
+        expect(img.className).not.toContain('subject-zoom');
+    });
+});
