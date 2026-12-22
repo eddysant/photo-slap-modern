@@ -177,6 +177,14 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     const [dimensions, setDimensions] = useState<Record<string, Dimensions>>({});
 
     const workerRef = useRef<Worker | null>(null);
+    /**
+     * Which scan is running. Terminating the worker stops only the hashing it
+     * does itself: closed while files were being listed, or while videos were
+     * being sampled here on the main thread, a scan carried on behind the
+     * closed window — and then put its results into whatever the reopened
+     * window was showing. Every step after an await checks it is still wanted.
+     */
+    const scanIdRef = useRef(0);
     /** Files the review tried to trash but couldn't, reported at the end. */
     const failedDeletesRef = useRef<string[]>([]);
     /**
@@ -197,6 +205,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
 
     // Reset when opened
     useEffect(() => {
+        scanIdRef.current++; // opened, closed or pointed at other folders
         if (isOpen) {
             setStep('intro');
             setGroups([]);
@@ -298,7 +307,8 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     const nothingFoundMessage = () =>
         strictness === 0 ? 'No exact duplicates found!' : 'No similar files found!';
 
-    const enterReview = async (found: DuplicateGroup[]) => {
+    const enterReview = async (found: DuplicateGroup[], scanId: number) => {
+        if (scanId !== scanIdRef.current) return;
         if (found.length === 0) {
             setSuppressed(0);
             setStatusMsg(nothingFoundMessage());
@@ -310,8 +320,10 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         // matched, not by the library — so a decision can be checked against
         // the file as it is now. It also pre-fills the compare cards' sizes.
         const paths = [...new Set(found.flatMap(g => g.files))];
-        statsRef.current = await window.api.getFileInfo(paths).catch(() => ({}));
-        setFileInfos(statsRef.current);
+        const stats = await window.api.getFileInfo(paths).catch(() => ({}));
+        if (scanId !== scanIdRef.current) return;
+        statsRef.current = stats;
+        setFileInfos(stats);
 
         const open: DuplicateGroup[] = [];
         for (const group of found) {
@@ -505,7 +517,10 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     });
 
     const startScan = async () => {
+        const scanId = ++scanIdRef.current;
+        const stale = () => scanId !== scanIdRef.current;
         await holdRef.current.flush();
+        if (stale()) return;
         setStep('scanning');
         setProgress(0);
         setStatusMsg('Scanning files...');
@@ -515,7 +530,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
 
             if (level.threshold === null) {
                 const result = await window.api.scanDedupeExact(scanRoots, includeVideos);
-                await enterReview(result.map(g => ({ ...g, type: 'exact' as const })));
+                await enterReview(result.map(g => ({ ...g, type: 'exact' as const })), scanId);
                 return;
             }
 
@@ -524,6 +539,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             setStatusMsg('Finding files...');
             const images = await window.api.scanDedupeFiles(scanRoots, 'images');
             const videos = includeVideos ? await window.api.scanDedupeFiles(scanRoots, 'videos') : [];
+            if (stale()) return;
             const all = [...images, ...videos];
 
             // Hashes an earlier scan computed are still good for any file
@@ -531,6 +547,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             // stamps are each file's size:mtime *now*, before any hashing,
             // and go back with every hash that is stored.
             const { known, stamps } = await window.api.getCachedHashes(all);
+            if (stale()) return;
             // A blank video hash was stored before flat frames were skipped:
             // sample that video again rather than match it to every other.
             for (const v of videos) if (known[v] !== undefined && isBlankHash(known[v])) delete known[v];
@@ -579,11 +596,13 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
 
             for (let i = 0; i < vid.missing.length; i++) {
                 const hash = await hashVideoFrame(vid.missing[i]);
+                // What was hashed is kept either way: the next scan reuses it.
                 if (hash) {
                     const entry = { path: vid.missing[i], hash };
                     fresh.push(entry);
                     remember([entry]);
                 }
+                if (stale()) return;
                 tick(img.missing.length + i + 1);
             }
 
@@ -608,8 +627,9 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             workerRef.current = null;
             const newGroups: DuplicateGroup[] = similar.map(files => ({ hash: '', files, type: 'similar' as const }));
 
-            await enterReview(newGroups);
+            await enterReview(newGroups, scanId);
         } catch (e) {
+            if (stale()) return;
             console.error(e);
             setStatusMsg('Error during scan.');
             setStep('done');
@@ -672,9 +692,15 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         nextGroup();
         await holdTrash({
             commit: async () => {
+                // Checked against the disk like the page view and the exact
+                // clear: the window is long enough for the kept photo to have
+                // gone, and then this would trash the last copy of it.
+                const now = await window.api.getFileInfo([...kept, ...trash]).catch(() => ({}));
+                const { confirmed, leftAlone } = confirmTrash([{ kind: 'trash', keep: kept, trash }], statsRef.current, now);
+                setClearSkipped(prev => prev + leftAlone);
                 let freed = 0;
                 let count = 0;
-                for (const path of trash) {
+                for (const path of confirmed.flatMap(d => d.trash)) {
                     if (await deleteFile(path)) {
                         freed += bytesOf([path], statsRef.current);
                         count++;

@@ -26,6 +26,8 @@ import {
 import { availabilityOf, folderState, type Availability } from './libraryAvailability'
 import { sanitizeUploadName, receiveUpload } from './guestUpload'
 import { createImageDeriver } from './imageDeriver'
+import { writeCacheEntry } from './imageCache'
+import { createExitWork, createSerialQueue } from './exitWork'
 import { openStampedCacheFile, LIBRARY_SIZED_MAX_ENTRIES } from './stampedCache'
 import { lookupDates, DATE_CACHE_VERSION } from './dateTaken'
 import { lookupHashes, storeHashes, isHash, HASH_CACHE_VERSION } from './perceptualHashCache'
@@ -379,7 +381,13 @@ app.on('second-instance', async (_event, argv) => {
   // The renderer opens it, waiting for its drive if need be — the same road
   // as a folder given at first launch.
   const dir = findDirectoryInArgs(argv.slice(1));
-  if (dir && win) win.webContents.send('app:openDir', dir);
+  if (win) {
+    if (dir) win.webContents.send('app:openDir', dir);
+  } else if (app.isReady()) {
+    // Running with its window closed (macOS): open one, on that folder.
+    relaunchDir = dir;
+    createWindow();
+  }
 });
 
 // Expose the Chrome DevTools Protocol when explicitly requested (automation/debugging)
@@ -388,6 +396,10 @@ if (process.env.PHOTO_SLAP_DEBUG_PORT) {
 }
 
 let win: BrowserWindow | null = null
+/** The folder a second launch named while no window was open. */
+let relaunchDir: string | null = null
+
+const exitWork = createExitWork();
 
 // Media appearing in (or disappearing from) the folders on show while the
 // app runs. The renderer registers the roots over `dir:watch`.
@@ -411,6 +423,10 @@ function isNewerVersion(latest: string, current: string): boolean {
   return false;
 }
 
+/** A message box, attached to the window when there is one. */
+const showMessage = (options: Electron.MessageBoxOptions) =>
+  win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options);
+
 async function checkForUpdates(interactive: boolean) {
   const current = app.getVersion();
   try {
@@ -419,7 +435,7 @@ async function checkForUpdates(interactive: boolean) {
     const release = await res.json() as { tag_name: string; html_url: string };
 
     if (isNewerVersion(release.tag_name, current)) {
-      const { response } = await dialog.showMessageBox(win!, {
+      const { response } = await showMessage({
         type: 'info',
         message: `photo-slap ${release.tag_name.replace(/^v/, '')} is available`,
         detail: `You have ${current}. Download the new version from GitHub Releases.`,
@@ -428,7 +444,7 @@ async function checkForUpdates(interactive: boolean) {
       });
       if (response === 0) shell.openExternal(release.html_url);
     } else if (interactive) {
-      await dialog.showMessageBox(win!, {
+      await showMessage({
         type: 'info',
         message: "You're up to date",
         detail: `photo-slap ${current} is the latest version.`,
@@ -436,7 +452,7 @@ async function checkForUpdates(interactive: boolean) {
     }
   } catch (e) {
     if (interactive) {
-      await dialog.showMessageBox(win!, {
+      await showMessage({
         type: 'warning',
         message: 'Update check failed',
         detail: String(e),
@@ -711,6 +727,20 @@ function createWindow() {
     visualEffectState: 'active',
   })
 
+  // On macOS the app outlives its window. Left pointing at the destroyed one,
+  // the next menu click — or the next photo copied into the folder that was
+  // open — threw "Object has been destroyed" in main. And what the window had
+  // asked for goes with it: the display was kept awake, and the remote's
+  // address kept answering, for a show that was no longer there.
+  const opened = win;
+  opened.on('closed', () => {
+    if (win !== opened) return;
+    win = null;
+    mediaWatcher.close();
+    setDisplayAwake(false);
+    stopRemote();
+  });
+
   if (UNOBTRUSIVE) {
     app.dock?.hide();
     win.once('ready-to-show', () => {
@@ -794,7 +824,11 @@ ipcMain.handle('app:getAutoOpen', async () => {
 });
 
 // The folder the app was launched with, whether or not it is there yet.
-ipcMain.handle('app:getLaunchDir', () => resolveAutoOpenDir());
+ipcMain.handle('app:getLaunchDir', () => {
+  const dir = relaunchDir;
+  relaunchDir = null;
+  return dir ?? resolveAutoOpenDir();
+});
 
 /*
  * Whether each folder about to be opened is there, and if not, whether its
@@ -862,7 +896,9 @@ ipcMain.handle('file:unlock', async (_event, filePath: string) => {
   return result;
 });
 
-ipcMain.handle('file:delete', async (_event, filePath: string) => {
+ipcMain.handle('file:delete', (_event, filePath: string) => exitWork.track(trashFile(filePath)));
+
+async function trashFile(filePath: string): Promise<{ ok: boolean; reason?: string }> {
   try {
     await shell.trashItem(assertAllowedPath(filePath));
     return { ok: true };
@@ -889,7 +925,7 @@ ipcMain.handle('file:delete', async (_event, filePath: string) => {
     // different actions, and a bare "it did not work" calls for none.
     return { ok: false, reason: (e as Error)?.message ?? 'unknown error' };
   }
-});
+}
 
 // Quick-move: relocate a file into one of the configured target folders
 ipcMain.handle('file:move', async (_event, filePath: string, destDir: string) => {
@@ -984,12 +1020,16 @@ async function thumbnailFor(filePath: string | null) {
   }
 }
 
+function stopRemote() {
+  stopRemoteServer();
+  // Nothing can read the mirror once the server is down, and a
+  // library-sized copy of the list has no business outliving it.
+  remoteLibrary = [];
+}
+
 ipcMain.handle('remote:setEnabled', async (_event, enabled: boolean) => {
   if (!enabled) {
-    stopRemoteServer();
-    // Nothing can read the mirror once the server is down, and a
-    // library-sized copy of the list has no business outliving it.
-    remoteLibrary = [];
+    stopRemote();
     return null;
   }
   try {
@@ -1025,14 +1065,15 @@ ipcMain.handle('remote:getUrl', () => getRemoteUrl());
 
 // Keep the display awake while a slideshow or video is playing
 let powerBlockerId: number | null = null;
-ipcMain.handle('power:setBlocked', (_event, blocked: boolean) => {
+function setDisplayAwake(blocked: boolean) {
   if (blocked && powerBlockerId === null) {
     powerBlockerId = powerSaveBlocker.start('prevent-display-sleep');
   } else if (!blocked && powerBlockerId !== null) {
     powerSaveBlocker.stop(powerBlockerId);
     powerBlockerId = null;
   }
-});
+}
+ipcMain.handle('power:setBlocked', (_event, blocked: boolean) => setDisplayAwake(blocked));
 
 /**
  * Whether a file the slideshow failed to show is gone, or its library is
@@ -1099,13 +1140,15 @@ ipcMain.handle('dedupe:hashes:put', async (_event, entries: unknown) => {
 });
 
 // --------- Library metadata (favorites & tags, stored with the photos) ---------
-ipcMain.handle('library:load', async (_event, roots: string[]) => {
-  return await loadLibraryMeta(assertAllowedPaths(roots));
-});
+// One at a time, in the order asked: two saves overlapping could land the
+// older one last, and a load overlapping a save could read the file before it.
+const inLibraryOrder = createSerialQueue();
 
-ipcMain.handle('library:save', async (_event, roots: string[], meta: LibraryMeta) => {
-  await saveLibraryMeta(assertAllowedPaths(roots), meta);
-});
+ipcMain.handle('library:load', (_event, roots: string[]) =>
+  inLibraryOrder(async () => loadLibraryMeta(assertAllowedPaths(roots))));
+
+ipcMain.handle('library:save', (_event, roots: string[], meta: LibraryMeta) =>
+  exitWork.track(inLibraryOrder(async () => saveLibraryMeta(assertAllowedPaths(roots), meta))));
 
 /**
  * A cancel is matched to the scan it was meant for.
@@ -1161,7 +1204,9 @@ ipcMain.handle('library:health', async (_event, roots: string[], options?: { dee
   // the full price again.
   if (verified?.dirty) {
     try {
-      await fs.writeFile(deepVerifyPath(), JSON.stringify(verified.entries()));
+      // By rename, like every other cache: cut off mid-write it was half a
+      // file, and the next deep scan decoded the whole library again.
+      await writeCacheEntry(deepVerifyPath(), Buffer.from(JSON.stringify(verified.entries())));
     } catch (err) {
       console.error('Could not save the deep-scan cache:', err);
     }
@@ -1172,12 +1217,12 @@ ipcMain.handle('library:health', async (_event, roots: string[], options?: { dee
 ipcMain.handle('library:health:repair', async (_event, roots: string[], action: 'remove-orphans' | 'quarantine-corrupt', paths: string[] = []) => {
   const safeRoots = assertAllowedPaths(roots);
   if (action === 'remove-orphans') {
-    return { removed: await removeOrphanedLibraryMeta(safeRoots), quarantined: [], failed: [] };
+    return { removed: await inLibraryOrder(() => removeOrphanedLibraryMeta(safeRoots)), quarantined: [], failed: [] };
   }
   if (action === 'quarantine-corrupt') {
     const failed: QuarantineFailure[] = [];
     const quarantined = await quarantineCorruptFiles(safeRoots, paths, f => failed.push(f));
-    const removed = quarantined.length > 0 ? await removeOrphanedLibraryMeta(safeRoots) : [];
+    const removed = quarantined.length > 0 ? await inLibraryOrder(() => removeOrphanedLibraryMeta(safeRoots)) : [];
     logQuarantineFailures('quarantine-failed', failed);
     return { removed, quarantined, failed };
   }
@@ -1422,12 +1467,22 @@ app.on('window-all-closed', () => {
   }
 })
 
-app.on('will-quit', () => {
+// What a quit must not cut off: a sidecar being written, a file on its way to
+// the Trash. Held for that alone and briefly — usually milliseconds.
+const EXIT_WORK_LIMIT_MS = 3000;
+let exitWaited = false;
+
+app.on('will-quit', event => {
   settings.close()
   mediaWatcher.close()
   // Best effort: the debounce may still be holding the last batch.
   void dateCacheFile.flush()
   void hashCacheFile.flush()
+  if (exitWork.pending > 0 && !exitWaited) {
+    exitWaited = true;
+    event.preventDefault();
+    void exitWork.settled(EXIT_WORK_LIMIT_MS).then(() => app.quit());
+  }
 })
 
 app.on('activate', () => {

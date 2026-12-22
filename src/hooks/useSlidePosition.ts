@@ -18,6 +18,17 @@ import { resolvePosition, survivingNeighbourPath, type PendingPosition } from '.
 export function useSlidePosition(files: readonly MediaFile[]) {
     const [index, setIndex] = useState(0);
     const pending = useRef<PendingPosition>(null);
+    /**
+     * The slide that was showing when a "stay here" request was made, or null
+     * for a request that names where to go outright (an undo, a Resume).
+     *
+     * `hold` and `pinSurvivorOf` mean *wherever the viewer is now*, and the
+     * list they are waiting for can be a while coming: a re-scan after a
+     * quarantine restore, dates being read for a date sort. The show moves on
+     * meanwhile, and taking the request literally then pulled it back to a
+     * slide it had already left.
+     */
+    const askedFrom = useRef<string | null>(null);
 
     // A mirror, so `resolveFor` can stay referentially stable: it is called
     // from the derive, which is itself a dependency of the effect that owns
@@ -49,9 +60,11 @@ export function useSlidePosition(files: readonly MediaFile[]) {
         // landing before the first rebuild ran shared it: the first rebuild
         // spent it, and the second, finding nothing asked for, went to slide 1.
         const showing = filesRef.current[indexRef.current]?.path;
-        const wanted = pending.current
+        const moved = askedFrom.current !== null && askedFrom.current !== showing;
+        const wanted = (moved ? null : pending.current)
             ?? (unasked === 'stay' && showing ? { kind: 'path' as const, path: showing } : null);
         pending.current = null;
+        askedFrom.current = null;
         const resolved = resolvePosition(wanted, list, indexRef.current);
         // Current at once, not when this render's effects run. A removal can
         // land in between — the duplicate review trashes a group one file
@@ -71,16 +84,20 @@ export function useSlidePosition(files: readonly MediaFile[]) {
     /** Land on this file once the list is rebuilt. `null` clears the request. */
     const pinPath = useCallback((path: string | null) => {
         pending.current = path === null ? null : { kind: 'path', path };
+        askedFrom.current = null;
     }, []);
 
     /** Land on this index once the list is rebuilt — Resume, and new folders. */
     const pinIndex = useCallback((wanted: number) => {
         pending.current = { kind: 'index', index: wanted };
+        askedFrom.current = null;
     }, []);
 
     /** Stay on the slide now showing, whatever the rebuild does to the list. */
     const hold = useCallback(() => {
-        pinPath(filesRef.current[indexRef.current]?.path ?? null);
+        const showing = filesRef.current[indexRef.current]?.path ?? null;
+        pinPath(showing);
+        askedFrom.current = showing;
     }, [pinPath]);
 
     /**
@@ -88,7 +105,9 @@ export function useSlidePosition(files: readonly MediaFile[]) {
      * one, else the previous, so repeated deletes walk forward.
      */
     const pinSurvivorOf = useCallback((removed: Iterable<string>) => {
+        const showing = filesRef.current[indexRef.current]?.path ?? null;
         pinPath(survivingNeighbourPath(filesRef.current, indexRef.current, new Set(removed)));
+        askedFrom.current = showing;
     }, [pinPath]);
 
     // Self-heal an index left past the end of a list that shrank without
@@ -113,6 +132,7 @@ export function useSlidePosition(files: readonly MediaFile[]) {
         if (files === resolvedListRef.current) return;
         setIndex(resolvePosition(pending.current, files, indexRef.current));
         pending.current = null;
+        askedFrom.current = null;
     }, [files]);
 
     return useMemo(

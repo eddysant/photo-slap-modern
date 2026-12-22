@@ -44,6 +44,7 @@ export function LibraryHealthModal({ isOpen, roots, onClose, onReport, onFilesMo
     useEffect(() => {
         if (!isOpen || roots.length === 0) return;
         let dropped = false;
+        let running = true;
         setReport(null);
         setError(null);
         setProgress(null);
@@ -61,8 +62,16 @@ export function LibraryHealthModal({ isOpen, roots, onClose, onReport, onFilesMo
                 if (!result.cancelled && !result.incomplete) onReport(result);
             })
             .catch(() => { if (!dropped) setError('The library health scan could not be completed.'); })
-            .finally(() => { if (!dropped) setProgress(null); });
-        return () => { dropped = true; stopListening(); };
+            .finally(() => { running = false; if (!dropped) setProgress(null); });
+        return () => {
+            dropped = true;
+            stopListening();
+            // Nobody is waiting for this one any more. Left running, a deep
+            // scan went on decoding for minutes behind a closed panel, and
+            // reopening it started a second alongside. What it had decoded is
+            // kept for the next (deepVerifyCache.ts).
+            if (running) void window.api.cancelLibraryHealth();
+        };
     }, [isOpen, roots, scanRevision, deep, onReport]);
 
     const repair = async (action: LibraryHealthRepairAction) => {

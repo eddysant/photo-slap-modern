@@ -24,8 +24,11 @@ const asDirs = (dirs: string | string[]) => (Array.isArray(dirs) ? dirs : [dirs]
  * the duplicate finder silently ignored them while the slideshow (which
  * lowercases the extension before matching) showed them. Keep this in step
  * with fileScanner.ts.
+ *
+ * `suppressErrors` for the same reason: one folder the OS will not list used
+ * to fail the whole scan, where the slideshow skips it and carries on.
  */
-const GLOB_OPTIONS = { absolute: true, onlyFiles: true, caseSensitiveMatch: false, followSymbolicLinks: false } as const;
+const GLOB_OPTIONS = { absolute: true, onlyFiles: true, caseSensitiveMatch: false, followSymbolicLinks: false, suppressErrors: true } as const;
 
 /** Hashing reads whole files; a few at once keeps the disk busy without thrashing. */
 const HASH_CONCURRENCY = 8;

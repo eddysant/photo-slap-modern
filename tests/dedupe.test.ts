@@ -107,3 +107,24 @@ describe('one file under two names is not a duplicate', () => {
         }
     });
 });
+
+/**
+ * One folder nobody may list — most external drives have one at their root —
+ * used to fail the whole scan. (Root can list anything, and passes either way.)
+ */
+describe('a folder that cannot be listed', () => {
+    it('is passed over, and the rest is compared', async () => {
+        const root = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-dedupe-locked-'));
+        const locked = path.join(root, 'Private');
+        await fs.mkdir(locked);
+        for (const name of ['a.jpg', 'b.jpg']) await fs.writeFile(path.join(root, name), 'identical-bytes');
+        await fs.chmod(locked, 0);
+        try {
+            expect(await findExactDuplicates(root)).toHaveLength(1);
+            expect(await scanFiles(root)).toHaveLength(2);
+        } finally {
+            await fs.chmod(locked, 0o755);
+            await fs.rm(root, { recursive: true, force: true });
+        }
+    });
+});

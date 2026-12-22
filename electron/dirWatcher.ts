@@ -258,10 +258,8 @@ export class DirectoryWatcher {
     acknowledge(filePath: string): void {
         const resolved = path.resolve(filePath);
         for (const [root, known] of this.known) {
-            if (isWithin(root, resolved)) {
-                known.add(resolved);
-                return;
-            }
+            // Every root that holds it: a folder can be open beside its parent.
+            if (isWithin(root, resolved)) known.add(resolved);
         }
     }
 

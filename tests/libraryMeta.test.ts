@@ -439,3 +439,71 @@ describe('a sidecar is never left half-written, or written over when unreadable'
         expect((await loadLibraryMeta([root])).favorites).toEqual([path.join(root, 'd.jpg')]);
     });
 });
+
+/**
+ * Most external drives have a folder at their root that nobody may list.
+ * The search for sidecars threw on it, so opening such a drive neither
+ * loaded nor saved a single favorite.
+ */
+describe('a folder that cannot be listed', () => {
+    let root: string;
+    const refuse = (name: string, code: string) => {
+        const real = fs.readdir.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+        return vi.spyOn(fs, 'readdir').mockImplementation(((dir: string, options: unknown) =>
+            path.basename(String(dir)) === name
+                ? Promise.reject(Object.assign(new Error(code), { code }))
+                : real(dir, options)) as unknown as typeof fs.readdir);
+    };
+    const meta = (favorites: string[]): LibraryMeta => ({ favorites, tags: {}, tagNames: [], ratings: {}, culling: {} });
+
+    beforeEach(async () => {
+        root = await fs.mkdtemp(path.join(os.tmpdir(), 'ps-refused-'));
+        for (const d of ['Private', 'Trip', '.hidden']) await fs.mkdir(path.join(root, d));
+        invalidateSidecarDirs();
+        await saveLibraryMeta([path.join(root, 'Trip')], meta([path.join(root, 'Trip/b.jpg')]));
+        invalidateSidecarDirs();
+    });
+    afterEach(async () => {
+        vi.restoreAllMocks();
+        invalidateSidecarDirs();
+        await fs.rm(root, { recursive: true, force: true });
+    });
+
+    it('is passed over, and the rest is read and written', async () => {
+        refuse('Private', 'EACCES');
+        expect((await loadLibraryMeta([root])).favorites).toEqual([path.join(root, 'Trip/b.jpg')]);
+        invalidateSidecarDirs();
+        await saveLibraryMeta([root], meta([path.join(root, 'a.jpg'), path.join(root, 'Trip/b.jpg')]));
+        expect((await loadLibraryMeta([root])).favorites).toEqual([path.join(root, 'Trip/b.jpg'), path.join(root, 'a.jpg')].sort());
+    });
+
+    /** The same with the real thing. (Root can list anything, and passes either way.) */
+    it('is passed over when the OS is what refuses it', async () => {
+        const locked = path.join(root, 'Private');
+        await fs.chmod(locked, 0);
+        try {
+            expect((await loadLibraryMeta([root])).favorites).toEqual([path.join(root, 'Trip/b.jpg')]);
+        } finally {
+            await fs.chmod(locked, 0o755);
+        }
+    });
+
+    /** A drive that failed is not a library with nothing in it. */
+    it('is an error when it failed rather than refused, or is the library itself', async () => {
+        refuse('Trip', 'EIO');
+        await expect(loadLibraryMeta([root])).rejects.toThrow('EIO');
+        await expect(saveLibraryMeta([root], meta([]))).rejects.toThrow('EIO');
+        vi.restoreAllMocks();
+        await expect(loadLibraryMeta([path.join(root, 'gone')])).rejects.toThrow('ENOENT');
+        expect((await loadLibraryMeta([root])).favorites).toHaveLength(1);
+    });
+
+    it('a sidecar that could not be read is not taken for an empty one', async () => {
+        const real = fs.readFile.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+        vi.spyOn(fs, 'readFile').mockImplementation(((file: string, options: unknown) =>
+            String(file).endsWith(SIDECAR_NAME)
+                ? Promise.reject(Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }))
+                : real(file, options)) as unknown as typeof fs.readFile);
+        await expect(loadLibraryMeta([root])).rejects.toThrow('ETIMEDOUT');
+    });
+});

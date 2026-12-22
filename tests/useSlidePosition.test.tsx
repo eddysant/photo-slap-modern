@@ -173,17 +173,54 @@ describe('useSlidePosition', () => {
      */
     it('pins against the list the derive just resolved, before its effects run', () => {
         const all = ['a', 'b', 'c', 'd'].map(n => file(`${n}.jpg`));
-        const { result } = mount(all);
+        const { result, rerender } = mount(all);
         const reordered = [all[3], all[2], all[1], all[0]]; // a re-sort: d c b a
         act(() => {
             result.current.pinIndex(1);                        // land on c.jpg
             result.current.goTo(result.current.resolveFor(reordered));
             result.current.pinSurvivorOf(['/lib/c.jpg']);      // delete it at once
+            rerender({ f: reordered });                        // the render the derive asked for
         });
         let next = -1;
         act(() => { next = result.current.resolveFor(reordered.filter(f => f.name !== 'c.jpg')); });
         // c's survivor in the list on screen (d c b a) is b, not d.
         expect(reordered.filter(f => f.name !== 'c.jpg')[next]?.name).toBe('b.jpg');
+    });
+
+    /**
+     * `hold` means "stay where the viewer is", and the list it waits for can
+     * take a while: a re-scan, dates being read. A show that moved on in the
+     * meantime was pulled back to the slide it had left.
+     */
+    it('does not go back to a slide the show has since left', () => {
+        const { result } = mount();
+        act(() => { result.current.goTo(1); });
+        act(() => { result.current.hold(); });             // on b.jpg
+        act(() => { result.current.goTo(2); });            // the timer: c.jpg
+        const longer = [file('0.jpg'), ...four];
+        let resolved = -1;
+        act(() => { resolved = result.current.resolveFor(longer, 'stay'); });
+        expect(longer[resolved].name).toBe('c.jpg');
+    });
+
+    it('nor to the survivor of a removal it has moved past', () => {
+        const { result } = mount();
+        act(() => { result.current.pinSurvivorOf(['/lib/a.jpg']); });   // on a: survivor b
+        act(() => { result.current.goTo(3); });
+        const shorter = four.slice(1);
+        let resolved = -1;
+        act(() => { resolved = result.current.resolveFor(shorter, 'stay'); });
+        expect(shorter[resolved].name).toBe('d.jpg');
+    });
+
+    /** An undo asks for a photo by name, wherever the show has got to. */
+    it('still goes to a file pinned outright', () => {
+        const { result } = mount();
+        act(() => { result.current.pinPath('/lib/b.jpg'); });
+        act(() => { result.current.goTo(3); });
+        let resolved = -1;
+        act(() => { resolved = result.current.resolveFor(four, 'stay'); });
+        expect(resolved).toBe(1);
     });
 
     /**

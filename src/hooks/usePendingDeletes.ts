@@ -168,7 +168,9 @@ export function usePendingDeletes({ onRemoved, onRestored }: PendingDeletesOptio
             const files = pendingRef.current;
             if (!files) return;
             pendingRef.current = null;
-            void trashNow(files);
+            // All asked for at once: one after another, the page is gone
+            // before the first has answered and the rest are never sent.
+            for (const file of files) void window.api.deleteFile(file.path).catch(() => { });
         };
         window.addEventListener('beforeunload', commitOnExit);
         return () => {
@@ -176,7 +178,7 @@ export function usePendingDeletes({ onRemoved, onRestored }: PendingDeletesOptio
             if (timerRef.current) clearTimeout(timerRef.current);
             commitOnExit();
         };
-    }, [trashNow]);
+    }, []);
 
     return { pending, requestDelete, undo, flush };
 }
