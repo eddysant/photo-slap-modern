@@ -65,6 +65,9 @@ export function useVideoElement({
 }: VideoElementOptions) {
     const videoRef = useRef<HTMLVideoElement | null>(null);
     const bgVideoRef = useRef<HTMLVideoElement | null>(null);
+    /** Which file each element was attached for. */
+    const videoPathRef = useRef<string | null>(null);
+    const bgVideoPathRef = useRef<string | null>(null);
     const [progress, setProgress] = useState(0);
     const [isUserPaused, setIsUserPaused] = useState(false);
 
@@ -105,19 +108,45 @@ export function useVideoElement({
      * Attach the main video. The volume is set here as well as in the effect
      * below because a newly mounted element starts at full volume, and the
      * effect runs a frame later — long enough to be heard.
+     *
+     * Two slides are mounted during a transition, and each holds an element
+     * of its own, so an element is remembered with the path it belongs to and
+     * only ever lets go of itself. Both halves were missing:
+     *
+     * - With one slide leaving before the next arrives (every transition but
+     *   the reveals), the ref still held the outgoing clip when the path
+     *   changed, and the play effect played it: every clip that ended started
+     *   again from the beginning on its way out, and one shorter than the
+     *   transition ended a second time and moved the show on twice.
+     * - With both mounted at once (star, iris, blinds), the outgoing clip
+     *   unmounts *after* the incoming one has attached, and its detach
+     *   cleared the ref: pause, seek and volume then did nothing to the clip
+     *   on screen.
      */
     const attachVideo = useCallback((el: HTMLVideoElement | null) => {
+        if (!el) { videoRef.current = null; return; }
         videoRef.current = el;
-        if (!el) return;
+        videoPathRef.current = path;
         el.volume = volume;
         el.muted = isMuted;
         applyPlayState(el);
-    }, [volume, isMuted]);
+        return () => { if (videoRef.current === el) videoRef.current = null; };
+    }, [volume, isMuted, path]);
 
     const attachBgVideo = useCallback((el: HTMLVideoElement | null) => {
+        if (!el) { bgVideoRef.current = null; return; }
         bgVideoRef.current = el;
-        if (el) applyPlayState(el);
-    }, []);
+        bgVideoPathRef.current = path;
+        applyPlayState(el);
+        return () => { if (bgVideoRef.current === el) bgVideoRef.current = null; };
+    }, [path]);
+
+    // Let go of an element that belongs to a slide on its way out. Declared
+    // before the effects that drive the elements, so none of them reaches it.
+    useEffect(() => {
+        if (videoPathRef.current !== path) videoRef.current = null;
+        if (bgVideoPathRef.current !== path) bgVideoRef.current = null;
+    }, [path]);
 
     useEffect(() => {
         const el = videoRef.current;

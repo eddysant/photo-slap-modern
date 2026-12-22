@@ -197,6 +197,8 @@ export function GridView({
             if (inOtherField) return;
             if (inFilter && n.filter && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
             if (inFilter && (e.key === 'Home' || e.key === 'End')) return;
+            // Enter on a focused toolbar button is that button's own press.
+            if (e.key === 'Enter' && target?.closest?.('button') && !target.closest('.grid-cell')) return;
             if (e.key === 'Enter') {
                 const hit = n.visible[n.cursorPos];
                 if (!hit) return;

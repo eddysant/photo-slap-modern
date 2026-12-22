@@ -169,7 +169,7 @@ describe('drift guards', () => {
         expect(calls('nextSlide')).toBe(1);  // inside nextFrom
         expect(calls('prevSlide')).toBe(1);  // inside prevFrom
         expect(calls('jumpTo')).toBe(1);     // inside jumpFrom
-        expect(app).toMatch(/onAdvance: advanceOnTimer/);
+        expect(app).toMatch(/onAdvance: nextFrom/);
         expect(app).not.toMatch(/onClick=\{(nextSlide|prevSlide)\}/);
         expect(app).not.toMatch(/'(next|prev)': (nextSlide|prevSlide),/);
     });

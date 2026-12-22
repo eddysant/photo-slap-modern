@@ -1,6 +1,5 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import glob from 'fast-glob';
 import { isWithin } from './pathAccess';
 import { writeCacheEntry as writeAtomically } from './imageCache';
 
@@ -103,15 +102,43 @@ export function mergeSidecars(sidecars: Sidecar[]): LibraryMeta {
  */
 const sidecarDirsByRoot = new Map<string, Set<string>>();
 
+/** A folder the OS will not let anyone list, as opposed to one that failed. */
+const REFUSED = new Set(['EACCES', 'EPERM', 'ENOENT']);
+
+/**
+ * Collect every sidecar at or below `dir`.
+ *
+ * A walk of its own rather than a glob, because the glob threw on the first
+ * folder it was refused — and most external drives have one at their root
+ * (`.Spotlight-V100`, `.Trashes`). Opening such a drive then loaded no
+ * favorites, tags or ratings, and saved none either. A refused folder is
+ * skipped here, as `scanDirectory` skips it: nothing in it can be shown.
+ *
+ * Any other failure still throws, and so does not being able to list the root
+ * itself. A drive that has gone away is not a library with no sidecars, and
+ * reading it as one lets the next save write that emptiness over them.
+ *
+ * Hidden folders and symlinks are not entered: `scanDirectory` offers no file
+ * from either, so neither can hold a sidecar this library uses.
+ */
+async function walkForSidecars(dir: string, found: string[], isRoot = false): Promise<void> {
+    let entries;
+    try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch (e) {
+        if (!isRoot && REFUSED.has((e as NodeJS.ErrnoException).code ?? '')) return;
+        throw e;
+    }
+    await Promise.all(entries.map(entry => {
+        if (entry.name === SIDECAR_NAME && !entry.isDirectory()) found.push(path.join(dir, entry.name));
+        else if (entry.isDirectory() && !entry.name.startsWith('.')) return walkForSidecars(path.join(dir, entry.name), found);
+    }));
+}
+
 async function findSidecarFiles(root: string): Promise<string[]> {
     const resolved = path.resolve(root);
-    const nested = await glob(`**/${SIDECAR_NAME}`, {
-        cwd: resolved.replace(/\\/g, '/'),
-        absolute: true,
-        onlyFiles: true,
-        dot: true,
-    });
-    const files = nested.map(p => path.normalize(p));
+    const files: string[] = [];
+    await walkForSidecars(resolved, files, true);
     sidecarDirsByRoot.set(resolved, new Set(files.map(f => path.dirname(f))));
     return files;
 }
@@ -165,13 +192,19 @@ export function invalidateSidecarDirs(roots?: string[]): void {
 const unreadableSidecars = new Set<string>();
 
 async function readSidecar(file: string): Promise<Sidecar | null> {
+    const dir = path.dirname(file);
     let text: string;
     try {
         text = await fs.readFile(file, 'utf8');
-    } catch {
-        return null; // gone, or the drive is — nothing to protect
+    } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT') return null; // gone since the walk
+        // Failing to read it says nothing about what is in it. Passed over,
+        // the next save would replace it with whatever did load.
+        if (code !== 'EACCES' && code !== 'EPERM') throw e;
+        unreadableSidecars.add(dir);
+        return null;
     }
-    const dir = path.dirname(file);
     try {
         const data = JSON.parse(text) as SidecarData;
         if (!data || typeof data !== 'object') throw new Error('not a sidecar');

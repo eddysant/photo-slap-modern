@@ -285,6 +285,16 @@ function readBody(req: http.IncomingMessage, limit: number): Promise<Buffer | nu
     });
 }
 
+/** A request's JSON object, or an empty one for anything that is not. */
+function parseJsonBody(body: Buffer | null): Record<string, unknown> {
+    try {
+        const parsed: unknown = JSON.parse(body?.toString() ?? '');
+        return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {};
+    } catch {
+        return {};
+    }
+}
+
 let server: http.Server | null = null;
 let currentUrl: string | null = null;
 
@@ -304,7 +314,17 @@ export async function startRemoteServer(callbacks: RemoteCallbacks): Promise<str
     });
 
     server = http.createServer(async (req, res) => {
-        const url = new URL(req.url ?? '/', 'http://localhost');
+        // `//` is a request line anyone on the network can send, and it does
+        // not parse: outside a try, that was an unhandled rejection in main,
+        // before the token was even looked at.
+        let url: URL;
+        try {
+            url = new URL(req.url ?? '/', 'http://localhost');
+        } catch {
+            res.writeHead(400);
+            res.end();
+            return;
+        }
         const client = clientKey(req.socket.remoteAddress);
 
         // A wrong token from a client that has been guessing costs it a
@@ -340,7 +360,7 @@ export async function startRemoteServer(callbacks: RemoteCallbacks): Promise<str
                 res.end(JSON.stringify(page));
             } else if (req.method === 'POST' && url.pathname === '/api/queue') {
                 const body = await readBody(req, 4096);
-                const { index } = JSON.parse(body?.toString() ?? '{}') as { index?: unknown };
+                const { index } = parseJsonBody(body) as { index?: unknown };
                 // Only ever an integer index into the list the renderer
                 // published; a client can still never name a path.
                 const wanted = typeof index === 'number' ? parseIndex(String(index)) : null;
@@ -367,7 +387,7 @@ export async function startRemoteServer(callbacks: RemoteCallbacks): Promise<str
                 }
             } else if (req.method === 'POST' && url.pathname === '/api/action') {
                 const body = await readBody(req, 4096);
-                const { action } = JSON.parse(body?.toString() ?? '{}') as { action?: string };
+                const { action } = parseJsonBody(body) as { action?: string };
                 if (action && ALLOWED_ACTIONS.has(action)) {
                     callbacks.dispatchAction(action);
                     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -378,7 +398,7 @@ export async function startRemoteServer(callbacks: RemoteCallbacks): Promise<str
                 }
             } else if (req.method === 'POST' && url.pathname === '/api/react') {
                 const body = await readBody(req, 4096);
-                const { emoji } = JSON.parse(body?.toString() ?? '{}') as { emoji?: string };
+                const { emoji } = parseJsonBody(body) as { emoji?: string };
                 if (emoji && ALLOWED_REACTIONS.has(emoji)) {
                     callbacks.sendReaction(emoji);
                     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -404,9 +424,10 @@ export async function startRemoteServer(callbacks: RemoteCallbacks): Promise<str
                 const held = known ? declared : MAX_UPLOAD_BYTES;
                 const reservation = budget.tryReserve(held);
                 if (!reservation.ok) return refuse(507, reservation.error);
-                const result = await callbacks.saveUpload(name, req, MAX_UPLOAD_BYTES);
-                // The reservation becomes what actually arrived, or nothing.
-                budget.release(held);
+                // The reservation becomes what actually arrived, or nothing —
+                // also when the save throws, or the budget shrinks for good.
+                const result = await callbacks.saveUpload(name, req, MAX_UPLOAD_BYTES)
+                    .finally(() => budget.release(held));
                 if (result.ok) budget.tryReserve(result.bytes ?? held);
                 if (result.ok) {
                     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -420,7 +441,7 @@ export async function startRemoteServer(callbacks: RemoteCallbacks): Promise<str
             }
         } catch (e) {
             console.error('Remote server error:', e);
-            res.writeHead(500);
+            if (!res.headersSent) res.writeHead(500);
             res.end();
         }
     });

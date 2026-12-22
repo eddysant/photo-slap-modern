@@ -362,7 +362,7 @@ export async function scanLibraryHealth(roots: string[], options: LibraryHealthO
         if (scan.errors.length > 0 && await availabilityOf(root, root) === 'unavailable') unreachableRoot = true;
         supported.push(...scan.files.map(file => ({ ...file, root })));
         const allFiles = await glob('**/*', {
-            cwd: root.replace(/\\/g, '/'), absolute: true, onlyFiles: true, dot: false,
+            cwd: root.replace(/\\/g, '/'), absolute: true, onlyFiles: true, dot: false, suppressErrors: true,
         });
         for (const filePath of allFiles) {
             const ext = path.extname(filePath).toLowerCase();

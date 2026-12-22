@@ -9,7 +9,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 const photo = (name: string) => ({ path: `/lib/${name}`, name, type: 'image' }) as MediaFile;
 const video = (name: string) => ({ path: `/lib/${name}`, name, type: 'video' }) as MediaFile;
 
-type Props = { file: MediaFile; onAdvance: () => void; isPlaying?: boolean; onStalled?: (f: MediaFile) => void };
+type Props = { file: MediaFile; onAdvance: (cause: string) => void; isPlaying?: boolean; onStalled?: (f: MediaFile) => void };
 const mount = (initial: Props) => renderHook((p: Props) => useSlideshowPlayback({
     isPlaying: p.isPlaying ?? true,
     currentFile: p.file,
@@ -78,6 +78,8 @@ describe('the video watchdog', () => {
         vi.advanceTimersByTime(VIDEO_STALL_TIMEOUT_MS);
         expect(stalled).toHaveBeenCalledTimes(1);
         expect(latest).toHaveBeenCalledTimes(1);
+        // One move, one cause: the trace took a stall for two requests at once.
+        expect(latest).toHaveBeenCalledWith('video-stall');
         expect(first).not.toHaveBeenCalled();
     });
 });

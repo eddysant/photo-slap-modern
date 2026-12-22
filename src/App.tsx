@@ -50,9 +50,15 @@ import { SETTINGS_PRESETS, type SettingsPresetName } from './settingsPresets'
 import { makeShuffleHistoryKey } from './shuffleHistory'
 import { healthIssuesByPath } from './gridFilters'
 
+/** Each file once: a folder opened beside its own subfolder lists it twice. */
+const uniqueByPath = (files: MediaFile[]): MediaFile[] => {
+  const seen = new Set<string>();
+  return files.filter(f => !seen.has(f.path) && seen.add(f.path));
+};
+
 const mergeScans = (results: ScanResult[]): ScanResult => ({
   paths: results.flatMap(r => r.paths),
-  files: results.flatMap(r => r.files),
+  files: uniqueByPath(results.flatMap(r => r.files)),
   errors: results.flatMap(r => r.errors),
 })
 
@@ -193,7 +199,6 @@ function App() {
   const slideTrace = useMemo(() => createSlideTrace({ write: p => window.api.logSlideTrace(p) }), []);
   const nextFrom = useCallback((cause: TraceCause) => { slideTrace.request(cause, 'next'); nextSlide(); }, [slideTrace, nextSlide]);
   const prevFrom = useCallback((cause: TraceCause) => { slideTrace.request(cause, 'prev'); prevSlide(); }, [slideTrace, prevSlide]);
-  const advanceOnTimer = useCallback(() => nextFrom('timer'), [nextFrom]);
   const jumpFrom = useCallback((cause: TraceCause, index: number, from: number) => { slideTrace.request(cause, 'jump'); jumpTo(index, from); }, [slideTrace, jumpTo]);
 
   // List-shaping settings just persist; the effect above re-derives the list
@@ -218,7 +223,7 @@ function App() {
       setCurrentDirs(result.paths);
       setHealthReport(null);
       resetDateCache();
-      setAllFiles(result.files); // the filter/sort effect below picks this up
+      setAllFiles(uniqueByPath(result.files)); // the filter/sort effect below picks this up
       // Photo-frame setups want the show to start immediately. Read from the
       // store, not from state: the launch-time auto-open is set up on the
       // first render, before settings have hydrated, so a closed-over value
@@ -488,10 +493,19 @@ function App() {
     window.api.watchDirs(currentDirs).catch(e => console.error('Could not watch folders:', e));
   }, [currentDirs]);
 
-  const { pending: pendingDelete, requestDelete, undo: undoDelete } = usePendingDeletes({
-    onRemoved: files => removeFromView(files.map(f => f.path)),
+  const { requestDelete, undo: undoDelete } = usePendingDeletes({
+    // Deleting also forgets the files' sidecar metadata, so favorites and tags
+    // for paths that no longer exist don't accumulate into orphan entries.
+    // Here, once per delete, and not in an effect: what is forgotten is kept
+    // for an undo, and forgetting a file a second time drops that too.
+    onRemoved: files => {
+      const paths = files.map(f => f.path);
+      removeFromView(paths);
+      meta.forget(paths);
+    },
     onRestored: (restored, reason, why) => {
       restoreToView(restored, reason);
+      meta.recall(restored.map(f => f.path)); // its favorite and tags with it
       // A file that could not be trashed reappearing with no explanation is
       // indistinguishable from a bug. It happens for real: an external drive
       // formatted exFAT has no .Trashes, so macOS refuses to trash at all.
@@ -512,12 +526,6 @@ function App() {
       }
     },
   });
-
-  // Deleting also forgets the files' sidecar metadata, so favorites and tags
-  // for paths that no longer exist don't accumulate into orphan entries.
-  useEffect(() => {
-    if (pendingDelete) meta.forget(pendingDelete.map(f => f.path));
-  }, [pendingDelete, meta]);
 
   // Where the last delete went, so a ⌘Z that arrives after the undo window
   // can say so instead of a bare "nothing to undo".
@@ -878,9 +886,19 @@ function App() {
 
   const toggleMute = () => setIsMuted(!isMuted);
 
+  /**
+   * Which slide the show is on, for the events of a slide that is leaving.
+   *
+   * During a transition the outgoing `<video>` is still mounted with the
+   * handlers of its last render, and it still fires: a clip ending or failing
+   * then advanced the show a second time, past a slide nobody had seen.
+   */
+  const showingRef = useRef<string | null>(null);
+  useEffect(() => { showingRef.current = currentFile?.path ?? null; }, [currentFile]);
+
   // Video End Handler
-  const handleVideoEnded = () => {
-    if (isPlaying) {
+  const handleVideoEnded = (file: MediaFile) => {
+    if (isPlaying && file.path === showingRef.current) {
       nextFrom('video-ended');
     }
   };
@@ -954,11 +972,10 @@ function App() {
   useEffect(() => { clearOutage(); }, [currentDirs, clearOutage]);
 
   const handleStalledVideo = useCallback((file: MediaFile) => {
-    slideTrace.request('video-stall', 'next'); // the timer's advance follows
     void diagnoseFailure(file.path).then(action => {
       if (action === 'skip') showToast(`Skipping ${file.name} — it won't play`);
     });
-  }, [diagnoseFailure, showToast, slideTrace]);
+  }, [diagnoseFailure, showToast]);
 
   const { notePlaybackProgress } = useSlideshowPlayback({
     // Nothing advances while the library is away: every slide would fail.
@@ -966,7 +983,7 @@ function App() {
     currentFile: files[currentIndex] ?? null,
     isUserPaused,
     slideDuration,
-    onAdvance: advanceOnTimer,
+    onAdvance: nextFrom,
     onStalled: handleStalledVideo,
   });
 
@@ -995,14 +1012,20 @@ function App() {
     removeFromView([file.path]);
   }, [diagnoseFailure, removeFromView, showToast, slideTrace]);
 
-  const handleVideoError = useCallback(async () => {
-    const file = files[currentIndex];
-    if (file && await diagnoseFailure(file.path) === 'wait') return;
-    showToast(file ? `Can't play ${file.name} — skipping` : "Can't play that video");
-    if (isPlaying) nextFrom('video-error');
-  }, [files, currentIndex, isPlaying, nextFrom, showToast, diagnoseFailure]);
+  // Read when the diagnosis comes back rather than when the clip failed: the
+  // answer takes a round trip, and the show can have moved on or been paused.
+  const videoErrorRef = useRef({ isPlaying, nextFrom });
+  useEffect(() => { videoErrorRef.current = { isPlaying, nextFrom }; }, [isPlaying, nextFrom]);
+  const handleVideoError = useCallback(async (file: MediaFile) => {
+    if (file.path !== showingRef.current) return;
+    if (await diagnoseFailure(file.path) === 'wait') return;
+    if (file.path !== showingRef.current) return;
+    showToast(`Can't play ${file.name} — skipping`);
+    if (videoErrorRef.current.isPlaying) videoErrorRef.current.nextFrom('video-error');
+  }, [showToast, diagnoseFailure]);
 
   // Keyboard shortcuts
+  const slideCovered = isGridOpen || isHealthOpen;
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Don't hijack keys while a form control has focus or a chord is held
@@ -1016,6 +1039,10 @@ function App() {
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // With a window over the slide only the keys that open and close windows
+      // work: Backspace in the grid trashed the photo hidden behind it, not
+      // the one selected in front.
+      if (slideCovered && !['g', '?', 'Escape'].includes(e.key)) return;
 
       if (cullingMode) {
         const action = cullingActionForKey(e.key);
@@ -1086,7 +1113,7 @@ function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [nextFrom, prevFrom, togglePlay, deleteCurrentFile, undoLast, showCurrentInFinder, seekBy, quickMove, toggleFavorite, frameMode, setFrameMode, cullingMode, markCurrentCulling]);
+  }, [nextFrom, prevFrom, togglePlay, deleteCurrentFile, undoLast, showCurrentInFinder, seekBy, quickMove, toggleFavorite, frameMode, setFrameMode, cullingMode, markCurrentCulling, slideCovered]);
 
   // Update window title
   useEffect(() => {
@@ -1366,13 +1393,17 @@ function App() {
                   className="media-element"
                   controls={false}
                   autoPlay // Always autoplay
-                  loop={!isPlaying} // Loop ONLY if not in slideshow mode. If slideshow, play once then next.
+                  // In a playing show a clip plays once, then the next slide. With
+                  // nothing to go on to it loops: "next" is itself, which moves
+                  // nothing, and the clip stopped on its last frame for good.
+                  loop={!isPlaying || files.length === 1}
                   onTimeUpdate={() => {
+                    if (currentFile.path !== showingRef.current) return; // on its way out
                     notePlaybackProgress(); // the stall watchdog's liveness signal
                     video.handleTimeUpdate();
                   }}
-                  onEnded={handleVideoEnded}
-                  onError={handleVideoError}
+                  onEnded={() => handleVideoEnded(currentFile)}
+                  onError={() => { void handleVideoError(currentFile); }}
                   onClick={(e) => {
                     e.stopPropagation();
                     video.togglePause();

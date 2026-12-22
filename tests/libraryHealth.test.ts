@@ -180,6 +180,24 @@ describe('library health scan', () => {
  * decoder would reject all of them: the verdicts below are only reachable
  * without one.
  */
+/** (Root can list anything, and passes either way.) */
+describe('a folder that cannot be listed', () => {
+    it('does not fail the health scan of the rest', async () => {
+        const root = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-health-locked-'));
+        const locked = path.join(root, 'Private');
+        await fs.mkdir(locked);
+        await fs.writeFile(path.join(root, 'clip.avi'), 'x');
+        await fs.chmod(locked, 0);
+        try {
+            const report = await scanLibraryHealth([root]);
+            expect(report.issues.map(i => i.category)).toContain('unsupported');
+        } finally {
+            await fs.chmod(locked, 0o755);
+            await fs.rm(root, { recursive: true, force: true });
+        }
+    });
+});
+
 describe('HEIC health without a decode', () => {
     let root: string;
 

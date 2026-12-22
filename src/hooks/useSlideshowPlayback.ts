@@ -14,7 +14,8 @@ interface PlaybackOptions {
     /** Video paused by the user (click / pause overlay). */
     isUserPaused: boolean;
     slideDuration: number;
-    onAdvance: () => void;
+    /** Why it advanced travels with it: one move is one request in the trace. */
+    onAdvance: (cause: 'timer' | 'video-stall') => void;
     onStalled: (file: MediaFile) => void;
 }
 
@@ -75,7 +76,7 @@ export function useSlideshowPlayback({
     // Images: plain interval.
     useEffect(() => {
         if (!isPlaying || !isImage || !currentPath) return;
-        const interval = setInterval(() => onAdvanceRef.current(), slideDuration);
+        const interval = setInterval(() => onAdvanceRef.current('timer'), slideDuration);
         return () => clearInterval(interval);
     }, [isPlaying, isImage, currentPath, slideDuration]);
 
@@ -87,7 +88,7 @@ export function useSlideshowPlayback({
             lastProgressAt.current = Date.now(); // don't re-fire while advancing
             const file = currentFileRef.current;
             if (file) onStalledRef.current(file);
-            onAdvanceRef.current();
+            onAdvanceRef.current('video-stall');
         }, 1_000);
         return () => clearInterval(check);
     }, [isPlaying, isVideo, isUserPaused, currentPath]);

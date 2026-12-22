@@ -279,6 +279,51 @@ describe('a new slide', () => {
     });
 });
 
+/**
+ * A transition keeps the outgoing slide mounted, element and all, with the
+ * ref callback of its own last render. These drive the two orders React does
+ * that in: the old element going first (`wait`), or last (`sync`).
+ */
+describe('a slide change, with the outgoing clip still mounted', () => {
+    type Ref = (el: HTMLVideoElement | null) => void | (() => void);
+    const attach = (ref: Ref, el: Stub) => ref(asVideo(el)) as () => void;
+
+    it('does not start the outgoing clip again', () => {
+        const { result, rerender } = mount();
+        const old = element();
+        act(() => { attach(result.current.attachVideo, old); });
+        const plays = old.plays;
+        act(() => rerender({ currentFile: clip('b.mp4') })); // a.mp4 is exiting
+        expect(old.plays).toBe(plays);
+        expect(old.pauses).toBe(0);
+    });
+
+    it('nor its blurred background', () => {
+        const { result, rerender } = mount();
+        const old = element();
+        act(() => { attach(result.current.attachBgVideo, old); });
+        const plays = old.plays;
+        act(() => rerender({ currentFile: clip('b.mp4') }));
+        expect(old.plays).toBe(plays);
+    });
+
+    it('keeps hold of the new clip when the old one unmounts after it', () => {
+        const { result, rerender } = mount();
+        const old = element();
+        const next = element();
+        let detachOld = () => {};
+        act(() => { detachOld = attach(result.current.attachVideo, old); });
+        act(() => rerender({ currentFile: clip('b.mp4') }));
+        act(() => { attach(result.current.attachVideo, next); });
+        act(() => { detachOld(); });
+        act(() => result.current.togglePause());
+        expect(next.pauses).toBeGreaterThan(0);
+        act(() => result.current.seekBy(10));
+        expect(next.currentTime).toBe(10);
+        expect(old.currentTime).toBe(0);
+    });
+});
+
 /** App names these in the keydown and `menu:action` dependency arrays, and a
  *  playing video re-renders about four times a second. */
 describe('identity', () => {

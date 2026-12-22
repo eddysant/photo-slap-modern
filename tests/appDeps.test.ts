@@ -138,3 +138,51 @@ describe('App treats a moved file as moved, not deleted', () => {
         expect(body('handleFilesDeleted')).toContain('meta.forget');
     });
 });
+
+/** Reads the source: rendering `App` is the alternative. */
+describe('App acts only on the slide in front of the user', () => {
+    const source = fs.readFileSync(path.join(import.meta.dirname, '../src/App.tsx'), 'utf8');
+
+    /**
+     * The outgoing `<video>` stays mounted through a transition and goes on
+     * firing. A clip that ended or failed again there moved the show twice.
+     */
+    it('checks that a clip is the one showing before it moves the show', () => {
+        const ended = source.slice(source.indexOf('const handleVideoEnded'), source.indexOf("nextFrom('video-ended')"));
+        expect(ended).toContain('file.path === showingRef.current');
+        const failed = source.slice(source.indexOf('const handleVideoError'), source.indexOf("nextFrom('video-error')"));
+        // Before the diagnosis, and again after it: it is a round trip.
+        expect(failed.match(/file\.path !== showingRef\.current/g)).toHaveLength(2);
+        expect(source).toContain('onEnded={() => handleVideoEnded(currentFile)}');
+        expect(source).toMatch(/onTimeUpdate=\{\(\) => \{\s*if \(currentFile\.path !== showingRef\.current\) return;/);
+    });
+
+    it('loops the only clip in the show, which has nothing to go on to', () => {
+        expect(source).toContain('loop={!isPlaying || files.length === 1}');
+    });
+
+    /** Backspace in the grid trashed the photo hidden behind it. */
+    it('ignores the slide keys while the grid or the health panel covers it', () => {
+        const at = source.indexOf('const handleKeyDown');
+        const guard = source.indexOf('if (slideCovered &&', at);
+        expect(guard).toBeGreaterThan(at);
+        expect(guard).toBeLessThan(source.indexOf('cullingActionForKey(e.key)', at));
+        expect(guard).toBeLessThan(source.indexOf("case 'Backspace'", at));
+        expect(source).toContain('const slideCovered = isGridOpen || isHealthOpen;');
+    });
+
+    it('gives back what a returning file carried, however it came back', () => {
+        const restored = source.slice(source.indexOf('onRestored: ('), source.indexOf("reason === 'trash-failed'"));
+        expect(restored).toContain('meta.recall(');
+        // And forgotten once, as it goes: an effect listing `meta` ran again
+        // on the change it had made, and dropped what was kept for the undo.
+        const removed = source.slice(source.indexOf('onRemoved: '), source.indexOf('onRestored: ('));
+        expect(removed).toContain('meta.forget(');
+        expect(source.match(/meta\.forget\(/g)).toHaveLength(2); // and handleFilesDeleted
+    });
+
+    it('lists a file once, whichever way folders were opened', () => {
+        expect(source).toContain('setAllFiles(uniqueByPath(result.files))');
+        expect(source).toContain('uniqueByPath(results.flatMap(r => r.files))');
+    });
+});

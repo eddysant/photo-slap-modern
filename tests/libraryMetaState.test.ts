@@ -325,14 +325,22 @@ describe('createSidecarSaver', () => {
     /** Quitting inside the debounce used to lose the last heart press. */
     it('flushes a pending write on the way out', () => {
         saver.edit(snap());
-        saver.flush(snap());
+        saver.flush();
         expect(writes).toHaveLength(1);
         vi.advanceTimersByTime(DELAY * 10);
         expect(writes).toHaveLength(1);
     });
 
+    /** One timer, two libraries: the second edit used to replace the first's. */
+    it('writes a waiting edit rather than losing it to another library', () => {
+        saver.edit(snap({ roots: ['/a'] }));
+        saver.edit(snap({ roots: ['/b'] }));
+        vi.advanceTimersByTime(DELAY);
+        expect(writes.map(w => w.roots)).toEqual([['/a'], ['/b']]);
+    });
+
     it('flushes nothing when nothing is pending', () => {
-        saver.flush(snap());
+        saver.flush();
         expect(writes).toEqual([]);
     });
 
@@ -345,7 +353,7 @@ describe('createSidecarSaver', () => {
         const memory = saverFor('memory');
         memory.edit(snap());
         expect(memory.pending).toBe(false);
-        memory.flush(snap());
+        memory.flush();
         expect(writes).toEqual([]);
     });
 

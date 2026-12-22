@@ -34,6 +34,8 @@ const EMPTY: LibraryMetaState = {
 };
 
 const SAVE_DEBOUNCE_MS = 800;
+/** How long before a library whose sidecars could not be read is asked again. */
+const LOAD_RETRY_MS = 5_000;
 
 /** Drop every entry for `paths` across all four metadata maps. */
 export function pruneMetadata(state: LibraryMetaState, paths: Iterable<string>): LibraryMetaState {
@@ -133,6 +135,36 @@ export function relocateMetadata(
         : state;
 }
 
+/** Everything the metadata says about some files, set aside while they are gone. */
+export type MetadataEntries = Omit<LibraryMetaState, 'tagNames'>;
+
+/** What `state` holds for `paths`, or null when it holds nothing for any. */
+export function pickMetadata(state: LibraryMetaState, paths: Iterable<string>): MetadataEntries | null {
+    const wanted = [...new Set(paths)];
+    const pick = <T,>(record: Record<string, T>) =>
+        Object.fromEntries(wanted.filter(p => p in record).map(p => [p, record[p]]));
+    const entries: MetadataEntries = {
+        favorites: new Set(wanted.filter(p => state.favorites.has(p))),
+        fileTags: pick(state.fileTags),
+        ratings: pick(state.ratings),
+        cullingDecisions: pick(state.cullingDecisions),
+    };
+    const held = entries.favorites.size + Object.keys(entries.fileTags).length
+        + Object.keys(entries.ratings).length + Object.keys(entries.cullingDecisions).length;
+    return held > 0 ? entries : null;
+}
+
+/** Put back what `pickMetadata` took. */
+export function restoreMetadata(state: LibraryMetaState, entries: MetadataEntries): LibraryMetaState {
+    return {
+        favorites: new Set([...state.favorites, ...entries.favorites]),
+        fileTags: { ...state.fileTags, ...entries.fileTags },
+        ratings: { ...state.ratings, ...entries.ratings },
+        cullingDecisions: { ...state.cullingDecisions, ...entries.cullingDecisions },
+        tagNames: state.tagNames,
+    };
+}
+
 /** Add or remove one tag on one path, dropping the key when it empties. */
 export function toggleTag(
     fileTags: Record<string, string[]>,
@@ -199,8 +231,20 @@ export interface SidecarSaver {
     edit(snapshot: MetaSnapshot): void;
     /** Where metadata should live from now on. */
     setStorage(storage: MetadataStorage, snapshot: MetaSnapshot): void;
-    /** Write anything still pending, now — the hook is going away. */
-    flush(snapshot: MetaSnapshot): void;
+    /** Write anything still pending, now — the app is going away. */
+    flush(): void;
+    /**
+     * The library is still being read, so what is in memory is not yet what
+     * it holds: write nothing until `release`.
+     */
+    hold(): void;
+    /** Write edits made to a library that has since been left, held or not. */
+    writeFor(snapshot: MetaSnapshot): void;
+    /**
+     * The library has been read. Writes what was held back, if anything was;
+     * `null` when it could not be read, and there is nothing safe to write.
+     */
+    release(snapshot: MetaSnapshot | null): void;
     cancel(): void;
     readonly storage: MetadataStorage;
     readonly pending: boolean;
@@ -219,11 +263,17 @@ export function createSidecarSaver(
     initialStorage: MetadataStorage = 'sidecar',
 ): SidecarSaver {
     let timer: ReturnType<typeof setTimeout> | null = null;
+    /** What the timer will write: taken when the edit was made, roots included. */
+    let queued: MetaSnapshot | null = null;
     let storage = initialStorage;
+    let held = false;
+    /** Something asked to be written while held. */
+    let owed = false;
 
     const cancel = () => {
         if (timer) clearTimeout(timer);
         timer = null;
+        queued = null;
     };
 
     const writeNow = ({ state, roots }: MetaSnapshot) => {
@@ -231,30 +281,51 @@ export function createSidecarSaver(
         if (roots.length > 0) write(roots, sidecarPayload(state));
     };
 
+    const flush = () => { if (queued) writeNow(queued); };
+
+    const schedule = (snapshot: MetaSnapshot) => {
+        // The write waiting may be another library's: this one replaces it
+        // only when it is for the same folders, or that edit is lost.
+        if (queued && queued.roots.join('\0') !== snapshot.roots.join('\0')) flush();
+        cancel();
+        queued = snapshot;
+        timer = setTimeout(flush, delayMs);
+    };
+
     return {
         edit(snapshot) {
             if (sidecarAction({ kind: 'edit' }, storage) !== 'schedule') return;
-            cancel();
-            // The snapshot is taken now, roots included: when this fires the
-            // user may be looking at a different library entirely.
-            timer = setTimeout(() => {
-                timer = null;
-                if (snapshot.roots.length > 0) write(snapshot.roots, sidecarPayload(snapshot.state));
-            }, delayMs);
+            if (held) owed = true;
+            else schedule(snapshot);
         },
         setStorage(next, snapshot) {
             const action = sidecarAction({ kind: 'storage-changed', from: storage }, next);
             storage = next;
+            if (held) {
+                owed = action === 'write-now' || (owed && action === 'none');
+                if (action === 'cancel') cancel();
+                return;
+            }
             // A write queued a moment ago must not land in a folder the user
             // has just asked to leave alone.
             if (action === 'cancel') cancel();
             else if (action === 'write-now') writeNow(snapshot);
         },
-        flush(snapshot) {
-            // A timer can only exist in sidecar mode — switching away cancels
-            // — so there is no mode to re-check here.
-            if (!timer) return;
-            writeNow(snapshot);
+        // A write can only be waiting in sidecar mode — switching away
+        // cancels — so there is no mode to re-check here.
+        flush,
+        hold() {
+            held = true;
+            owed = false;
+        },
+        writeFor({ state, roots }) {
+            if (storage === 'sidecar' && roots.length > 0) write(roots, sidecarPayload(state));
+        },
+        release(snapshot) {
+            const due = owed ? snapshot : null;
+            held = false;
+            owed = false;
+            if (due) schedule(due);
         },
         cancel,
         get storage() { return storage; },
@@ -295,11 +366,17 @@ export function useLibraryMeta(currentDirs: string[], storage: MetadataStorage =
     }, [storage, snapshot]);
 
     // A save queued within the debounce of a quit used to be dropped on the
-    // way out, silently losing the last heart press.
-    useEffect(() => () => {
-        saverRef.current?.flush(snapshot());
-        saverRef.current = null;
-    }, [snapshot]);
+    // way out, silently losing the last heart press. `beforeunload` is the
+    // one that runs when the app quits: closing a window unmounts nothing.
+    useEffect(() => {
+        const flush = () => saverRef.current?.flush();
+        window.addEventListener('beforeunload', flush);
+        return () => {
+            window.removeEventListener('beforeunload', flush);
+            flush();
+            saverRef.current = null;
+        };
+    }, []);
 
     const commit = useCallback((next: LibraryMetaState) => {
         stateRef.current = next;
@@ -314,6 +391,11 @@ export function useLibraryMeta(currentDirs: string[], storage: MetadataStorage =
      * library, which is slow enough to notice on a network volume. Updaters
      * here are pure by construction (the same reason setState updaters are
      * never used), so replaying them over the loaded state is safe.
+     *
+     * Nothing is written until the load lands, either. The state an edit was
+     * made against does not hold the library's own favorites yet, and a load
+     * slower than the save's debounce — a drive spinning up, a share — had
+     * one heart press replace every favorite, tag and rating in the sidecar.
      */
     const replayRef = useRef<((prev: LibraryMetaState) => LibraryMetaState)[] | null>(null);
 
@@ -323,10 +405,11 @@ export function useLibraryMeta(currentDirs: string[], storage: MetadataStorage =
         let cancelled = false;
         const replay: ((prev: LibraryMetaState) => LibraryMetaState)[] = [];
         replayRef.current = replay;
-        const done = () => { if (replayRef.current === replay) replayRef.current = null; };
-        window.api.libraryLoad(currentDirs)
+        saverRef.current?.flush(); // the folder being read may be the one it is for
+        saverRef.current?.hold();
+        let retry: ReturnType<typeof setTimeout> | undefined;
+        const load = () => window.api.libraryLoad(currentDirs)
             .then(meta => {
-                if (cancelled) return;
                 let loaded: LibraryMetaState = {
                     favorites: new Set(meta.favorites),
                     fileTags: meta.tags,
@@ -335,11 +418,32 @@ export function useLibraryMeta(currentDirs: string[], storage: MetadataStorage =
                     cullingDecisions: meta.culling,
                 };
                 for (const updater of replay) loaded = updater(loaded);
+                if (cancelled) {
+                    // Another library was opened before this one was read:
+                    // its edits still belong to it, and only to it.
+                    if (owedOnLeaving) saverRef.current?.writeFor({ state: loaded, roots: currentDirs });
+                    return;
+                }
+                replayRef.current = null;
                 commit(loaded);
+                saverRef.current?.release({ state: loaded, roots: currentDirs });
             })
-            .catch(e => console.error('Failed to load library metadata:', e))
-            .finally(done);
-        return () => { cancelled = true; done(); };
+            .catch(e => {
+                // Not an empty library: one that could not be read, so there
+                // is nothing safe to write. Asked again, edits held meanwhile.
+                console.error('Failed to load library metadata:', e);
+                if (!cancelled) retry = setTimeout(load, LOAD_RETRY_MS);
+            });
+        let owedOnLeaving = false;
+        void load();
+        return () => {
+            cancelled = true;
+            clearTimeout(retry);
+            if (replayRef.current !== replay) return;
+            replayRef.current = null;
+            owedOnLeaving = replay.length > 0;
+            saverRef.current?.release(null);
+        };
     }, [currentDirs, commit]);
 
     /** Apply a pure update to the current state and persist the result. */
@@ -410,6 +514,14 @@ export function useLibraryMeta(currentDirs: string[], storage: MetadataStorage =
     }, [apply]);
 
     /**
+     * What forgotten files carried, for the ones that come back. A delete is
+     * forgotten at once, so that quitting cannot leave its entries behind —
+     * and an undone one used to return the photo without its favorite, tags,
+     * rating and culling decision, already gone from the sidecar.
+     */
+    const asideRef = useRef<LibraryMetaState>(EMPTY);
+
+    /**
      * Forget every trace of files that are gone, and persist it. Without this,
      * the sidecar keeps entries for paths that no longer exist and the library
      * health scan reports them as orphans later — the app manufacturing
@@ -417,7 +529,19 @@ export function useLibraryMeta(currentDirs: string[], storage: MetadataStorage =
      */
     const forget = useCallback((paths: string[]) => {
         if (paths.length === 0) return;
+        // Whatever an earlier file at the same path left here is not this one's.
+        const aside = pruneMetadata(asideRef.current, paths);
+        const entries = pickMetadata(stateRef.current, paths);
+        asideRef.current = entries ? restoreMetadata(aside, entries) : aside;
         apply(prev => pruneMetadata(prev, paths));
+    }, [apply]);
+
+    /** Files that came back — a delete undone, or one the Trash refused. */
+    const recall = useCallback((paths: string[]) => {
+        const entries = pickMetadata(asideRef.current, paths);
+        if (!entries) return;
+        asideRef.current = pruneMetadata(asideRef.current, paths);
+        apply(prev => restoreMetadata(prev, entries));
     }, [apply]);
 
     /**
@@ -451,7 +575,8 @@ export function useLibraryMeta(currentDirs: string[], storage: MetadataStorage =
         setRating,
         setCulling,
         forget,
+        recall,
         forgetLocally,
         relocate,
-    }), [state, setFavorite, toggleFavoriteAt, setTag, addTagToAll, setRating, setCulling, forget, forgetLocally, relocate]);
+    }), [state, setFavorite, toggleFavoriteAt, setTag, addTagToAll, setRating, setCulling, forget, recall, forgetLocally, relocate]);
 }
