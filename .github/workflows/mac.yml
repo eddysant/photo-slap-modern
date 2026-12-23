@@ -20,7 +20,9 @@ concurrency:
 
 jobs:
   e2e:
-    runs-on: macos-latest
+    # Intel, because five of the first seven tries at an Apple silicon runner
+    # (macos-latest) were cancelled with none free. The release build uses one.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
