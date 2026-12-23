@@ -331,8 +331,35 @@ export function createImageDeriver(options: ImageDeriverOptions) {
         await sweep();
     }
 
+    /** An entry the pipeline did not make (`upscaled.ts`): same directory, same LRU, never a source for a variant. */
+    async function readEntry(name: string): Promise<Buffer | null> {
+        if (!cacheDir) return null;
+        const file = path.join(cacheDir, name);
+        try {
+            const entry = await fs.readFile(file);
+            fs.utimes(file, new Date(), new Date()).catch(() => { }); // LRU touch
+            return entry;
+        } catch {
+            return null;
+        }
+    }
+
+    /** Resolves once it can be read back; false when it cannot be kept. */
+    async function writeEntry(name: string, buffer: Buffer): Promise<boolean> {
+        if (!cacheDir) return false;
+        try {
+            await writeCacheEntry(path.join(cacheDir, name), buffer);
+        } catch {
+            return false;
+        }
+        noteWrite(buffer.length);
+        return true;
+    }
+
     return {
         derive,
+        readEntry,
+        writeEntry,
         useCacheDir,
         sweep,
         /** Resolves once every cache write started so far has landed. */

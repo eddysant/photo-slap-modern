@@ -2,7 +2,7 @@
 import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZoomPan } from '../src/components/ZoomPan';
-import { useSlideSource } from '../src/hooks/useSlideSource';
+import { useSlideBox, useSlideSource } from '../src/hooks/useSlideSource';
 import { useSlideZoom } from '../src/hooks/useSlideZoom';
 import { MAX_SLIDE_DIM, getDisplayUrl } from '../src/utils';
 
@@ -19,12 +19,12 @@ const wheelIn = (el: Element) => el.dispatchEvent(new WheelEvent('wheel', { delt
  */
 function Show({ path, seen }: { path: string; seen: Array<{ path: string; isZoomed: boolean; src: string | null }> }) {
     const { isZoomed, onZoomChange } = useSlideZoom(path);
-    const slide = useSlideSource(path, 'image', isZoomed);
-    seen.push({ path, isZoomed, src: slide.src });
+    const src = useSlideSource(path, 'image', isZoomed, useSlideBox());
+    seen.push({ path, isZoomed, src });
     return (
         <div key={path}>
             <ZoomPan resetKey={path} onZoomChange={onZoomChange}>
-                <img src={slide.src ?? ''} alt="" />
+                <img src={src ?? ''} alt="" />
             </ZoomPan>
         </div>
     );

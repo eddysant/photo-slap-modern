@@ -34,6 +34,7 @@ import { lookupHashes, storeHashes, isHash, HASH_CACHE_VERSION } from './percept
 import { decodeHeicImage } from './lazyDeps'
 import { inspectHeifStructure } from './heifStructure'
 import { fittedDim, parseBox, type PhotoShape } from './displayFit'
+import { createUpscaleStore } from './upscaled'
 import { createAppLog } from './appLog'
 import { sanitizeTrace } from '../src/slideTrace'
 import { diagnoseTrashFailure, redactMessage } from './trashDiagnosis'
@@ -241,12 +242,34 @@ async function heicShape(filePath: string): Promise<PhotoShape | null> {
   return shape;
 }
 
+/** A photo's size as displayed, from its header; null for anything that is not a scalable image. */
+async function photoShape(filePath: string): Promise<PhotoShape | null> {
+  if (!isScalableImage(filePath)) return null;
+  return isHeic(filePath) ? heicShape(filePath) : (await imageShape(filePath))?.shape ?? null;
+}
+
+const upscaled = createUpscaleStore({
+  shapeOf: photoShape,
+  readEntry: imageDeriver.readEntry,
+  writeEntry: imageDeriver.writeEntry,
+});
+
 async function handleMediaRequest(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const filePath = mediaUrlToPath(url);
 
   if (!isAllowedPath(filePath)) {
     return new Response('Forbidden', { status: 403, headers: MEDIA_CORS });
+  }
+
+  // A small photo's enlarged copy. One that is gone (evicted, or the photo
+  // edited) falls through to the photo itself rather than failing the slide.
+  const enlargedDim = Number(url.searchParams.get('up')) || null;
+  const enlarged = enlargedDim && await upscaled.read(filePath, enlargedDim);
+  if (enlarged) {
+    return new Response(new Uint8Array(enlarged.buffer as ArrayBuffer, enlarged.byteOffset, enlarged.byteLength), {
+      headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-cache', ...MEDIA_CORS },
+    });
   }
 
   // Derived variants: HEIC always needs transcoding (Chromium can't decode
@@ -258,9 +281,7 @@ async function handleMediaRequest(request: Request): Promise<Response> {
   // side: a portrait photo on a landscape screen needs a fraction of that.
   const box = maxDim ? parseBox(url.searchParams.get('box')) : null;
   if (maxDim && box) {
-    maxDim = fittedDim(maxDim, box, isHeic(filePath)
-      ? await heicShape(filePath)
-      : (await imageShape(filePath))?.shape ?? null);
+    maxDim = fittedDim(maxDim, box, await photoShape(filePath));
   }
 
   // A photo already no larger than what was asked for has nothing to gain
@@ -669,7 +690,7 @@ function applyContentSecurityPolicy() {
     "object-src 'none'",
     devServer
       ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" // Vite HMR preamble
-      : "script-src 'self' 'wasm-unsafe-eval'", // WebAssembly only: the subject finder's runtime
+      : "script-src 'self' 'wasm-unsafe-eval'", // WebAssembly only: the subject finder's and the upscaler's runtime
   ].join('; ');
 
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
@@ -1342,6 +1363,14 @@ ipcMain.handle('files:getDates', async (_event, paths: string[]) => {
   if (cache.dirty) dateCacheFile.scheduleFlush();
   return result;
 });
+
+ipcMain.handle('upscale:plan', (_event, filePath: string, box: { w: number; h: number }) => {
+  const checked = parseBox(`${box?.w}x${box?.h}`);
+  return checked ? upscaled.plan(assertAllowedPath(filePath), checked) : { state: 'no' };
+});
+
+ipcMain.handle('upscale:save', (_event, filePath: string, key: string, dim: number, jpeg: Uint8Array) =>
+  jpeg instanceof Uint8Array && upscaled.save(assertAllowedPath(filePath), key, dim, jpeg));
 
 /**
  * Average colour of an image, for the ambient letterbox. Derived from the

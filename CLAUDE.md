@@ -45,6 +45,7 @@ electron/                 Main & preload (bundled to dist-electron/)
   imageDeriver.ts         HEIC transcodes + downscales, the disk cache, variant reuse
   imageCache.ts           Atomic writes into the derived-image cache
   displayFit.ts           How big a slide variant needs to be for the photo's shape in the window
+  upscaled.ts             Which photos are enlarged, and where the copies are kept
   stampedCache.ts         A value remembered against a file's size:mtime, and its JSON file
   dateTaken.ts            Date taken from EXIF, remembered across launches
   settingsStore.ts        Settings writes gathered into one rewrite of the file
@@ -64,9 +65,10 @@ src/                      React renderer
                           useSlideSource, useSlideDecorations, useAmbientColor,
                           useRemote, useToast, usePersistedState, useLibraryOutage,
                           useFolderWait, useResumePositions, useSlideZoom,
-                          useShownPhotos, useSubjects
+                          useShownPhotos, useSubjects, useUpscaled
   workers/phashWorker.ts  Perceptual hashing off the main thread
   workers/subjectWorker.ts  Finds what a photo is of, with a small bundled model
+  workers/upscaleWorker.ts  Enlarges small photos on the GPU
   workers/groupWorker.ts  The similarity grouping, off the main thread
   playlist.ts             Filters, sort, and the position maths
   quickMove.ts            What a quick-move reports, in one sentence
@@ -90,6 +92,7 @@ src/                      React renderer
   settingsPresets.ts      Photo Frame / Party / Culling / TV presets
   shortcuts.ts            The shortcut list, shared with the help overlay
   firstRunHint.ts         The once-ever pointer to `?`
+  upscale.ts              Cutting a photo into tiles for the upscaler, and back
   subject.ts              Reading that model, choosing the subject, and the move to it
   slideTrace.ts           What moved the show, written to the log when a slide is skipped
   utils.ts                media:// URLs and display-size bucketing
@@ -127,7 +130,7 @@ Local media is served through a privileged custom scheme (`protocol.handle('medi
 
 `contextIsolation: true` / `nodeIntegration: false` are only half of it — the preload exposes `window.api` to *whatever document* ends up in that renderer, so the window is pinned to the app's own page:
 
-- **CSP** is set as a response header from `applyContentSecurityPolicy()` in `electron/main.ts`, not a `<meta>` tag, so the packaged app gets `default-src 'none'` + `script-src 'self' 'wasm-unsafe-eval'` (WebAssembly and nothing else: the subject finder's runtime) while the Vite dev server still gets the inline preamble and websocket HMR needs. `style-src` must keep `'unsafe-inline'` (React `style={{…}}` attributes are inline styles).
+- **CSP** is set as a response header from `applyContentSecurityPolicy()` in `electron/main.ts`, not a `<meta>` tag, so the packaged app gets `default-src 'none'` + `script-src 'self' 'wasm-unsafe-eval'` (WebAssembly and nothing else: the subject finder's and the upscaler's runtime) while the Vite dev server still gets the inline preamble and websocket HMR needs. `style-src` must keep `'unsafe-inline'` (React `style={{…}}` attributes are inline styles).
 - **Navigation guards**: `will-navigate` and `setWindowOpenHandler` send anything that isn't the app's own page to the real browser via `shell.openExternal` instead of loading it in a privileged renderer. `setPermissionRequestHandler` denies camera/mic/geolocation outright.
 - **Fonts are self-hosted** — Silkscreen (the retro UI face, `@font-face` in `index.html`) *and* Inter (the `body` font, in `src/index.css`). Google Fonts was a launch-time network dependency on an app meant to run offline as a photo frame, and it would have forced two external origins into the CSP. **Both** matter: 1.6.0 self-hosted only Silkscreen and left Inter as a Google `@import`, which the CSP then blocked, so every non-Silkscreen surface silently fell back to `system-ui`. Nothing caught it until `test:smoke` existed. Any new external resource needs either bundling or an explicit CSP entry.
 
@@ -201,6 +204,8 @@ Every handler that touches a path runs it through `assertAllowedPath` / `assertA
 | `power:setBlocked` | invoke | `powerSaveBlocker` on/off — renderer keeps the display awake while playing |
 | `file:showInFolder` | invoke | Reveal in Finder/Explorer |
 | `file:availability` | invoke | Why a slide failed to load: `present` (its contents), `missing` (deleted from a library still there) or `unavailable` (the library's folder or volume is gone); logs an outage's start and end |
+| `upscale:plan` | invoke | Whether a photo is small enough to enlarge for this window, how far, and whether that has been done |
+| `upscale:save` | invoke | Keep an enlarged copy; refused unless it is a JPEG of the size planned, for the file as it is now |
 | `file:getExif` | invoke | Read EXIF via `exifreader` → flattened `ExifData` or `null` |
 | `store:get` / `store:set` | invoke | Settings persistence (`electron-store`) |
 | `dialog:pickDirectory` | invoke | Folder picker without scanning (dedupe-from-start-screen); allowlists the dir |
@@ -369,9 +374,19 @@ Every handler that touches a path runs it through `assertAllowedPath` / `assertA
   - **Asked two slides ahead**, so the answer is normally there first. One that arrives late may start the zoom but may not start Ken Burns, which re-frames the photo (`late`).
   - **The top of a subject is never cut off** (`moveTo`), a photo is never dragged off an edge it covers, and zoom stops at 1.8x, past which the display-sized variant goes soft. A photo still narrower than the window at the end stays centred.
   - **Paused, it stops where it is**; a photo opened while paused is shown whole.
-  - **It costs ~90MB in the renderer while it is on** (319-339MB against 227-249MB) and nothing while off: the worker is not created. It adds ~18MB to the app, mostly the runtime.
+  - **It costs ~90MB in the renderer while it is on** (319-339MB against 227-249MB) and nothing while off: the worker is not created. It adds ~21MB to the app, mostly the runtime, which the upscaler shares.
   - **`onnxruntime-web` is a devDependency on purpose**: Vite bundles the one `.wasm` used, and the package is 150MB. Licences are in `public/licenses`.
   - `test:smoke` draws a stop sign and requires it found, because loading WebAssembly and a model from `file://`, in a worker, under the production CSP, can only fail in the shipped configuration.
+- **Upscale small photos** (`isUpscale`, off by default; `electron/upscaled.ts`, `src/upscale.ts`, `workers/upscaleWorker.ts`, `hooks/useUpscaled.ts`). A photo much smaller than the window is shown as an enlarged copy made by Real-ESRGAN's small general model (2.4MB, BSD-3), on the GPU. The files are never touched. What it rests on:
+  - **Which photos**: the window has to want 1.5x or more, and the photo may have at most 1.3 megapixels, since the work grows with them. GIFs and anything with see-through parts are left alone.
+  - **It invents detail.** The shipped weights are 25% the ordinary model and 75% its less smoothing sibling, which keeps skin from looking airbrushed, and the result is mixed 60/40 with the photo itself. On a face of about fifty pixels every mix tried still draws false lines around the hair; the 40% is what keeps them faint.
+  - **GPU only.** On the processor it is about half a minute for a 640x480 photo. With no GPU it says so once and stops. A GPU that is taken away gets a new worker, three times in a row at most.
+  - **In tiles of 128 pixels with a 16 pixel margin** (`planTiles`), so that no one piece of work holds up a transition's frames. The margin was measured at the seam against the whole photo in one piece: a mean of 0.28 levels in 255, against 0.85 with 8.
+  - **Copies live in the derived-image cache** under the photo's own key, so an edited photo is a new one, and they age out with everything else in it. A copy that has gone is answered with the photo, never with an error, which would skip the slide. Only the slides around the current one are remembered, and each is asked about again when the show comes back to it.
+  - **A copy that arrives while its slide is up is decoded before it is swapped in**, and the photo is fitted to the window from the start, so nothing jumps.
+  - **What is started is finished**, even if the show has moved on; otherwise a show faster than the GPU would start every photo and finish none.
+  - **The subject finder shares its runtime** (`onnxruntime-web/jspi`, 18MB): the build with GPU support is 3MB larger than the one without, and two would be 33MB. The finder's memory is within 10MB of what it was.
+  - **Never timed on a real GPU.** It was built where the only GPU was a software one, where its output matches the processor's to 0.000004. `test:smoke` asks Chromium for that one on Linux and requires a real enlarged slide; on a Mac without a GPU it requires the notice.
 - **Media that cannot be displayed is skipped, not shown broken.** The `<video>` has an `onError`, and so now does the slideshow `<img>` — a photo deleted from disk mid-show used to sit there as a broken-image icon. The handler removes it from the view only: the file is left alone and its sidecar metadata is **not** pruned, because an image can fail to load for reasons unrelated to it being gone. `GridView` falls back to the same placeholder tile videos use. Covered by the `9-corrupt.jpg` fixture in `scripts/e2e.mjs` — garbage bytes rather than a deleted file, because a deleted file can still be served from the preloader's in-memory decode and the check would pass for the wrong reason.
 - **Unless its library has gone away** (`electron/libraryAvailability.ts`, `hooks/useLibraryOutage.ts`). The skip above was right for a corrupt photo and badly wrong for a library on an external drive that went away — a cable, a hub, an eject. Every slide then failed, each failure removed its photo and showed the next, which failed in turn: measured at 21 photos in 15 seconds over a 50,000-photo exFAT library, at a rate set by how fast the errors come back rather than by the slide duration, and paused or not. Nothing put them back when the drive returned, because the folder watcher still counted them as known, so an overnight outage would have emptied the show until the next launch. Now a failed slide is asked about first (`file:availability`), and only a file that is there (its contents are the problem) or gone from a library that is still there is skipped. Five details:
   - **"Unavailable" means the library's folder is gone, or the volume answered with an I/O-class error** (`EIO`, `ENXIO`, `ETIMEDOUT`, `ESTALE`, the network ones). `EACCES` on one file is about that file and still skips: a single unreadable photo must not park the show forever. The owning folder is the *shallowest* opened root containing the file (`ownerRootOf` in `pathAccess.ts`), since quick-move targets are allowlisted too and usually sit inside the library; and it is found even once it has vanished, because `realPathOf` falls back to the nearest existing ancestor.

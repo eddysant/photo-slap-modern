@@ -29,6 +29,13 @@ export function getDisplayUrl(filePath: string, size: number | SlideBox = MAX_SL
         : `${base}?w=${Math.max(size.w, size.h)}&box=${size.w}x${size.h}`;
 }
 
+/**
+ * The enlarged copy of a small photo (`hooks/useUpscaled.ts`), `dim` on its
+ * longest side. If main no longer has it, this is the photo as it is.
+ */
+export function getUpscaledUrl(filePath: string, dim: number): string {
+    return `${getDisplayUrl(filePath)}&up=${dim}`;
+}
 
 /** Upper bound on any slide variant, and the size a zoomed slide upgrades to. */
 export const MAX_SLIDE_DIM = 4096;

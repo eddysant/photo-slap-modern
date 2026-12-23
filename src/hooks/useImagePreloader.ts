@@ -10,6 +10,7 @@ const PRELOAD_COUNT = 6;
  * and decode in a frame or two when their turn comes.
  */
 const DECODE_COUNT = 2;
+const NOTHING = () => null;
 /** Decoded images to keep around; a little more than one window's worth. */
 const CACHE_LIMIT = 8;
 
@@ -24,7 +25,13 @@ const CACHE_LIMIT = 8;
  * promise that settles once it can — or cannot be at all, which is for the
  * slide itself to find out and report.
  */
-export function useImagePreloader(files: MediaFile[], currentIndex: number, maxDim?: number | SlideBox) {
+export function useImagePreloader(
+    files: MediaFile[],
+    currentIndex: number,
+    maxDim?: number | SlideBox,
+    /** What will be shown in place of the usual variant, if anything. Must be stable. */
+    insteadOf: (path: string) => string | null = NOTHING,
+) {
     const cache = useRef(new Map<string, HTMLImageElement>());
     const decoded = useRef(new WeakSet<HTMLImageElement>());
     /** Decodes still going, and which image is the next slide's. */
@@ -39,7 +46,7 @@ export function useImagePreloader(files: MediaFile[], currentIndex: number, maxD
             const file = files[(currentIndex + i) % files.length];
             if (file.type !== 'image') continue;
 
-            const url = getDisplayUrl(file.path, maxDim);
+            const url = insteadOf(file.path) ?? getDisplayUrl(file.path, maxDim);
             let img = cache.current.get(url);
             if (img) {
                 // Refresh recency so the window we are moving through survives
@@ -71,7 +78,7 @@ export function useImagePreloader(files: MediaFile[], currentIndex: number, maxD
             release(cache.current.get(oldest));
             cache.current.delete(oldest);
         }
-    }, [files, currentIndex, maxDim]);
+    }, [files, currentIndex, maxDim, insteadOf]);
 
     // Drop everything when the library changes so a new folder doesn't
     // inherit the previous one's decoded bitmaps.
