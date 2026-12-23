@@ -123,8 +123,10 @@ export async function folderState(
 
 /**
  * A drive's folder with no drive on it: made, and not mounted yet, or left
- * behind by one that went. It is empty and on the same device as the folder
- * it sits in, where a mounted drive, empty or not, is a device of its own.
+ * behind by one that went. It is on the same device as the folder it sits in,
+ * where a mounted drive is a device of its own, and shows nothing: macOS makes
+ * it with mode 0111, so it cannot be listed at all, and may keep a hidden
+ * marker in it.
  *
  * The app asks every two seconds while it waits, so an answer can land in
  * the moment between the two — and read as a drive whose library had been
@@ -135,9 +137,14 @@ async function isBareMountPoint(dir: string, stat: Stat, list: List, platform: N
     if (!isMountContainer(parent, platform)) return false;
     try {
         const [here, above] = [await stat(dir), await stat(parent)];
-        return here.dev !== undefined && here.dev === above.dev && (await list(dir)).length === 0;
+        if (here.dev === undefined || here.dev !== above.dev) return false;
     } catch {
         return false;
+    }
+    try {
+        return (await list(dir)).every(name => name.startsWith('.'));
+    } catch (error) {
+        return ['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '');
     }
 }
 

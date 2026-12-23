@@ -93,6 +93,17 @@ describe('a drive folder that exists before the drive is mounted on it', () => {
         expect(await folderState('/Volumes/Drive', bare, 'darwin', none)).toBe('unavailable');
     });
 
+    it('as macOS makes it: closed to listing, with a hidden marker inside', async () => {
+        const closed = async () => { throw err('EACCES'); };
+        const marked = async () => ['.autodiskmounted'];
+        for (const list of [closed, marked]) {
+            expect(await folderState('/Volumes/Drive/Photos', bare, 'darwin', list)).toBe('unavailable');
+            expect(await folderState('/Volumes/Drive', bare, 'darwin', list)).toBe('unavailable');
+        }
+        // A drive that is there but will not be listed is not one to wait for.
+        expect(await folderState('/Volumes/Drive/Photos', mounted, 'darwin', closed)).toBe('missing');
+    });
+
     it('is told from a mounted drive with nothing on it', async () => {
         expect(await folderState('/Volumes/Drive/Photos', mounted, 'darwin', none)).toBe('missing');
         expect(await folderState('/Volumes/Drive', mounted, 'darwin', none)).toBe('present');

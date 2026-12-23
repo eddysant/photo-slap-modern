@@ -547,6 +547,9 @@ try {
         // transition (settings hydrate async), so it has no star clip yet.
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
         await new Promise(r => setTimeout(r, 1000));
+        // Until it is over: pressed again mid-wipe, the slide it was replacing
+        // is still there too, which is three and not the two asked about.
+        for (let i = 0; i < 100 && document.querySelectorAll('.viewer-container > div').length > 1; i++) await new Promise(r => setTimeout(r, 100));
         const samples = [];
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
         for (let i = 0; i < 9; i++) {
@@ -1487,12 +1490,17 @@ try {
             key('ArrowRight');
             await new Promise(r => setTimeout(r, 350));
         }
-        await new Promise(r => setTimeout(r, 1800));
+        // As long as it takes: the photo has to be asked for and refused first,
+        // and a slow machine was seen to need more than the 1.8s this allowed.
+        const reached = performance.now();
+        while (!sawToast && performance.now() - reached < 20000) await new Promise(r => setTimeout(r, 100));
+        const after = Math.round(performance.now() - reached);
+        await new Promise(r => setTimeout(r, 600));
         clearInterval(watch);
         const img = document.querySelector('img.media-element');
         return JSON.stringify({
             title: title(),
-            toast: sawToast,
+            toast: sawToast, after,
             counter: (document.querySelector('.file-info')?.textContent ?? '').trim(),
             brokenImage: img ? (img.complete && img.naturalWidth === 0) : false,
         });
@@ -2562,6 +2570,7 @@ try {
         for (let i = 0; i < 80 && !document.querySelector('.step-done'); i++) await sleep(150);
         // This time the window runs out, and the trash lands.
         for (let i = 0; i < 100 && document.querySelector('.dedupe-undo-bar'); i++) await sleep(100);
+        for (let i = 0; i < 100 && !document.querySelector('.dedupe-done-note'); i++) await sleep(100);
         await sleep(400);
         const notes = [...document.querySelectorAll('.dedupe-done-note')].map(n => n.textContent);
         const status = document.querySelector('.step-done h3')?.textContent ?? '';
