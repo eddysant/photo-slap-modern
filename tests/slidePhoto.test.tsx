@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { StrictMode } from 'react';
+import { StrictMode, useLayoutEffect, useRef } from 'react';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SlidePhoto } from '../src/components/SlidePhoto';
@@ -30,6 +30,21 @@ describe('which photos can be seen', () => {
         fireEvent.load(getByAltText('b'));
         rerender(<StrictMode><Stage mounted={['b']} /></StrictMode>);
         expect(shown(container)).toBe('b');
+    });
+
+    /** A photo already in memory loads before React has run the slide's effects. */
+    it('is not lost when the photo loads at once', () => {
+        function Early() {
+            const isLoaded = useRef(false);
+            useLayoutEffect(() => {
+                if (isLoaded.current) return;
+                isLoaded.current = true;
+                document.querySelector('img')!.dispatchEvent(new Event('load'));
+            }, []);
+            return <Stage mounted={['a']} />;
+        }
+        const { container } = render(<StrictMode><Early /></StrictMode>);
+        expect(shown(container)).toBe('a');
     });
 
     /** Next, then previous: the same element, which will not load again. */

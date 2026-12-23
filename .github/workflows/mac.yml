@@ -1,0 +1,55 @@
+# The checks that need a Mac: the end-to-end test, and the smoke test on the
+# system that ships.
+#
+# Apart from CI on purpose. GitHub's Mac runners are sometimes all taken, and a
+# job that has waited 15 minutes for one is cancelled. Inside CI that marked
+# `main` as failing when nothing was wrong, and would hold back the Dependabot
+# merge, which waits for CI to succeed.
+name: Mac
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    # Intel, because five of the first seven tries at an Apple silicon runner
+    # (macos-latest) were cancelled with none free. The release build uses one.
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Ensure the Electron binary is present
+        run: node node_modules/electron/install.js
+      # Without it the e2e skips its video checks. A pinned build, because
+      # Homebrew no longer has packages for Intel Macs and compiles instead,
+      # which took the whole 45 minutes.
+      - name: Install ffmpeg
+        timeout-minutes: 2
+        env:
+          URL: https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-x64.gz
+          SHA256: 929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL --retry 3 "$URL" -o "$RUNNER_TEMP/ffmpeg.gz"
+          echo "$SHA256  $RUNNER_TEMP/ffmpeg.gz" | shasum -a 256 -c -
+          gunzip -c "$RUNNER_TEMP/ffmpeg.gz" > "$RUNNER_TEMP/bin/ffmpeg"
+          chmod +x "$RUNNER_TEMP/bin/ffmpeg"
+          "$RUNNER_TEMP/bin/ffmpeg" -version | head -1
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: npx tsc && npx vite build
+      - run: npm run test:smoke
+      - if: ${{ !cancelled() }}
+        run: npm run test:e2e

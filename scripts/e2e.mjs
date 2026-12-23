@@ -547,19 +547,25 @@ try {
         // transition (settings hydrate async), so it has no star clip yet.
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
         await new Promise(r => setTimeout(r, 1000));
+        // Until it is over: pressed again mid-wipe, the slide it was replacing
+        // is still there too, which is three and not the two asked about.
+        for (let i = 0; i < 100 && document.querySelectorAll('.viewer-container > div').length > 1; i++) await new Promise(r => setTimeout(r, 100));
         const samples = [];
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
         for (let i = 0; i < 9; i++) {
             await new Promise(r => setTimeout(r, 60));
             const slides = document.querySelectorAll('.viewer-container > div');
-            samples.push({ mounted: slides.length, clips: [...slides].map(el => getComputedStyle(el).clipPath) });
+            samples.push({
+                at: Math.round(performance.now()), mounted: slides.length, clips: [...slides].map(el => getComputedStyle(el).clipPath),
+                photos: [...slides].map(el => el.querySelector('.media-element')?.alt ?? '?').join('+'),
+            });
         }
         return JSON.stringify({ configured, samples });
     })()`).then(JSON.parse);
     check('star transition setting hydrated', wipe.configured);
     const midWipe = wipe.samples.filter(s => s.mounted === 2);
     const incoming = midWipe.map(s => s.clips[1]).filter(c => c?.startsWith('polygon'));
-    check('both slides mounted during the wipe', midWipe.length >= 5, `${midWipe.length}/9 samples`);
+    check('both slides mounted during the wipe', midWipe.length >= 5, `${midWipe.length}/9 samples${midWipe.length >= 5 ? '' : `: ${wipe.samples.map(s => `${s.at}ms ${s.photos}`).join(', ')}`}`);
     check('incoming clip-path interpolates', new Set(incoming).size >= 4, `${new Set(incoming).size} distinct shapes`);
     check('outgoing slide keeps full-star clip', midWipe.every(s => s.clips[0]?.includes('-150%')));
 
@@ -745,7 +751,11 @@ try {
         transitionsSeen.crt.samples.flat().every(s => s.flash === 0), `peak ${Math.max(...transitionsSeen.crt.samples.flat().map(s => s.flash))}`);
 
     console.log('type and title effects');
-    const look = await cdp.evaluate(`(async () => {
+    // The effect is off for anyone who asks for less motion, and a machine may
+    // ask. So both answers are given here, not inherited.
+    const asksForLess = await cdp.evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`);
+    const motion = value => cdp.send('Emulation.setEmulatedMedia', { features: value ? [{ name: 'prefers-reduced-motion', value }] : [] });
+    const openTitle = () => cdp.evaluate(`(async () => {
         const sleep = ms => new Promise(r => setTimeout(r, ms));
         // Wait for the panel to be really gone. Reopened while its slide-out
         // is still running, framer-motion reuses the same panel instead of
@@ -754,11 +764,12 @@ try {
         for (let i = 0; i < 40 && document.querySelector('.settings-menu'); i++) await sleep(100);
         document.querySelector('button[title="Settings"]').click();
         // The title glitches in once as the panel opens: sample it doing so.
-        const samples = [];
+        const samples = [], times = [];
         for (let i = 0; i < 14; i++) {
             await sleep(35);
             const t = document.querySelector('.settings-header > div > span');
             if (t) samples.push(getComputedStyle(t).transform + ' | ' + getComputedStyle(t).textShadow);
+            times.push(Math.round(performance.now()) + (t ? ':' + (t.getAnimations().map(a => a.playState + Math.round(a.currentTime)).join() || 'still') : ':none'));
         }
         await sleep(600);
         const title = getComputedStyle(document.querySelector('.settings-header > div > span'));
@@ -766,12 +777,18 @@ try {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
         await sleep(500);
         return JSON.stringify({
-            glitchFrames: new Set(samples).size,
+            glitchFrames: new Set(samples).size, times,
             settled: { tf: title.transform, font: title.fontFamily, size: title.fontSize, shadow: title.textShadow },
             smallest,
         });
     })()`).then(JSON.parse);
-    check('a window title glitches in as its window opens', look.glitchFrames >= 3, `${look.glitchFrames} distinct frames`);
+    await motion('no-preference');
+    const look = await openTitle();
+    await motion('reduce');
+    const calm = await openTitle();
+    await motion(null);
+    check('and holds still for someone who asks for less motion', calm.glitchFrames === 1 && calm.settled.tf === 'none', `${calm.glitchFrames} distinct frames; this machine ${asksForLess ? 'asks for less' : 'does not ask'}`);
+    check('a window title glitches in as its window opens', look.glitchFrames >= 3, `${look.glitchFrames} distinct frames${look.glitchFrames >= 3 ? '' : `: ${look.times.join(' ')}`}`);
     check('and settles into the title screen\'s colour split',
         look.settled.tf === 'none' && /Silkscreen/.test(look.settled.font) && look.settled.size === '24px'
             && /255, 0, 76/.test(look.settled.shadow) && /0, 170, 255/.test(look.settled.shadow),
@@ -1129,12 +1146,19 @@ try {
         // slide looks like from inside, and the app's log keeps what moved the
         // show when it happens (src/slideTrace.ts). Through the real remote,
         // preload and main's check, and with no file name in what is written.
+        //
+        // The app writes at most one of these every 30s, and re-sorting the
+        // show twice in a row, as the checks above do, is one.
+        const traceLines = async () => (await fs.readFile(path.join(userData.dir, 'photo-slap.log'), 'utf8').catch(() => ''))
+            .split('\n').filter(l => l.includes('"slide-trace"'));
+        await sleep(2500); // one already on its way is written 2s after its cause
+        const before = await traceLines();
+        if (before.length) await sleep(Math.max(0, Date.parse(JSON.parse(before.at(-1)).t) + 31_000 - Date.now()));
         await Promise.all([1, 2].map(() => fetch(`${remoteBase.origin}/api/action?t=${token}`, { method: 'POST', body: JSON.stringify({ action: 'next' }) })));
         let traceLine = '';
         for (let i = 0; i < 30 && !traceLine; i++) {
             await sleep(200);
-            traceLine = (await fs.readFile(path.join(userData.dir, 'photo-slap.log'), 'utf8').catch(() => ''))
-                .split('\n').find(l => l.includes('"slide-trace"')) ?? '';
+            traceLine = (await traceLines())[before.length] ?? '';
         }
         const trace = traceLine ? JSON.parse(traceLine) : null;
         const menuRequests = trace?.entries.filter(e => e.kind === 'request' && e.cause === 'menu').length ?? 0;
@@ -1466,12 +1490,17 @@ try {
             key('ArrowRight');
             await new Promise(r => setTimeout(r, 350));
         }
-        await new Promise(r => setTimeout(r, 1800));
+        // As long as it takes: the photo has to be asked for and refused first,
+        // and a slow machine was seen to need more than the 1.8s this allowed.
+        const reached = performance.now();
+        while (!sawToast && performance.now() - reached < 20000) await new Promise(r => setTimeout(r, 100));
+        const after = Math.round(performance.now() - reached);
+        await new Promise(r => setTimeout(r, 600));
         clearInterval(watch);
         const img = document.querySelector('img.media-element');
         return JSON.stringify({
             title: title(),
-            toast: sawToast,
+            toast: sawToast, after,
             counter: (document.querySelector('.file-info')?.textContent ?? '').trim(),
             brokenImage: img ? (img.complete && img.naturalWidth === 0) : false,
         });
@@ -2541,6 +2570,7 @@ try {
         for (let i = 0; i < 80 && !document.querySelector('.step-done'); i++) await sleep(150);
         // This time the window runs out, and the trash lands.
         for (let i = 0; i < 100 && document.querySelector('.dedupe-undo-bar'); i++) await sleep(100);
+        for (let i = 0; i < 100 && !document.querySelector('.dedupe-done-note'); i++) await sleep(100);
         await sleep(400);
         const notes = [...document.querySelectorAll('.dedupe-done-note')].map(n => n.textContent);
         const status = document.querySelector('.step-done h3')?.textContent ?? '';
@@ -3201,7 +3231,7 @@ try {
         const distinct = [...new Set(back.counters)];
         check('and the show starts by itself, with every photo in it',
             distinct.length >= 2 && distinct.every(c => new RegExp(`^\\d+ / ${lateCount}\\b`).test(c)),
-            distinct.join(' '));
+            distinct.join(' ') || `no show; toasts: ${JSON.stringify(back.toasts)}`);
     }
 
     console.log('jumping through the grid by month');

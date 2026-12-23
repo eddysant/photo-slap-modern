@@ -78,6 +78,49 @@ describe('against a real folder that goes away', () => {
     });
 });
 
+describe('a drive folder that exists before the drive is mounted on it', () => {
+    // Device 1 is the startup disk, 2 the drive; the listing is what is in the folder.
+    const disk = (devs: Record<string, number>) => async (p: string) => {
+        if (devs[p] === undefined) throw err('ENOENT');
+        return { isDirectory: () => true, dev: devs[p] };
+    };
+    const none = async () => [];
+    const bare = disk({ '/': 1, '/Volumes': 1, '/Volumes/Drive': 1 });
+    const mounted = disk({ '/': 1, '/Volumes': 1, '/Volumes/Drive': 2 });
+
+    it('is still a drive to wait for, whether the library is a folder on it or all of it', async () => {
+        expect(await folderState('/Volumes/Drive/Photos', bare, 'darwin', none)).toBe('unavailable');
+        expect(await folderState('/Volumes/Drive', bare, 'darwin', none)).toBe('unavailable');
+    });
+
+    it('as macOS makes it: closed to listing, with a hidden marker inside', async () => {
+        const closed = async () => { throw err('EACCES'); };
+        const marked = async () => ['.autodiskmounted'];
+        for (const list of [closed, marked]) {
+            expect(await folderState('/Volumes/Drive/Photos', bare, 'darwin', list)).toBe('unavailable');
+            expect(await folderState('/Volumes/Drive', bare, 'darwin', list)).toBe('unavailable');
+        }
+        // A drive that is there but will not be listed is not one to wait for.
+        expect(await folderState('/Volumes/Drive/Photos', mounted, 'darwin', closed)).toBe('missing');
+    });
+
+    it('is told from a mounted drive with nothing on it', async () => {
+        expect(await folderState('/Volumes/Drive/Photos', mounted, 'darwin', none)).toBe('missing');
+        expect(await folderState('/Volumes/Drive', mounted, 'darwin', none)).toBe('present');
+    });
+
+    it('is told from an ordinary folder someone keeps there', async () => {
+        expect(await folderState('/Volumes/Drive', bare, 'darwin', async () => ['a.jpg'])).toBe('present');
+        expect(await folderState('/Volumes/Drive/Photos', bare, 'darwin', async () => ['a.jpg'])).toBe('missing');
+    });
+
+    it('nor does it make a photo on a library that is the whole drive look deleted', async () => {
+        expect(await availabilityOf('/Volumes/Drive/a.jpg', '/Volumes/Drive', bare, 'darwin', none)).toBe('unavailable');
+        expect(await availabilityOf('/Volumes/Drive', '/Volumes/Drive', bare, 'darwin', none)).toBe('unavailable');
+        expect(await availabilityOf('/Volumes/Drive/a.jpg', '/Volumes/Drive', mounted, 'darwin', none)).toBe('missing');
+    });
+});
+
 describe('folderState', () => {
     const mac = (table: Record<string, string>) => fakeStat({ '/': 'dir', '/Volumes': 'dir', '/Users': 'dir', '/Users/me': 'dir', ...table });
 

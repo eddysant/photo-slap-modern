@@ -43,7 +43,14 @@ export function SlidePhoto({
     const [isLoaded, setIsLoaded] = useState(false);
     const [move, setMove] = useState<Move | null>(null);
 
-    useEffect(() => () => onGone(path), [path, onGone]);
+    // StrictMode runs this twice over one element, and a photo that is ready
+    // can load before the first run: said again, or the second run's cleanup
+    // is the last word and the slide never plays.
+    const loadedPath = useRef<string | null>(null);
+    useEffect(() => {
+        if (loadedPath.current === path) onShown(path);
+        return () => onGone(path);
+    }, [path, onShown, onGone]);
 
     useLayoutEffect(() => {
         const el = ref.current;
@@ -61,7 +68,7 @@ export function SlidePhoto({
         <img
             {...img}
             ref={ref}
-            onLoad={() => { setIsLoaded(true); onShown(path); }}
+            onLoad={() => { loadedPath.current = path; setIsLoaded(true); onShown(path); }}
             className={`${className} ${move ? 'subject-zoom' : ''}`}
             style={move ? {
                 ...style,
