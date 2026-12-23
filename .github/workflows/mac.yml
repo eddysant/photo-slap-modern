@@ -33,12 +33,22 @@ jobs:
       - run: npm ci
       - name: Ensure the Electron binary is present
         run: node node_modules/electron/install.js
-      # Without it the e2e skips its video checks.
+      # Without it the e2e skips its video checks. A pinned build, because
+      # Homebrew no longer has packages for Intel Macs and compiles instead,
+      # which took the whole 45 minutes.
       - name: Install ffmpeg
-        run: command -v ffmpeg || brew install --quiet ffmpeg
+        timeout-minutes: 2
         env:
-          HOMEBREW_NO_AUTO_UPDATE: 1
-          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          URL: https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-x64.gz
+          SHA256: 929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL --retry 3 "$URL" -o "$RUNNER_TEMP/ffmpeg.gz"
+          echo "$SHA256  $RUNNER_TEMP/ffmpeg.gz" | shasum -a 256 -c -
+          gunzip -c "$RUNNER_TEMP/ffmpeg.gz" > "$RUNNER_TEMP/bin/ffmpeg"
+          chmod +x "$RUNNER_TEMP/bin/ffmpeg"
+          "$RUNNER_TEMP/bin/ffmpeg" -version | head -1
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: npx tsc && npx vite build
       - run: npm run test:smoke
       - if: ${{ !cancelled() }}
