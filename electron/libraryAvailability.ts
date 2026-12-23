@@ -37,15 +37,20 @@ const VOLUME_ERRORS = new Set([
     'EHOSTDOWN', 'EHOSTUNREACH', 'ENETDOWN', 'ENETUNREACH', 'ENOTCONN',
 ]);
 
-type Stat = (p: string) => Promise<{ isDirectory(): boolean }>;
+type Stat = (p: string) => Promise<{ isDirectory(): boolean; dev?: number }>;
+type List = (p: string) => Promise<string[]>;
+const listDir: List = p => fs.readdir(p);
 
 export async function availabilityOf(
     filePath: string,
     root: string | null,
     stat: Stat = p => fs.stat(p),
+    platform: NodeJS.Platform = process.platform,
+    list: List = listDir,
 ): Promise<Availability> {
     try {
         await stat(filePath);
+        if (filePath === root && await isBareMountPoint(root, stat, list, platform)) return 'unavailable';
         return 'present';
     } catch (error) {
         if (VOLUME_ERRORS.has((error as NodeJS.ErrnoException).code ?? '')) return 'unavailable';
@@ -54,7 +59,8 @@ export async function availabilityOf(
     // is no library to wait for.
     if (!root) return 'missing';
     try {
-        return (await stat(root)).isDirectory() ? 'missing' : 'unavailable';
+        if (!(await stat(root)).isDirectory()) return 'unavailable';
+        return await isBareMountPoint(root, stat, list, platform) ? 'unavailable' : 'missing';
     } catch {
         return 'unavailable';
     }
@@ -72,7 +78,9 @@ export async function availabilityOf(
  * in where the absence starts. macOS mounts a drive at `/Volumes/<name>` and
  * removes that folder on unmount, so a folder whose nearest surviving
  * ancestor is `/Volumes` itself is on a drive that is not connected; one
- * whose drive is there but whose folder is gone was deleted or moved.
+ * whose drive is there but whose folder is gone was deleted or moved. The
+ * folder at `/Volumes/<name>` is made a moment before the drive is mounted on
+ * it, so finding one is not yet finding the drive (`isBareMountPoint`).
  *
  * - `present` — open it.
  * - `unavailable` — its drive is not connected, or answered with an
@@ -88,10 +96,12 @@ export async function folderState(
     dir: string,
     stat: Stat = p => fs.stat(p),
     platform: NodeJS.Platform = process.platform,
+    list: List = listDir,
 ): Promise<Availability> {
     const p = platform === 'win32' ? path.win32 : path.posix;
     try {
-        return (await stat(dir)).isDirectory() ? 'present' : 'missing';
+        if (!(await stat(dir)).isDirectory()) return 'missing';
+        return await isBareMountPoint(p.resolve(dir), stat, list, platform) ? 'unavailable' : 'present';
     } catch (error) {
         if (VOLUME_ERRORS.has((error as NodeJS.ErrnoException).code ?? '')) return 'unavailable';
     }
@@ -103,11 +113,32 @@ export async function folderState(
             if (VOLUME_ERRORS.has((error as NodeJS.ErrnoException).code ?? '')) return 'unavailable';
             continue;
         }
-        return isMountContainer(parent, platform) ? 'unavailable' : 'missing';
+        return isMountContainer(parent, platform) || await isBareMountPoint(parent, stat, list, platform)
+            ? 'unavailable' : 'missing';
     }
     // Nothing above it exists, down to the root: on Windows that is a drive
     // letter with no drive behind it.
     return 'unavailable';
+}
+
+/**
+ * A drive's folder with no drive on it: made, and not mounted yet, or left
+ * behind by one that went. It is empty and on the same device as the folder
+ * it sits in, where a mounted drive, empty or not, is a device of its own.
+ *
+ * The app asks every two seconds while it waits, so an answer can land in
+ * the moment between the two — and read as a drive whose library had been
+ * deleted, it ended the wait for good just as the drive arrived.
+ */
+async function isBareMountPoint(dir: string, stat: Stat, list: List, platform: NodeJS.Platform): Promise<boolean> {
+    const parent = path.posix.dirname(dir);
+    if (!isMountContainer(parent, platform)) return false;
+    try {
+        const [here, above] = [await stat(dir), await stat(parent)];
+        return here.dev !== undefined && here.dev === above.dev && (await list(dir)).length === 0;
+    } catch {
+        return false;
+    }
 }
 
 /** Folders whose children are mounted drives, by platform. */

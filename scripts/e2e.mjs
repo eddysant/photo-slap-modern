@@ -748,7 +748,11 @@ try {
         transitionsSeen.crt.samples.flat().every(s => s.flash === 0), `peak ${Math.max(...transitionsSeen.crt.samples.flat().map(s => s.flash))}`);
 
     console.log('type and title effects');
-    const look = await cdp.evaluate(`(async () => {
+    // The effect is off for anyone who asks for less motion, and a machine may
+    // ask. So both answers are given here, not inherited.
+    const asksForLess = await cdp.evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`);
+    const motion = value => cdp.send('Emulation.setEmulatedMedia', { features: value ? [{ name: 'prefers-reduced-motion', value }] : [] });
+    const openTitle = () => cdp.evaluate(`(async () => {
         const sleep = ms => new Promise(r => setTimeout(r, ms));
         // Wait for the panel to be really gone. Reopened while its slide-out
         // is still running, framer-motion reuses the same panel instead of
@@ -775,6 +779,12 @@ try {
             smallest,
         });
     })()`).then(JSON.parse);
+    await motion('no-preference');
+    const look = await openTitle();
+    await motion('reduce');
+    const calm = await openTitle();
+    await motion(null);
+    check('and holds still for someone who asks for less motion', calm.glitchFrames === 1 && calm.settled.tf === 'none', `${calm.glitchFrames} distinct frames; this machine ${asksForLess ? 'asks for less' : 'does not ask'}`);
     check('a window title glitches in as its window opens', look.glitchFrames >= 3, `${look.glitchFrames} distinct frames${look.glitchFrames >= 3 ? '' : `: ${look.times.join(' ')}`}`);
     check('and settles into the title screen\'s colour split',
         look.settled.tf === 'none' && /Silkscreen/.test(look.settled.font) && look.settled.size === '24px'
@@ -3212,7 +3222,7 @@ try {
         const distinct = [...new Set(back.counters)];
         check('and the show starts by itself, with every photo in it',
             distinct.length >= 2 && distinct.every(c => new RegExp(`^\\d+ / ${lateCount}\\b`).test(c)),
-            distinct.join(' '));
+            distinct.join(' ') || `no show; toasts: ${JSON.stringify(back.toasts)}`);
     }
 
     console.log('jumping through the grid by month');
