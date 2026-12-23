@@ -130,6 +130,10 @@ interface Window {
         getExif: (path: string) => Promise<ExifData | null>;
         /** Average colour of an image as #rrggbb, for the ambient letterbox. */
         getAmbientColor: (path: string) => Promise<string | null>;
+        /** Whether a photo is small enough to enlarge for this window, and whether that has been done: see electron/upscaled.ts. */
+        planUpscale: (path: string, box: { w: number; h: number }) => Promise<
+            { state: 'no' } | { state: 'ready' | 'make'; key: string; dim: number } | null>;
+        saveUpscaled: (path: string, key: string, dim: number, jpeg: Uint8Array) => Promise<boolean>;
         moveFile: (path: string, destDir: string) => Promise<{ ok: boolean; dest?: string; error?: string }>;
         libraryLoad: (roots: string[]) => Promise<LibraryMeta>;
         librarySave: (roots: string[], meta: LibraryMeta) => Promise<void>;

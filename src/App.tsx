@@ -28,8 +28,9 @@ import { useVideoElement } from './hooks/useVideoElement'
 import { usePlayableList } from './hooks/usePlayableList'
 import { useSlideDecorations } from './hooks/useSlideDecorations'
 import { useShownPhotos } from './hooks/useShownPhotos'
-import { useSlideSource } from './hooks/useSlideSource'
+import { useSlideBox, useSlideSource } from './hooks/useSlideSource'
 import { useSubjects } from './hooks/useSubjects'
+import { useUpscaled } from './hooks/useUpscaled'
 import { useSlideZoom } from './hooks/useSlideZoom'
 import { createSlideTrace, type TraceCause } from './slideTrace'
 import { useToast } from './hooks/useToast'
@@ -98,6 +99,7 @@ function App() {
   const [isStretch, setIsStretch] = usePersistedState('isStretch', false)
   const [isKenBurns, setIsKenBurns] = usePersistedState('isKenBurns', false)
   const [isSubjectZoom, setIsSubjectZoom] = usePersistedState('isSubjectZoom', false)
+  const [isUpscale, setIsUpscale] = usePersistedState('isUpscale', false)
   const [isExifEnabled, setIsExifEnabled] = usePersistedState('isExifEnabled', false)
   const [transitionStyle, setTransitionStyle] = usePersistedState<TransitionStyle>('transitionStyle', 'fade')
   const [transitionSpeed, setTransitionSpeed] = usePersistedState<TransitionSpeed>('transitionSpeed', 'normal')
@@ -915,7 +917,11 @@ function App() {
   const { isZoomed, onZoomChange } = useSlideZoom(currentFile?.path ?? null);
   // Never fetch or decode more pixels than the window can show; zooming is
   // the one thing that can, and upgrades on demand.
-  const slide = useSlideSource(currentFile?.path ?? null, currentFile?.type, isZoomed);
+  const slideBox = useSlideBox();
+  const upscaled = useUpscaled(files, currentIndex, isUpscale, slideBox, () =>
+    showToast('Small photos can’t be upscaled: no usable graphics processor was found'));
+  const slideSrc = useSlideSource(currentFile?.path ?? null, currentFile?.type, isZoomed, slideBox,
+    currentFile ? upscaled.urlFor(currentFile.path) : null);
 
   // Every move of the show, for the trace: which slide it went from and to,
   // and whether the photo changed at all or only its position in the list.
@@ -932,13 +938,16 @@ function App() {
       samePhoto: prev.path === currentFile.path,
     });
   }, [currentFile, currentIndex, files.length, isPlaying, activeTransition, slideTrace]);
-  const nextPhotoReady = useImagePreloader(files, currentIndex, slide.dim);
+  const nextPhotoReady = useImagePreloader(files, currentIndex, slideBox, upscaled.urlFor);
   const { shown: shownPhotos, onShown: onPhotoShown, onGone: onPhotoGone } = useShownPhotos();
   const isPhotoShown = currentFile !== null && shownPhotos.has(currentFile.path);
   const subject = useSubjects(files, currentIndex, isSubjectZoom, shownPhotos);
   // Ken Burns fills the window and wanders; moving in on a subject starts from
   // the whole photo. One or the other, so it waits to hear there is no subject.
   const isPanning = isKenBurns && (!isSubjectZoom || subject === 'none');
+  // An enlarged copy is for filling the window with. Without this a small photo
+  // is drawn at its own size, and would jump to the window's when the copy came.
+  const isFitted = isStretch || (upscaled.isOn && !isPanning);
 
   // Auto-hide controls logic
   const [showControls, setShowControls] = useState(false);
@@ -1203,6 +1212,8 @@ function App() {
         onToggleKenBurns={() => setIsKenBurns(!isKenBurns)}
         isSubjectZoom={isSubjectZoom}
         onToggleSubjectZoom={() => setIsSubjectZoom(!isSubjectZoom)}
+        isUpscale={isUpscale}
+        onToggleUpscale={() => setIsUpscale(!isUpscale)}
         isExifEnabled={isExifEnabled}
         onToggleExif={() => setIsExifEnabled(!isExifEnabled)}
         transitionStyle={transitionStyle}
@@ -1448,16 +1459,16 @@ function App() {
                   zoomMs={Math.min(slideDuration, 10_000)}
                   isZoomPaused={!isPlaying}
                   data-subject={typeof subject === 'object' ? 'found' : subject}
-                  src={slide.src ?? getDisplayUrl(currentFile.path, slide.dim)}
+                  src={slideSrc ?? getDisplayUrl(currentFile.path, slideBox)}
                   className={`media-element ${isPanning && !isZoomed ? `ken-burns-active ${kenBurnsClass}` : ''}`}
                   alt={currentFile.name}
                   onError={() => handleImageError(currentFile)}
                   style={{
-                    objectFit: isStretch ? 'contain' : (isPanning ? 'cover' : 'contain'),
-                    width: isStretch || isPanning ? '100%' : 'auto',
-                    height: isStretch || isPanning ? '100%' : 'auto',
-                    maxWidth: isStretch ? '100%' : (isPanning ? 'none' : '100%'),
-                    maxHeight: isStretch ? '100%' : (isPanning ? 'none' : '100%')
+                    objectFit: isFitted ? 'contain' : (isPanning ? 'cover' : 'contain'),
+                    width: isFitted || isPanning ? '100%' : 'auto',
+                    height: isFitted || isPanning ? '100%' : 'auto',
+                    maxWidth: isFitted ? '100%' : (isPanning ? 'none' : '100%'),
+                    maxHeight: isFitted ? '100%' : (isPanning ? 'none' : '100%')
                   }}
                 />
               </ZoomPan>

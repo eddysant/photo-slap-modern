@@ -54,5 +54,7 @@ contextBridge.exposeInMainWorld('api', {
   fileAvailability: (path: string) => ipcRenderer.invoke('file:availability', path),
   getExif: (path: string) => ipcRenderer.invoke('file:getExif', path),
   getAmbientColor: (path: string) => ipcRenderer.invoke('file:getAmbientColor', path),
+  planUpscale: (path: string, box: { w: number; h: number }) => ipcRenderer.invoke('upscale:plan', path, box),
+  saveUpscaled: (path: string, key: string, dim: number, jpeg: Uint8Array) => ipcRenderer.invoke('upscale:save', path, key, dim, jpeg),
 })
 

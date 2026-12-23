@@ -62,13 +62,18 @@ const octagon = (cx, cy, r) => Array.from({ length: 8 }, (_, i) => {
     return `${(cx + r * Math.cos(angle)).toFixed(1)},${(cy + r * Math.sin(angle)).toFixed(1)}`;
 }).join(' ');
 
+const SMALL = { w: 48, h: 32 };
+
 async function makeFixture() {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-smoke-'));
     const svg = `<svg width="600" height="400" xmlns="http://www.w3.org/2000/svg">
         <rect width="600" height="280" fill="#9cc4e4"/><rect y="280" width="600" height="120" fill="#5b7f4a"/>
         <rect x="172" y="200" width="16" height="200" fill="#888"/>
         <polygon points="${octagon(180, 140, 95)}" fill="#fff"/><polygon points="${octagon(180, 140, 87)}" fill="#c1121f"/></svg>`;
-    await sharp(Buffer.from(svg)).jpeg().toFile(path.join(dir, 'smoke.jpg'));
+    // Too many pixels to be worth enlarging, so the upscaler has only the small one to do.
+    await sharp(Buffer.from(svg), { density: 200 }).resize(1500).jpeg().toFile(path.join(dir, 'smoke.jpg'));
+    // Tiny, because the GPU here may be a software one: about 15 seconds for this.
+    await sharp(Buffer.from(svg)).resize(SMALL.w, SMALL.h, { fit: 'fill' }).jpeg({ quality: 95 }).toFile(path.join(dir, 'tiny.jpg'));
     return dir;
 }
 
@@ -146,7 +151,7 @@ let cdp = null;
 // settings and caches are never touched, and their own photo-slap can stay
 // open — the single-instance lock lives in the settings folder too.
 const userData = isolatedUserData('smoke');
-await fs.writeFile(userData.cfg, JSON.stringify({ isSubjectZoom: true }));
+await fs.writeFile(userData.cfg, JSON.stringify({ isSubjectZoom: true, isUpscale: true }));
 
 // VITE_DEV_SERVER_URL must not leak in: its presence is what selects the dev
 // server and the relaxed CSP, which would make this test meaningless.
@@ -154,8 +159,11 @@ const env = {
     ...process.env,
     PHOTO_SLAP_DIR: fixture,
     PHOTO_SLAP_DEBUG_PORT: String(PORT),
-    // Don't steal the screen or the keyboard from whoever is working.
-    PHOTO_SLAP_UNOBTRUSIVE: '1',
+    // Don't steal the screen or the keyboard from whoever is working. Not on
+    // Linux, where the reload below leaves a window parked off-screen without
+    // frames, so no transition ever finishes; there it runs under xvfb, which
+    // nobody is looking at.
+    PHOTO_SLAP_UNOBTRUSIVE: process.platform === 'linux' ? '0' : '1',
     ...userData.env,
 };
 delete env.VITE_DEV_SERVER_URL;
@@ -163,7 +171,9 @@ delete env.VITE_DEV_SERVER_URL;
 const target = appBundle
     ? path.join(appBundle, 'Contents/MacOS/photo-slap')
     : 'npx';
-const args = appBundle ? [] : ['electron', 'dist-electron/main.js'];
+// A Linux machine without a GPU, which CI is, can stand in for one in software.
+const softwareGpu = process.platform === 'linux' ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'] : [];
+const args = appBundle ? [] : ['electron', ...softwareGpu, 'dist-electron/main.js'];
 
 console.log(`Smoke-testing ${appBundle ?? 'dist-electron/main.js'} (file:// + production CSP)`);
 
@@ -180,6 +190,17 @@ try {
     await cdp.send('Log.enable');
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
+    // Without frames a slide change waits on its transition for ever.
+    const isDrawn = () => cdp.evaluate(`new Promise(resolve => {
+        let frames = 0;
+        const count = () => { if (++frames === 10) resolve(true); else requestAnimationFrame(count); };
+        requestAnimationFrame(count);
+        setTimeout(() => resolve(false), 1000);
+    })`);
+    // Notices come and go; keep what they said.
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+        window.__said = '';
+        setInterval(() => { for (const t of document.querySelectorAll('.toast')) if (!window.__said.includes(t.textContent)) window.__said += t.textContent + ' | '; }, 200);` });
     await cdp.send('Page.reload', { ignoreCache: true });
     await sleep(4000);
     for (let i = 0; i < 30; i++) {
@@ -199,6 +220,7 @@ try {
 
     check('renderer loads over file://, not a dev server', info.protocol === 'file:', info.url.slice(0, 72));
     check('React mounted and rendered', info.rendered);
+    check('the window is being drawn', await isDrawn());
     check('stylesheets applied', info.styleSheets > 0 && info.cssRules > 50, `${info.styleSheets} sheets / ${info.cssRules} rules`);
 
     console.log('bundled assets');
@@ -244,6 +266,45 @@ try {
     })()`).then(JSON.parse);
     check('it finds the subject of a photo', subject.found === 'found', subject.found);
     check('and the photo is set to move in on it', /scale\(1\.[1-9]/.test(subject.move), subject.move);
+
+    // The same for the GPU: the runtime's other half, a second model, and the
+    // copy's way through main and back.
+    console.log('upscaler');
+    const adapter = await cdp.evaluate(`navigator.gpu?.requestAdapter().then(a => !!a) ?? false`);
+    if (!adapter) {
+        // A virtual Mac may have none. The app has to say so, rather than wait.
+        const said = await cdp.evaluate(`window.__said`);
+        console.log('  -- no GPU here, so nothing can be enlarged');
+        check('and the app says so', /can.t be upscaled/i.test(said), said.slice(0, 200));
+    } else {
+        await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true }))`);
+        const deadline = Date.now() + 90_000;
+        let up = null;
+        while (!up?.src.includes('&up=') && Date.now() < deadline) {
+            await sleep(500);
+            up = await cdp.evaluate(`(async () => {
+                const imgs = [...document.querySelectorAll('img.media-element')];
+                const img = imgs.find(i => i.src.includes('tiny.jpg')) ?? imgs[0];
+                const mean = async src => {
+                    const bmp = await createImageBitmap(await (await fetch(src)).blob());
+                    const ctx = new OffscreenCanvas(24, 16).getContext('2d');
+                    ctx.imageSmoothingQuality = 'high';
+                    ctx.drawImage(bmp, 0, 0, 24, 16);
+                    return ctx.getImageData(0, 0, 24, 16).data;
+                };
+                const out = { src: img?.src ?? '', size: img ? img.naturalWidth + 'x' + img.naturalHeight : '', drawn: img?.offsetWidth ?? 0 };
+                if (out.src.includes('&up=')) {
+                    const [a, b] = [await mean(img.src), await mean(img.src.split('?')[0])];
+                    out.off = a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length;
+                }
+                return JSON.stringify(out);
+            })()`).then(JSON.parse);
+        }
+        check('a small photo is shown as an enlarged copy', up.src.includes('&up='), up.src.split('/').pop());
+        check('four times its size', up.size === `${SMALL.w * 4}x${SMALL.h * 4}`, up.size);
+        check('and still the same picture', up.off < 12, `${up.off?.toFixed(1)} levels off on average`);
+        check('filling the window', up.drawn > 1000, `${up.drawn}px wide`);
+    }
 
     // Snapshot before the deliberate 403 probe below, so the test's own
     // expected failure doesn't show up as error-level console noise.

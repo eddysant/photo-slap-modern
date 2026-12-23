@@ -1,5 +1,7 @@
-import * as ort from 'onnxruntime-web/wasm';
-import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
+// The build with GPU support, though this uses the processor: the upscaler
+// needs that one, and it is 18MB, so the app carries it once.
+import * as ort from 'onnxruntime-web/jspi';
+import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.jspi.wasm?url';
 import modelUrl from '../assets/yolox_nano.onnx?url';
 import { chooseSubject, DETECT_SIZE, readDetections, toModelInput, type SubjectBox } from '../subject';
 import { getDisplayUrl } from '../utils';
@@ -17,7 +19,7 @@ const session = (async () => {
     const [wasm, model] = await Promise.all([bytes(wasmUrl), bytes(modelUrl)]);
     ort.env.wasm.numThreads = 1; // threads need cross-origin isolation, which media:// would not survive
     ort.env.wasm.wasmBinary = wasm;
-    return ort.InferenceSession.create(model);
+    return ort.InferenceSession.create(model, { executionProviders: ['wasm'] });
 })();
 // Thrown where the page hears of it (`onerror`), once; every photo after it is
 // answered "no subject".
