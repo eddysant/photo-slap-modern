@@ -159,8 +159,11 @@ const env = {
     ...process.env,
     PHOTO_SLAP_DIR: fixture,
     PHOTO_SLAP_DEBUG_PORT: String(PORT),
-    // Don't steal the screen or the keyboard from whoever is working.
-    PHOTO_SLAP_UNOBTRUSIVE: '1',
+    // Don't steal the screen or the keyboard from whoever is working. Not on
+    // Linux, where the reload below leaves a window parked off-screen without
+    // frames, so no transition ever finishes; there it runs under xvfb, which
+    // nobody is looking at.
+    PHOTO_SLAP_UNOBTRUSIVE: process.platform === 'linux' ? '0' : '1',
     ...userData.env,
 };
 delete env.VITE_DEV_SERVER_URL;
@@ -187,6 +190,13 @@ try {
     await cdp.send('Log.enable');
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
+    // Without frames a slide change waits on its transition for ever.
+    const isDrawn = () => cdp.evaluate(`new Promise(resolve => {
+        let frames = 0;
+        const count = () => { if (++frames === 10) resolve(true); else requestAnimationFrame(count); };
+        requestAnimationFrame(count);
+        setTimeout(() => resolve(false), 1000);
+    })`);
     // Notices come and go; keep what they said.
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `
         window.__said = '';
@@ -210,6 +220,7 @@ try {
 
     check('renderer loads over file://, not a dev server', info.protocol === 'file:', info.url.slice(0, 72));
     check('React mounted and rendered', info.rendered);
+    check('the window is being drawn', await isDrawn());
     check('stylesheets applied', info.styleSheets > 0 && info.cssRules > 50, `${info.styleSheets} sheets / ${info.cssRules} rules`);
 
     console.log('bundled assets');
