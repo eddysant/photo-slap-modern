@@ -5,6 +5,9 @@ import react from '@vitejs/plugin-react'
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  // Only a worker imports it, so the dev server met it late, on the first
+  // enlarged photo, and reloaded the page to take it in.
+  optimizeDeps: { include: ['onnxruntime-web/jspi'] },
   plugins: [
     react(),
     electron({

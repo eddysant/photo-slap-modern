@@ -552,14 +552,17 @@ try {
         for (let i = 0; i < 9; i++) {
             await new Promise(r => setTimeout(r, 60));
             const slides = document.querySelectorAll('.viewer-container > div');
-            samples.push({ mounted: slides.length, clips: [...slides].map(el => getComputedStyle(el).clipPath) });
+            samples.push({
+                at: Math.round(performance.now()), mounted: slides.length, clips: [...slides].map(el => getComputedStyle(el).clipPath),
+                photos: [...slides].map(el => el.querySelector('.media-element')?.alt ?? '?').join('+'),
+            });
         }
         return JSON.stringify({ configured, samples });
     })()`).then(JSON.parse);
     check('star transition setting hydrated', wipe.configured);
     const midWipe = wipe.samples.filter(s => s.mounted === 2);
     const incoming = midWipe.map(s => s.clips[1]).filter(c => c?.startsWith('polygon'));
-    check('both slides mounted during the wipe', midWipe.length >= 5, `${midWipe.length}/9 samples`);
+    check('both slides mounted during the wipe', midWipe.length >= 5, `${midWipe.length}/9 samples${midWipe.length >= 5 ? '' : `: ${wipe.samples.map(s => `${s.at}ms ${s.photos}`).join(', ')}`}`);
     check('incoming clip-path interpolates', new Set(incoming).size >= 4, `${new Set(incoming).size} distinct shapes`);
     check('outgoing slide keeps full-star clip', midWipe.every(s => s.clips[0]?.includes('-150%')));
 
@@ -754,11 +757,12 @@ try {
         for (let i = 0; i < 40 && document.querySelector('.settings-menu'); i++) await sleep(100);
         document.querySelector('button[title="Settings"]').click();
         // The title glitches in once as the panel opens: sample it doing so.
-        const samples = [];
+        const samples = [], times = [];
         for (let i = 0; i < 14; i++) {
             await sleep(35);
             const t = document.querySelector('.settings-header > div > span');
             if (t) samples.push(getComputedStyle(t).transform + ' | ' + getComputedStyle(t).textShadow);
+            times.push(Math.round(performance.now()) + (t ? ':' + (t.getAnimations().map(a => a.playState + Math.round(a.currentTime)).join() || 'still') : ':none'));
         }
         await sleep(600);
         const title = getComputedStyle(document.querySelector('.settings-header > div > span'));
@@ -766,12 +770,12 @@ try {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
         await sleep(500);
         return JSON.stringify({
-            glitchFrames: new Set(samples).size,
+            glitchFrames: new Set(samples).size, times,
             settled: { tf: title.transform, font: title.fontFamily, size: title.fontSize, shadow: title.textShadow },
             smallest,
         });
     })()`).then(JSON.parse);
-    check('a window title glitches in as its window opens', look.glitchFrames >= 3, `${look.glitchFrames} distinct frames`);
+    check('a window title glitches in as its window opens', look.glitchFrames >= 3, `${look.glitchFrames} distinct frames${look.glitchFrames >= 3 ? '' : `: ${look.times.join(' ')}`}`);
     check('and settles into the title screen\'s colour split',
         look.settled.tf === 'none' && /Silkscreen/.test(look.settled.font) && look.settled.size === '24px'
             && /255, 0, 76/.test(look.settled.shadow) && /0, 170, 255/.test(look.settled.shadow),
@@ -1129,12 +1133,19 @@ try {
         // slide looks like from inside, and the app's log keeps what moved the
         // show when it happens (src/slideTrace.ts). Through the real remote,
         // preload and main's check, and with no file name in what is written.
+        //
+        // The app writes at most one of these every 30s, and re-sorting the
+        // show twice in a row, as the checks above do, is one.
+        const traceLines = async () => (await fs.readFile(path.join(userData.dir, 'photo-slap.log'), 'utf8').catch(() => ''))
+            .split('\n').filter(l => l.includes('"slide-trace"'));
+        await sleep(2500); // one already on its way is written 2s after its cause
+        const before = await traceLines();
+        if (before.length) await sleep(Math.max(0, Date.parse(JSON.parse(before.at(-1)).t) + 31_000 - Date.now()));
         await Promise.all([1, 2].map(() => fetch(`${remoteBase.origin}/api/action?t=${token}`, { method: 'POST', body: JSON.stringify({ action: 'next' }) })));
         let traceLine = '';
         for (let i = 0; i < 30 && !traceLine; i++) {
             await sleep(200);
-            traceLine = (await fs.readFile(path.join(userData.dir, 'photo-slap.log'), 'utf8').catch(() => ''))
-                .split('\n').find(l => l.includes('"slide-trace"')) ?? '';
+            traceLine = (await traceLines())[before.length] ?? '';
         }
         const trace = traceLine ? JSON.parse(traceLine) : null;
         const menuRequests = trace?.entries.filter(e => e.kind === 'request' && e.cause === 'menu').length ?? 0;
