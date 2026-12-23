@@ -55,10 +55,19 @@ if (!appBundle) {
 }
 
 // ---------- fixture ----------
+// A stop sign, because it is the one thing the subject finder knows that can be
+// drawn in five shapes: 87-95% sure of it, against a threshold of 60%.
+const octagon = (cx, cy, r) => Array.from({ length: 8 }, (_, i) => {
+    const angle = Math.PI / 8 + (i * Math.PI) / 4;
+    return `${(cx + r * Math.cos(angle)).toFixed(1)},${(cy + r * Math.sin(angle)).toFixed(1)}`;
+}).join(' ');
+
 async function makeFixture() {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-slap-smoke-'));
     const svg = `<svg width="600" height="400" xmlns="http://www.w3.org/2000/svg">
-        <rect width="600" height="400" fill="#ff004c"/><circle cx="300" cy="200" r="120" fill="#fff"/></svg>`;
+        <rect width="600" height="280" fill="#9cc4e4"/><rect y="280" width="600" height="120" fill="#5b7f4a"/>
+        <rect x="172" y="200" width="16" height="200" fill="#888"/>
+        <polygon points="${octagon(180, 140, 95)}" fill="#fff"/><polygon points="${octagon(180, 140, 87)}" fill="#c1121f"/></svg>`;
     await sharp(Buffer.from(svg)).jpeg().toFile(path.join(dir, 'smoke.jpg'));
     return dir;
 }
@@ -137,6 +146,7 @@ let cdp = null;
 // settings and caches are never touched, and their own photo-slap can stay
 // open — the single-instance lock lives in the settings folder too.
 const userData = isolatedUserData('smoke');
+await fs.writeFile(userData.cfg, JSON.stringify({ isSubjectZoom: true }));
 
 // VITE_DEV_SERVER_URL must not leak in: its presence is what selects the dev
 // server and the relaxed CSP, which would make this test meaningless.
@@ -223,6 +233,17 @@ try {
     }
     check('font files are shipped and readable',
         Object.values(fonts.fetches).every(v => typeof v === 'number' && v > 0), JSON.stringify(fonts.fetches));
+
+    // WebAssembly and a model file, in a worker, over file:// and out of an
+    // asar, under the CSP: nothing but the shipped configuration shows it works.
+    console.log('subject finder');
+    const subject = await cdp.evaluate(`(async () => {
+        const img = () => document.querySelector('img.media-element');
+        for (let i = 0; i < 100 && !img()?.dataset.subject; i++) await new Promise(r => setTimeout(r, 200));
+        return JSON.stringify({ found: img()?.dataset.subject ?? 'no answer', move: img()?.style.getPropertyValue('--subject-move') ?? '' });
+    })()`).then(JSON.parse);
+    check('it finds the subject of a photo', subject.found === 'found', subject.found);
+    check('and the photo is set to move in on it', /scale\(1\.[1-9]/.test(subject.move), subject.move);
 
     // Snapshot before the deliberate 403 probe below, so the test's own
     // expected failure doesn't show up as error-level console noise.

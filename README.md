@@ -23,6 +23,7 @@ Open a folder from the start screen, drag one onto the window, or run `photo-sla
 
 - **Eleven transitions** — Fade, Slide, Zoom, Flip, Star Wipe, Iris, Venetian Blinds, CRT Power-On, CRT Power-Off and VHS Glitch, or **Surprise Me** for a different one every time. Each can run at four speeds.
 - **Shuffle that never repeats** until you have seen everything, and remembers where it got to between launches.
+- **Zoom to subject** finds the person, pet or thing a photo is of and slowly moves in on it. It runs entirely on your Mac. Turn it on in Options.
 - **Ken Burns** pan and zoom, **zoom in** with the scroll wheel or a pinch, and a **camera details** overlay.
 - **Fills the space** around a photo with a blurred copy of it, or its own colour, instead of black bars.
 - **New photos join the show** as you copy or sync them into the folder — no need to reopen it.

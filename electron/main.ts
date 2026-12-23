@@ -669,7 +669,7 @@ function applyContentSecurityPolicy() {
     "object-src 'none'",
     devServer
       ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" // Vite HMR preamble
-      : "script-src 'self'",
+      : "script-src 'self' 'wasm-unsafe-eval'", // WebAssembly only: the subject finder's runtime
   ].join('; ');
 
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
