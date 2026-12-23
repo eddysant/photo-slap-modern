@@ -27,14 +27,9 @@ jobs:
 
   # The renderer behaves differently when loaded from disk under the strict
   # CSP than it does behind the Vite dev server, and nothing else covers that.
-  # On macOS too, which is what ships: it used to run there only once a release
-  # was already tagged.
+  # mac.yml runs it on macOS, which is what ships.
   smoke:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     # A hung sync call in a test cannot be interrupted by vitest, so without
     # this a bad test burns the 6-hour job ceiling instead of failing.
     timeout-minutes: 15
@@ -53,13 +48,9 @@ jobs:
       # set the setuid bit on extraction. Keep the sandbox on (rather than
       # passing --no-sandbox) so CI runs the same way a user's machine does.
       - name: Fix permissions on Electron's sandbox helper
-        if: runner.os == 'Linux'
         run: |
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
       - run: npx tsc && npx vite build
       # Electron needs a display even though nothing looks at the window.
-      - if: runner.os == 'Linux'
-        run: xvfb-run -a npm run test:smoke
-      - if: runner.os == 'macOS'
-        run: npm run test:smoke
+      - run: xvfb-run -a npm run test:smoke

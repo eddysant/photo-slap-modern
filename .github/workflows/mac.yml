@@ -1,0 +1,43 @@
+# The checks that need a Mac: the end-to-end test, and the smoke test on the
+# system that ships.
+#
+# Apart from CI on purpose. GitHub's Mac runners are sometimes all taken, and a
+# job that has waited 15 minutes for one is cancelled. Inside CI that marked
+# `main` as failing when nothing was wrong, and would hold back the Dependabot
+# merge, which waits for CI to succeed.
+name: Mac
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Ensure the Electron binary is present
+        run: node node_modules/electron/install.js
+      # Without it the e2e skips its video checks.
+      - name: Install ffmpeg
+        run: command -v ffmpeg || brew install --quiet ffmpeg
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+      - run: npx tsc && npx vite build
+      - run: npm run test:smoke
+      - if: ${{ !cancelled() }}
+        run: npm run test:e2e
