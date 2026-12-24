@@ -3359,6 +3359,8 @@ mv "$here/part" "$here/seen"
         child = launchApp(library, { PATH: `${bin}:${process.env.PATH}` });
         cdp = await attach();
         await fs.writeFile(path.join(mediateFixture, 'pid'), String(mainPidOf(child)));
+        const terminalPid = () => spawnSync('pgrep', ['-x', 'Terminal'], { encoding: 'utf8' }).stdout.trim();
+        const terminalBefore = terminalPid();
         const handoff = await cdp.evaluate(`(async () => {
             const sleep = ms => new Promise(r => setTimeout(r, ms));
             const button = async (text) => {
@@ -3390,17 +3392,20 @@ mv "$here/part" "$here/seen"
             };
             let seen = await started(90);
             /*
-             * Terminal hangs on GitHub's Macs, which have no GPU: it takes the
-             * script, opens a window with a shell in it, and then sits drawing
-             * its own icon (a stack sample said so for five minutes) before it
-             * gets as far as running anything. Where it got to that point the
-             * script is run here instead, the way it would have been.
+             * Terminal hangs on GitHub's Intel Macs, which have no GPU: it is
+             * opened with the script and then sits drawing icons, before or
+             * after its window appears, without getting as far as running
+             * anything (stack samples, for five minutes). The app's part is
+             * done once Terminal has been opened, so there the script is run
+             * here instead, the way Terminal would have.
              */
-            const terminal = spawnSync('pgrep', ['-x', 'Terminal'], { encoding: 'utf8' }).stdout.trim();
-            const hasShell = terminal !== '' && spawnSync('pgrep', ['-P', terminal, 'login']).status === 0;
-            check('Terminal took the script and opened a window for it', seen !== '' || hasShell, `Terminal: ${terminal || 'not running'}`);
-            if (!seen && hasShell) {
-                console.log('  -- Terminal has hung on this machine, so the script is run without it');
+            const terminal = terminalPid();
+            check('Terminal was opened with the script', seen !== '' || (!terminalBefore && terminal !== ''),
+                `before: ${terminalBefore || 'not running'}, after: ${terminal || 'not running'}`);
+            if (!seen && terminal) {
+                const stack = spawnSync('sample', [terminal, '1'], { encoding: 'utf8' }).stdout ?? '';
+                const stuckIn = [...new Set(stack.match(/[-+]\[NS\w*(?:Image|Icon|Nib)\w*[^\]]*\]/g) ?? [])].slice(0, 4).join(' ');
+                console.log(`  -- Terminal has hung on this machine, so the script is run without it. It is in: ${stuckIn || 'nothing recognised'}`);
                 spawn(script, { stdio: ['pipe', 'ignore', 'ignore'] }).stdin.end('n\n');
                 seen = await started(30);
             }
