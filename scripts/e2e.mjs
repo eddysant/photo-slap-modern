@@ -687,29 +687,41 @@ try {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
             await sleep(400);
         };
+        let drawn = 0;
+        const count = () => { drawn++; requestAnimationFrame(count); };
+        count();
         const out = {};
         for (const style of ['iris', 'blinds', 'crtOff', 'vhs', 'crt']) {
             await choose(style);
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
-            await sleep(1400);
-            const samples = [];
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
-            for (let i = 0; i < 30; i++) {
-                await sleep(30);
-                const slides = [...document.querySelectorAll('.viewer-container > .slide-frame')];
-                samples.push(slides.map(el => ({
-                    clip: getComputedStyle(el).clipPath,
-                    tf: getComputedStyle(el).transform,
-                    sy: new DOMMatrix(getComputedStyle(el).transform).d,
-                    flash: parseFloat(getComputedStyle(el, '::after').opacity),
-                    glow: parseFloat(getComputedStyle(el, '::before').opacity),
-                    shadow: getComputedStyle(el).boxShadow,
-                })));
+            // A hosted Mac can stop drawing for half a second, and a change it
+            // drew nothing of says nothing about the style: take that one again.
+            let samples = [], frames = 0, takes = 0;
+            while (takes < 4 && frames < 8) {
+                takes++;
+                window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+                await sleep(1400);
+                samples = [];
+                const drawnAt = new Set();
+                window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+                for (let i = 0; i < 30; i++) {
+                    await sleep(30);
+                    const slides = [...document.querySelectorAll('.viewer-container > .slide-frame')];
+                    if (i < 15) drawnAt.add(drawn); // while the change is on screen
+                    samples.push(slides.map(el => ({
+                        clip: getComputedStyle(el).clipPath,
+                        tf: getComputedStyle(el).transform,
+                        sy: new DOMMatrix(getComputedStyle(el).transform).d,
+                        flash: parseFloat(getComputedStyle(el, '::after').opacity),
+                        glow: parseFloat(getComputedStyle(el, '::before').opacity),
+                        shadow: getComputedStyle(el).boxShadow,
+                    })));
+                }
+                await sleep(800);
+                frames = drawnAt.size;
             }
-            await sleep(800);
             const rest = [...document.querySelectorAll('.viewer-container > .slide-frame')]
                 .map(el => ({ clip: getComputedStyle(el).clipPath, tf: getComputedStyle(el).transform, flash: getComputedStyle(el, '::after').opacity, glow: getComputedStyle(el, '::before').opacity }));
-            out[style] = { samples, rest };
+            out[style] = { samples, rest, frames, takes };
         }
         // Its opacity can animate perfectly while the photo paints over it —
         // measured at 0.77 in a frame that showed no white at all. Painting
@@ -726,7 +738,8 @@ try {
         const both = transitionsSeen[style].samples.filter(s => s.length === 2);
         const shapes = new Set(both.map(s => s[1].clip));
         check(`${style}: the new slide is revealed over the old one`, both.length >= 5, `${both.length}/30 samples with both mounted`);
-        check(`${style}: the reveal is animated, not a cut`, shapes.size >= 5, `${shapes.size} distinct shapes`);
+        check(`${style}: the reveal is animated, not a cut`, shapes.size >= 5,
+            `${shapes.size} distinct shapes; ${transitionsSeen[style].frames} of the first 15 samples on a new frame, take ${transitionsSeen[style].takes}`);
         check(`${style}: the old slide is gone afterwards`, transitionsSeen[style].rest.length === 1, JSON.stringify(transitionsSeen[style].rest));
     }
     const off = transitionsSeen.crtOff.samples.flat();
