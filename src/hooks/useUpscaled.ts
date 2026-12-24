@@ -6,6 +6,8 @@ import type { UpscaleJob, UpscaleMessage } from '../workers/upscaleWorker';
 const LOOK_AHEAD = 2;
 /** The GPU can be taken away (a sleep, a driver reset); after this many times in a row it is not coming back. */
 const MAX_FAILURES = 3;
+/** While its process starts, Chromium can say there is no GPU, and find one when asked again. */
+const RETRY_MS = 2000;
 
 const NONE: ReadonlyMap<string, string> = new Map();
 
@@ -58,14 +60,15 @@ export function useUpscaled(files: MediaFile[], currentIndex: number, enabled: b
             setIsAvailable(false);
             onUnavailableRef.current();
         };
+        let retry: ReturnType<typeof setTimeout> | undefined;
         const worker = startWorker();
         workerRef.current = worker;
         worker.onmessage = async (e: MessageEvent<UpscaleMessage>) => {
             const message = e.data;
-            if (message.type === 'no-gpu') return unavailable();
-            if (message.type === 'lost') {
+            if (message.type === 'no-gpu' || message.type === 'lost') {
+                worker.terminate();
                 if (++failuresRef.current >= MAX_FAILURES) unavailable();
-                else setLife(n => n + 1);
+                else retry = setTimeout(() => setLife(n => n + 1), RETRY_MS);
                 return;
             }
             const { job, jpeg } = message;
@@ -81,6 +84,7 @@ export function useUpscaled(files: MediaFile[], currentIndex: number, enabled: b
             unavailable();
         };
         return () => {
+            clearTimeout(retry);
             worker.terminate();
             workerRef.current = null;
             asked.clear();

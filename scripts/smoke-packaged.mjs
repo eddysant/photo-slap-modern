@@ -270,10 +270,18 @@ try {
     // The same for the GPU: the runtime's other half, a second model, and the
     // copy's way through main and back.
     console.log('upscaler');
-    const adapter = await cdp.evaluate(`navigator.gpu?.requestAdapter().then(a => !!a) ?? false`);
+    let adapter = false;
+    for (let i = 0; i < 3 && !adapter; i++) { // as the app does: the first answer can be a wrong no
+        if (i > 0) await sleep(2000);
+        adapter = await cdp.evaluate(`navigator.gpu?.requestAdapter().then(a => !!a) ?? false`);
+    }
     if (!adapter) {
         // A virtual Mac may have none. The app has to say so, rather than wait.
-        const said = await cdp.evaluate(`window.__said`);
+        let said = '';
+        for (let i = 0; i < 40 && !/upscaled/.test(said); i++) { // it asks three times first
+            said = await cdp.evaluate(`window.__said`);
+            await sleep(500);
+        }
         console.log('  -- no GPU here, so nothing can be enlarged');
         check('and the app says so', /can.t be upscaled/i.test(said), said.slice(0, 200));
     } else {
