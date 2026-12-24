@@ -3379,15 +3379,33 @@ mv "$here/part" "$here/seen"
         })()`).then(JSON.parse);
         check('the options panel hands the open folder to mediate', /library.*Convert.*Tidy/.test(handoff.text), handoff.text);
         if (process.env.CI) {
-            let seen = '';
-            // Minutes, not seconds: without a GPU, Terminal on GitHub's Macs
-            // sits on its icons first. Measured there: 64s from the ask to the script.
-            for (let i = 0; i < 600 && !seen; i++) {
-                await sleep(500);
-                seen = await fs.readFile(path.join(mediateFixture, 'seen'), 'utf8').catch(() => '');
+            const script = path.join(userData.dir, 'clean-up-with-mediate.command');
+            const started = async (seconds) => {
+                for (let i = 0; i < seconds * 2; i++) {
+                    const seen = await fs.readFile(path.join(mediateFixture, 'seen'), 'utf8').catch(() => '');
+                    if (seen) return seen;
+                    await sleep(500);
+                }
+                return '';
+            };
+            let seen = await started(90);
+            /*
+             * Terminal hangs on GitHub's Macs, which have no GPU: it takes the
+             * script, opens a window with a shell in it, and then sits drawing
+             * its own icon (a stack sample said so for five minutes) before it
+             * gets as far as running anything. Where it got to that point the
+             * script is run here instead, the way it would have been.
+             */
+            const terminal = spawnSync('pgrep', ['-x', 'Terminal'], { encoding: 'utf8' }).stdout.trim();
+            const hasShell = terminal !== '' && spawnSync('pgrep', ['-P', terminal, 'login']).status === 0;
+            check('Terminal took the script and opened a window for it', seen !== '' || hasShell, `Terminal: ${terminal || 'not running'}`);
+            if (!seen && hasShell) {
+                console.log('  -- Terminal has hung on this machine, so the script is run without it');
+                spawn(script, { stdio: ['pipe', 'ignore', 'ignore'] }).stdin.end('n\n');
+                seen = await started(30);
             }
             const [args = '', app = '', ...sidecar] = seen.split('\n');
-            check('Terminal starts mediate on it, asking only to look', args === `${library}|--rename|--skip-rejected|--dry-run|`, seen || 'mediate never ran');
+            check('the script starts mediate on it, asking only to look', args === `${library}|--rename|--skip-rejected|--dry-run|`, seen || 'mediate never ran');
             check('once photo-slap has gone', app === 'gone', app);
             check('and a heart pressed just before is on disk', sidecar.join('\n').includes('one.jpg'), sidecar.join(' '));
             const left = await fs.readdir(userData.dir);
