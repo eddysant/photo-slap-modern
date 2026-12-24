@@ -98,6 +98,22 @@ describe('enlarging the photos around the show', () => {
         expect(planUpscale.mock.calls.filter(([p]) => p === '/a.jpg')).toHaveLength(2);
     });
 
+    // With two photos the second effect has nothing left to ask, so it told the
+    // worker what was wanted before the first one's answers were in.
+    it('makes a photo whose answer comes after the show has moved on', async () => {
+        const answers: Array<() => void> = [];
+        planUpscale.mockImplementation((path: string) => new Promise(res => {
+            answers.push(() => res({ state: 'make', key: `key${path}`, dim: 2560 }));
+        }));
+        const two = files.slice(0, 2);
+        const { rerender } = renderHook(({ index }) => useUpscaled(two, index, true, box, onUnavailable), { initialProps: { index: 0 } });
+        rerender({ index: 1 });
+        await settle();
+        answers.forEach(answer => answer());
+        await settle();
+        expect(FakeWorker.last.now).toEqual(['/b.jpg', '/a.jpg']);
+    });
+
     it('keeps the slide just left, for going back to', async () => {
         const { go, result } = await mount({ index: 0 });
         await FakeWorker.last.finish('/a.jpg');

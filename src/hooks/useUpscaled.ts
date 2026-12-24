@@ -31,6 +31,8 @@ export function useUpscaled(files: MediaFile[], currentIndex: number, enabled: b
     /** What main has been asked about, at this size and by this worker, and what is left to make. */
     const askedRef = useRef(new Set<string>());
     const toMakeRef = useRef(new Map<string, UpscaleJob>());
+    /** The slides around the current one, nearest first. */
+    const nearRef = useRef<string[]>([]);
 
     const onUnavailableRef = useRef(onUnavailable);
     useEffect(() => { onUnavailableRef.current = onUnavailable; }, [onUnavailable]);
@@ -104,13 +106,14 @@ export function useUpscaled(files: MediaFile[], currentIndex: number, enabled: b
             if (at(i).type === 'image' && !near.includes(at(i).path)) near.push(at(i).path);
         }
 
+        nearRef.current = near;
+
         // The slide just left is kept, so that going back finds it as it was.
         const keep = new Set([at(-1).path, ...near]);
         for (const path of askedRef.current) if (!keep.has(path)) askedRef.current.delete(path);
         for (const path of toMakeRef.current.keys()) if (!keep.has(path)) toMakeRef.current.delete(path);
         setUrls(prev => ([...prev.keys()].every(p => keep.has(p)) ? prev : new Map([...prev].filter(([p]) => keep.has(p)))));
 
-        let isCurrent = true;
         const unasked = near.filter(p => !askedRef.current.has(p));
         for (const path of unasked) askedRef.current.add(path);
         void Promise.all(unasked.map(async path => {
@@ -120,10 +123,10 @@ export function useUpscaled(files: MediaFile[], currentIndex: number, enabled: b
             else if (plan.state === 'ready') ready(path, plan.dim);
             else if (plan.state === 'make') toMakeRef.current.set(path, { path, key: plan.key, dim: plan.dim });
         })).then(() => {
-            if (!isCurrent) return;
-            worker.postMessage(near.map(p => toMakeRef.current.get(p)).filter(j => j !== undefined) satisfies UpscaleJob[]);
+            // The show may have moved on since: what is wanted is around where it is now.
+            if (workerRef.current !== worker) return;
+            worker.postMessage(nearRef.current.map(p => toMakeRef.current.get(p)).filter(j => j !== undefined) satisfies UpscaleJob[]);
         });
-        return () => { isCurrent = false; };
     }, [files, currentIndex, isOn, life, box, ready]);
 
     const urlFor = useCallback((path: string) => urls.get(path) ?? null, [urls]);
