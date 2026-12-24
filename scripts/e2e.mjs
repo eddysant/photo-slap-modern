@@ -323,7 +323,7 @@ let child;
 
 // The app is single-instance, so opening a different library means a full
 // relaunch rather than a second process.
-function launchApp(dir) {
+function launchApp(dir, env = {}) {
     const proc = spawn('npm', ['run', 'dev'], {
         cwd: PROJECT_ROOT,
         // Off-screen and never focused: these runs take minutes and the
@@ -335,6 +335,7 @@ function launchApp(dir) {
             PHOTO_SLAP_DEBUG_PORT: String(PORT),
             PHOTO_SLAP_UNOBTRUSIVE: '1',
             ...userData.env,
+            ...env,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
@@ -342,6 +343,12 @@ function launchApp(dir) {
     proc.stdout.on('data', d => { appLog += d; });
     proc.stderr.on('data', d => { appLog += d; });
     return proc;
+}
+
+/** Electron's main process, among everything a launch started. */
+function mainPidOf(proc) {
+    return Number(spawnSync('pgrep', ['-g', String(proc.pid), '-f', 'MacOS/Electron '], { encoding: 'utf8' })
+        .stdout.trim().split('\n')[0]) || null;
 }
 
 async function shutdownApp(proc) {
@@ -365,8 +372,7 @@ async function shutdownApp(proc) {
     // window is gone, and on macOS a windowless app stays running by design.
     // A stack sample showed exactly that — an idle event loop, nothing
     // stuck. The group (npm, Vite) is cleared up once the app is gone.
-    const mainPid = Number(spawnSync('pgrep', ['-g', String(proc.pid), '-f', 'MacOS/Electron '], { encoding: 'utf8' })
-        .stdout.trim().split('\n')[0]) || null;
+    const mainPid = mainPidOf(proc);
     if (mainPid) {
         try { process.kill(mainPid, 'SIGTERM'); } catch { /* already gone */ }
         await waitFor(() => { try { process.kill(mainPid, 0); return false; } catch { return true; } }, 15000);
@@ -406,6 +412,7 @@ let bulkFixture = null;
 let wipeFixture = null;
 let autoplayFixture = null;
 let jumpFixture = null;
+let mediateFixture = null;
 let dropoutBase = null;
 let blankVideoFixture = null;
 let lateBase = null;
@@ -3316,6 +3323,76 @@ try {
         jumped.cursor === 'f0275.jpg' && jumped.onScreen && jumped.top > jumped.startTop, JSON.stringify(jumped));
     check('and the grid says which month it is showing', jumped.label === 'December 2023', jumped.label);
 
+    if (process.platform === 'darwin') {
+        console.log('clean up with mediate');
+        /*
+         * The whole handoff, with a stand-in for mediate: a heart pressed
+         * inside the save's debounce, the real window, Terminal, and the app
+         * gone with that heart on disk before mediate is started. Terminal
+         * comes up in front of whoever is at the machine, so away from CI
+         * this stops at the window.
+         */
+        cdp.close();
+        await shutdownApp(child);
+        mediateFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, "photo-slap-e2e-it's mediate-"));
+        const library = path.join(mediateFixture, 'library');
+        const bin = path.join(mediateFixture, 'bin');
+        await fs.mkdir(library);
+        await fs.mkdir(bin);
+        for (const name of ['one.jpg', 'two.jpg']) {
+            await sharp({ create: { width: 64, height: 48, channels: 3, background: '#335577' } }).jpeg().toFile(path.join(library, name));
+        }
+        await fs.writeFile(path.join(bin, 'mediate'), `#!/bin/bash
+case "$*" in *--version*) echo 'mediate 99.0.0'; exit ;; esac
+here="$(dirname "$0")/.."
+{
+    printf '%s|' "$@"; echo
+    if kill -0 "$(cat "$here/pid")" 2>/dev/null; then echo running; else echo gone; fi
+    cat "$1/.photo-slap.json"
+} > "$here/part" 2>&1
+mv "$here/part" "$here/seen"
+`, { mode: 0o755 });
+        await fs.writeFile(cfg, JSON.stringify({
+            shortcutsHintSeen: true, transitionStyle: 'fade', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
+            slideDuration: 600000, remoteEnabled: false, metadataStorage: 'sidecar', autoPlayOnOpen: false,
+        }));
+        child = launchApp(library, { PATH: `${bin}:${process.env.PATH}` });
+        cdp = await attach();
+        await fs.writeFile(path.join(mediateFixture, 'pid'), String(mainPidOf(child)));
+        const handoff = await cdp.evaluate(`(async () => {
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const button = async (text) => {
+                for (let i = 0; i < 200; i++) {
+                    const found = [...document.querySelectorAll('button')].find(b => b.textContent.includes(text));
+                    if (found) return found;
+                    await sleep(50);
+                }
+                throw new Error('no button: ' + text);
+            };
+            await sleep(1000); // the marks have loaded
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', bubbles: true }));
+            document.querySelector('button[title="Settings"]').click();
+            (await button('Clean Up with mediate')).click();
+            const go = await button('Open Terminal');
+            if (${Boolean(process.env.CI)}) go.click();
+            return JSON.stringify({ text: document.querySelector('.cleanup-modal').textContent });
+        })()`).then(JSON.parse);
+        check('the options panel hands the open folder to mediate', /library.*Convert.*Tidy/.test(handoff.text), handoff.text);
+        if (process.env.CI) {
+            let seen = '';
+            for (let i = 0; i < 120 && !seen; i++) {
+                await sleep(500);
+                seen = await fs.readFile(path.join(mediateFixture, 'seen'), 'utf8').catch(() => '');
+            }
+            const [args = '', app = '', ...sidecar] = seen.split('\n');
+            check('Terminal starts mediate on it, asking only to look', args === `${library}|--rename|--skip-rejected|--dry-run|`, seen || 'mediate never ran');
+            check('once photo-slap has gone', app === 'gone', app);
+            check('and a heart pressed just before is on disk', sidecar.join('\n').includes('one.jpg'), sidecar.join(' '));
+            const left = await fs.readdir(userData.dir);
+            check('and the script it was handed is gone', !left.some(name => name.endsWith('.command')), left.join());
+        }
+    }
+
     if (fixtureVolume) {
         console.log('what the run deleted');
         const inTrash = await countTrash(path.join(fixtureVolume.mount, '.Trashes', String(process.getuid())));
@@ -3344,6 +3421,7 @@ try {
     if (wipeFixture) await fs.rm(wipeFixture, { recursive: true, force: true });
     if (autoplayFixture) await fs.rm(autoplayFixture, { recursive: true, force: true });
     if (jumpFixture) await fs.rm(jumpFixture, { recursive: true, force: true });
+    if (mediateFixture) await fs.rm(mediateFixture, { recursive: true, force: true });
     if (blankVideoFixture) await fs.rm(blankVideoFixture, { recursive: true, force: true });
     if (lateBase) {
         spawnSync('hdiutil', ['detach', '-quiet', '-force', lateVolume]);

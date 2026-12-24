@@ -1235,6 +1235,15 @@
   width: min(1100px, 94vw);
 }
 
+/* Clean up with mediate: as tall as what it has to say */
+.cleanup-modal { width: min(620px, 92vw); height: auto; max-height: 90vh; }
+.cleanup-content { padding: 18px 20px 22px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; font-size: var(--text-sm); line-height: 1.5; color: #ccc; }
+.cleanup-content p { margin: 0; }
+.cleanup-content code { display: block; margin-top: 8px; padding: 8px 10px; background: #0d0d0d; border: 1px solid #333; color: #00aaff; user-select: text; }
+.cleanup-content .retro-button { align-self: center; }
+.cleanup-content .retro-button:disabled { opacity: 0.35; cursor: default; box-shadow: none; }
+.cleanup-folders { color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .space-header-actions {
   display: flex;
   gap: 8px;

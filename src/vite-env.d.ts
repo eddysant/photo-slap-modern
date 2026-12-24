@@ -57,6 +57,18 @@ interface LibraryHealthIssue {
 /** Where a library's space goes (electron/spaceReport.ts). */
 interface SpaceTally { files: number; bytes: number }
 type SpaceKind = 'photo' | 'video' | 'other';
+/** Whether mediate can be handed a library (electron/mediateCleanup.ts). */
+type MediateStatus =
+    | { state: 'missing' }
+    | { state: 'old'; version: string }
+    | { state: 'ready'; command: string; version: string; unplayable: string | null };
+
+interface CleanupOptions {
+    convert: boolean;
+    rename: boolean;
+    skipRejected: boolean;
+}
+
 interface SpaceReport {
     roots: string[];
     total: SpaceTally;
@@ -168,6 +180,10 @@ interface Window {
         putCachedHashes: (entries: { path: string; stamp: string; hash: string }[]) => Promise<number>;
         getFileInfo: (paths: string[]) => Promise<Record<string, { size: number; mtimeMs: number }>>;
         getFileDimensions: (paths: string[]) => Promise<Record<string, { w: number; h: number }>>;
+        platform: string;
+        mediateStatus: () => Promise<MediateStatus>;
+        /** Opens Terminal and quits the app. Resolves to why it could not, or null. */
+        cleanUpWithMediate: (roots: string[], options: CleanupOptions) => Promise<string | null>;
         spaceReport: (roots: string[]) => Promise<SpaceReport>;
         on: (channel: string, listener: (event: any, ...args: any[]) => void) => () => void;
     }
