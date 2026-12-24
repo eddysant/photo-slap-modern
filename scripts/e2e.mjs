@@ -3380,7 +3380,9 @@ mv "$here/part" "$here/seen"
         check('the options panel hands the open folder to mediate', /library.*Convert.*Tidy/.test(handoff.text), handoff.text);
         if (process.env.CI) {
             let seen = '';
-            for (let i = 0; i < 120 && !seen; i++) {
+            // Minutes, not seconds: without a GPU, Terminal on GitHub's Macs
+            // sits on its icons first. Measured there: 64s from the ask to the script.
+            for (let i = 0; i < 600 && !seen; i++) {
                 await sleep(500);
                 seen = await fs.readFile(path.join(mediateFixture, 'seen'), 'utf8').catch(() => '');
             }

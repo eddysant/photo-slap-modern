@@ -300,7 +300,9 @@ try {
                 return JSON.stringify(out);
             })()`).then(JSON.parse);
         }
-        check('a small photo is shown as an enlarged copy', up.src.includes('&up='), up.src.split('/').pop());
+        // An app that gave up on the GPU says so in a notice, and only there.
+        const said = up.src.includes('&up=') ? '' : `; the app said: ${await cdp.evaluate('window.__said') || 'nothing'}`;
+        check('a small photo is shown as an enlarged copy', up.src.includes('&up='), up.src.split('/').pop() + said);
         check('four times its size', up.size === `${SMALL.w * 4}x${SMALL.h * 4}`, up.size);
         check('and still the same picture', up.off < 12, `${up.off?.toFixed(1)} levels off on average`);
         check('filling the window', up.drawn > 1000, `${up.drawn}px wide`);
