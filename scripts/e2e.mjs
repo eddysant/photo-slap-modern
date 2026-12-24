@@ -2394,22 +2394,34 @@ try {
     const probe = { x: Math.round(tallLeft - 24), y: Math.round(geo.h * 0.5) };
     const distance = Math.hypot(probe.x - geo.w / 2, probe.y - geo.h / 2);
     const circleRadius = pct => (pct / 100) * Math.hypot(geo.w, geo.h) / Math.SQRT2;
-    await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))`);
     const wipeFrames = [];
-    for (let i = 0; i < 14; i++) {
-        const state = await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('.viewer-container > .slide-frame')].map(el => getComputedStyle(el).clipPath))`).then(JSON.parse);
-        const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
-        const { data, info } = await sharp(Buffer.from(shot.data, 'base64')).raw().toBuffer({ resolveWithObject: true });
-        const px = (Math.round(probe.y * geo.dpr) * info.width + Math.round(probe.x * geo.dpr)) * info.channels;
-        const [r, g, b] = [data[px], data[px + 1], data[px + 2]];
-        const incoming = state.length === 2 ? state[1] : null;
-        const radius = incoming && /circle\(([\d.]+)%/.exec(incoming);
-        wipeFrames.push({ both: state.length === 2, inside: !!radius && circleRadius(parseFloat(radius[1])) > distance, rgb: [r, g, b] });
+    let covered = [];
+    // The iris is over in half a second, and a hosted Mac takes one or two
+    // screenshots in that time: run it again until there are enough to judge.
+    let wipes = 0;
+    for (; wipes < 6 && covered.length < 4; wipes++) {
+        if (wipes > 0) {
+            await cdp.evaluate(`(async () => {
+                const sleep = ms => new Promise(r => setTimeout(r, ms));
+                window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' })); await sleep(1200);
+            })()`);
+        }
+        await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))`);
+        for (let i = 0; i < 14; i++) {
+            const state = await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('.viewer-container > .slide-frame')].map(el => getComputedStyle(el).clipPath))`).then(JSON.parse);
+            const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+            const { data, info } = await sharp(Buffer.from(shot.data, 'base64')).raw().toBuffer({ resolveWithObject: true });
+            const px = (Math.round(probe.y * geo.dpr) * info.width + Math.round(probe.x * geo.dpr)) * info.channels;
+            const [r, g, b] = [data[px], data[px + 1], data[px + 2]];
+            const incoming = state.length === 2 ? state[1] : null;
+            const radius = incoming && /circle\(([\d.]+)%/.exec(incoming);
+            wipeFrames.push({ both: state.length === 2, inside: !!radius && circleRadius(parseFloat(radius[1])) > distance, rgb: [r, g, b] });
+        }
+        covered = wipeFrames.filter(f => f.both && f.inside);
     }
-    const covered = wipeFrames.filter(f => f.both && f.inside);
     const green = covered.filter(f => f.rgb[1] > 120 && f.rgb[1] > f.rgb[0] + 60);
     check('started from the wide photo', geo.on === 'a-wide.jpg', geo.on);
-    check('the probe was caught inside the iris mid-wipe', covered.length >= 2, `${covered.length} of ${wipeFrames.length} frames`);
+    check('the probe was caught inside the iris mid-wipe', covered.length >= 4, `${covered.length} of ${wipeFrames.length} frames, ${wipes} wipe(s)`);
     check('and the old photo never shows inside the wipe', covered.length > 0 && green.length === 0,
         JSON.stringify(wipeFrames.map(f => `${f.both ? 'both' : 'one'}/${f.inside ? 'in' : 'out'}:${f.rgb.join(',')}`)));
 
