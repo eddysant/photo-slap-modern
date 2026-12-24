@@ -13,6 +13,7 @@ import { DirectoryWatcher } from './dirWatcher'
 import { createCoalescedStore } from './settingsStore'
 import { findExactDuplicates, scanFiles } from './dedupe'
 import { scanSpace } from './spaceReport'
+import { appBundle, mediateStatus, openCleanup, withoutNested, type CleanupOptions } from './mediateCleanup'
 import { loadLibraryMeta, saveLibraryMeta, removeOrphanedLibraryMeta, LibraryMeta } from './libraryMeta'
 import {
   scanLibraryHealth, quarantineCorruptFiles, healthReportToCsv, LibraryHealthReport,
@@ -1303,6 +1304,28 @@ ipcMain.handle('quarantine:export', async (_event, roots: string[]) => {
 // The roots go through the allowlist like every other path from the renderer.
 ipcMain.handle('library:space', async (_event, roots: string[]) => {
   return await scanSpace(assertAllowedPaths(roots));
+});
+
+// --------- Clean up with mediate (mediateCleanup.ts) ---------
+ipcMain.handle('mediate:status', () => mediateStatus());
+
+// Quits once Terminal has the script: mediate will not start while this
+// process holds the library's favorites and tags in memory. The quit flushes
+// them like any other. Resolves to why it did not happen, when it did not.
+ipcMain.handle('mediate:cleanup', async (_event, roots: string[], options: CleanupOptions): Promise<string | null> => {
+  const folders = withoutNested(assertAllowedPaths(roots));
+  const mediate = await mediateStatus();
+  if (mediate.state !== 'ready') return 'mediate is not installed, or too old.';
+  const chosen = {
+    convert: options?.convert === true, rename: options?.rename === true, skipRejected: options?.skipRejected === true,
+  };
+  const failure = await openCleanup({
+    command: mediate.command, folders, options: chosen, pid: process.pid,
+    app: app.isPackaged ? appBundle(process.execPath) : null,
+  }, app.getPath('userData'), file => shell.openPath(file));
+  appLog.write('mediate-cleanup', { ...chosen, folders: folders.length, opened: failure === null });
+  if (failure === null) app.quit();
+  return failure;
 });
 
 // Basic file stats for the dedupe compare cards

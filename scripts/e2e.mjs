@@ -323,7 +323,7 @@ let child;
 
 // The app is single-instance, so opening a different library means a full
 // relaunch rather than a second process.
-function launchApp(dir) {
+function launchApp(dir, env = {}) {
     const proc = spawn('npm', ['run', 'dev'], {
         cwd: PROJECT_ROOT,
         // Off-screen and never focused: these runs take minutes and the
@@ -335,6 +335,7 @@ function launchApp(dir) {
             PHOTO_SLAP_DEBUG_PORT: String(PORT),
             PHOTO_SLAP_UNOBTRUSIVE: '1',
             ...userData.env,
+            ...env,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
@@ -342,6 +343,12 @@ function launchApp(dir) {
     proc.stdout.on('data', d => { appLog += d; });
     proc.stderr.on('data', d => { appLog += d; });
     return proc;
+}
+
+/** Electron's main process, among everything a launch started. */
+function mainPidOf(proc) {
+    return Number(spawnSync('pgrep', ['-g', String(proc.pid), '-f', 'MacOS/Electron '], { encoding: 'utf8' })
+        .stdout.trim().split('\n')[0]) || null;
 }
 
 async function shutdownApp(proc) {
@@ -365,8 +372,7 @@ async function shutdownApp(proc) {
     // window is gone, and on macOS a windowless app stays running by design.
     // A stack sample showed exactly that — an idle event loop, nothing
     // stuck. The group (npm, Vite) is cleared up once the app is gone.
-    const mainPid = Number(spawnSync('pgrep', ['-g', String(proc.pid), '-f', 'MacOS/Electron '], { encoding: 'utf8' })
-        .stdout.trim().split('\n')[0]) || null;
+    const mainPid = mainPidOf(proc);
     if (mainPid) {
         try { process.kill(mainPid, 'SIGTERM'); } catch { /* already gone */ }
         await waitFor(() => { try { process.kill(mainPid, 0); return false; } catch { return true; } }, 15000);
@@ -406,6 +412,7 @@ let bulkFixture = null;
 let wipeFixture = null;
 let autoplayFixture = null;
 let jumpFixture = null;
+let mediateFixture = null;
 let dropoutBase = null;
 let blankVideoFixture = null;
 let lateBase = null;
@@ -680,29 +687,41 @@ try {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
             await sleep(400);
         };
+        let drawn = 0;
+        const count = () => { drawn++; requestAnimationFrame(count); };
+        count();
         const out = {};
         for (const style of ['iris', 'blinds', 'crtOff', 'vhs', 'crt']) {
             await choose(style);
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
-            await sleep(1400);
-            const samples = [];
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
-            for (let i = 0; i < 30; i++) {
-                await sleep(30);
-                const slides = [...document.querySelectorAll('.viewer-container > .slide-frame')];
-                samples.push(slides.map(el => ({
-                    clip: getComputedStyle(el).clipPath,
-                    tf: getComputedStyle(el).transform,
-                    sy: new DOMMatrix(getComputedStyle(el).transform).d,
-                    flash: parseFloat(getComputedStyle(el, '::after').opacity),
-                    glow: parseFloat(getComputedStyle(el, '::before').opacity),
-                    shadow: getComputedStyle(el).boxShadow,
-                })));
+            // A hosted Mac can stop drawing for half a second, and a change it
+            // drew nothing of says nothing about the style: take that one again.
+            let samples = [], frames = 0, takes = 0;
+            while (takes < 4 && frames < 8) {
+                takes++;
+                window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+                await sleep(1400);
+                samples = [];
+                const drawnAt = new Set();
+                window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+                for (let i = 0; i < 30; i++) {
+                    await sleep(30);
+                    const slides = [...document.querySelectorAll('.viewer-container > .slide-frame')];
+                    if (i < 15) drawnAt.add(drawn); // while the change is on screen
+                    samples.push(slides.map(el => ({
+                        clip: getComputedStyle(el).clipPath,
+                        tf: getComputedStyle(el).transform,
+                        sy: new DOMMatrix(getComputedStyle(el).transform).d,
+                        flash: parseFloat(getComputedStyle(el, '::after').opacity),
+                        glow: parseFloat(getComputedStyle(el, '::before').opacity),
+                        shadow: getComputedStyle(el).boxShadow,
+                    })));
+                }
+                await sleep(800);
+                frames = drawnAt.size;
             }
-            await sleep(800);
             const rest = [...document.querySelectorAll('.viewer-container > .slide-frame')]
                 .map(el => ({ clip: getComputedStyle(el).clipPath, tf: getComputedStyle(el).transform, flash: getComputedStyle(el, '::after').opacity, glow: getComputedStyle(el, '::before').opacity }));
-            out[style] = { samples, rest };
+            out[style] = { samples, rest, frames, takes };
         }
         // Its opacity can animate perfectly while the photo paints over it —
         // measured at 0.77 in a frame that showed no white at all. Painting
@@ -719,7 +738,8 @@ try {
         const both = transitionsSeen[style].samples.filter(s => s.length === 2);
         const shapes = new Set(both.map(s => s[1].clip));
         check(`${style}: the new slide is revealed over the old one`, both.length >= 5, `${both.length}/30 samples with both mounted`);
-        check(`${style}: the reveal is animated, not a cut`, shapes.size >= 5, `${shapes.size} distinct shapes`);
+        check(`${style}: the reveal is animated, not a cut`, shapes.size >= 5,
+            `${shapes.size} distinct shapes; ${transitionsSeen[style].frames} of the first 15 samples on a new frame, take ${transitionsSeen[style].takes}`);
         check(`${style}: the old slide is gone afterwards`, transitionsSeen[style].rest.length === 1, JSON.stringify(transitionsSeen[style].rest));
     }
     const off = transitionsSeen.crtOff.samples.flat();
@@ -2387,22 +2407,34 @@ try {
     const probe = { x: Math.round(tallLeft - 24), y: Math.round(geo.h * 0.5) };
     const distance = Math.hypot(probe.x - geo.w / 2, probe.y - geo.h / 2);
     const circleRadius = pct => (pct / 100) * Math.hypot(geo.w, geo.h) / Math.SQRT2;
-    await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))`);
     const wipeFrames = [];
-    for (let i = 0; i < 14; i++) {
-        const state = await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('.viewer-container > .slide-frame')].map(el => getComputedStyle(el).clipPath))`).then(JSON.parse);
-        const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
-        const { data, info } = await sharp(Buffer.from(shot.data, 'base64')).raw().toBuffer({ resolveWithObject: true });
-        const px = (Math.round(probe.y * geo.dpr) * info.width + Math.round(probe.x * geo.dpr)) * info.channels;
-        const [r, g, b] = [data[px], data[px + 1], data[px + 2]];
-        const incoming = state.length === 2 ? state[1] : null;
-        const radius = incoming && /circle\(([\d.]+)%/.exec(incoming);
-        wipeFrames.push({ both: state.length === 2, inside: !!radius && circleRadius(parseFloat(radius[1])) > distance, rgb: [r, g, b] });
+    let covered = [];
+    // The iris is over in half a second, and a hosted Mac takes one or two
+    // screenshots in that time: run it again until there are enough to judge.
+    let wipes = 0;
+    for (; wipes < 6 && covered.length < 4; wipes++) {
+        if (wipes > 0) {
+            await cdp.evaluate(`(async () => {
+                const sleep = ms => new Promise(r => setTimeout(r, ms));
+                window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' })); await sleep(1200);
+            })()`);
+        }
+        await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))`);
+        for (let i = 0; i < 14; i++) {
+            const state = await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('.viewer-container > .slide-frame')].map(el => getComputedStyle(el).clipPath))`).then(JSON.parse);
+            const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+            const { data, info } = await sharp(Buffer.from(shot.data, 'base64')).raw().toBuffer({ resolveWithObject: true });
+            const px = (Math.round(probe.y * geo.dpr) * info.width + Math.round(probe.x * geo.dpr)) * info.channels;
+            const [r, g, b] = [data[px], data[px + 1], data[px + 2]];
+            const incoming = state.length === 2 ? state[1] : null;
+            const radius = incoming && /circle\(([\d.]+)%/.exec(incoming);
+            wipeFrames.push({ both: state.length === 2, inside: !!radius && circleRadius(parseFloat(radius[1])) > distance, rgb: [r, g, b] });
+        }
+        covered = wipeFrames.filter(f => f.both && f.inside);
     }
-    const covered = wipeFrames.filter(f => f.both && f.inside);
     const green = covered.filter(f => f.rgb[1] > 120 && f.rgb[1] > f.rgb[0] + 60);
     check('started from the wide photo', geo.on === 'a-wide.jpg', geo.on);
-    check('the probe was caught inside the iris mid-wipe', covered.length >= 2, `${covered.length} of ${wipeFrames.length} frames`);
+    check('the probe was caught inside the iris mid-wipe', covered.length >= 4, `${covered.length} of ${wipeFrames.length} frames, ${wipes} wipe(s)`);
     check('and the old photo never shows inside the wipe', covered.length > 0 && green.length === 0,
         JSON.stringify(wipeFrames.map(f => `${f.both ? 'both' : 'one'}/${f.inside ? 'in' : 'out'}:${f.rgb.join(',')}`)));
 
@@ -3316,6 +3348,101 @@ try {
         jumped.cursor === 'f0275.jpg' && jumped.onScreen && jumped.top > jumped.startTop, JSON.stringify(jumped));
     check('and the grid says which month it is showing', jumped.label === 'December 2023', jumped.label);
 
+    if (process.platform === 'darwin') {
+        console.log('clean up with mediate');
+        /*
+         * The whole handoff, with a stand-in for mediate: a heart pressed
+         * inside the save's debounce, the real window, Terminal, and the app
+         * gone with that heart on disk before mediate is started. Terminal
+         * comes up in front of whoever is at the machine, so away from CI
+         * this stops at the window.
+         */
+        cdp.close();
+        await shutdownApp(child);
+        mediateFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, "photo-slap-e2e-it's mediate-"));
+        const library = path.join(mediateFixture, 'library');
+        const bin = path.join(mediateFixture, 'bin');
+        await fs.mkdir(library);
+        await fs.mkdir(bin);
+        for (const name of ['one.jpg', 'two.jpg']) {
+            await sharp({ create: { width: 64, height: 48, channels: 3, background: '#335577' } }).jpeg().toFile(path.join(library, name));
+        }
+        await fs.writeFile(path.join(bin, 'mediate'), `#!/bin/bash
+case "$*" in *--version*) echo 'mediate 99.0.0'; exit ;; esac
+here="$(dirname "$0")/.."
+{
+    printf '%s|' "$@"; echo
+    if kill -0 "$(cat "$here/pid")" 2>/dev/null; then echo running; else echo gone; fi
+    cat "$1/.photo-slap.json"
+} > "$here/part" 2>&1
+mv "$here/part" "$here/seen"
+`, { mode: 0o755 });
+        await fs.writeFile(cfg, JSON.stringify({
+            shortcutsHintSeen: true, transitionStyle: 'fade', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
+            slideDuration: 600000, remoteEnabled: false, metadataStorage: 'sidecar', autoPlayOnOpen: false,
+        }));
+        child = launchApp(library, { PATH: `${bin}:${process.env.PATH}` });
+        cdp = await attach();
+        await fs.writeFile(path.join(mediateFixture, 'pid'), String(mainPidOf(child)));
+        const terminalPid = () => spawnSync('pgrep', ['-x', 'Terminal'], { encoding: 'utf8' }).stdout.trim();
+        const terminalBefore = terminalPid();
+        const handoff = await cdp.evaluate(`(async () => {
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const button = async (text) => {
+                for (let i = 0; i < 200; i++) {
+                    const found = [...document.querySelectorAll('button')].find(b => b.textContent.includes(text));
+                    if (found) return found;
+                    await sleep(50);
+                }
+                throw new Error('no button: ' + text);
+            };
+            await sleep(1000); // the marks have loaded
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', bubbles: true }));
+            document.querySelector('button[title="Settings"]').click();
+            (await button('Clean Up with mediate')).click();
+            const go = await button('Open Terminal');
+            if (${Boolean(process.env.CI)}) go.click();
+            return JSON.stringify({ text: document.querySelector('.cleanup-modal').textContent });
+        })()`).then(JSON.parse);
+        check('the options panel hands the open folder to mediate', /library.*Convert.*Tidy/.test(handoff.text), handoff.text);
+        if (process.env.CI) {
+            const script = path.join(userData.dir, 'clean-up-with-mediate.command');
+            const started = async (seconds) => {
+                for (let i = 0; i < seconds * 2; i++) {
+                    const seen = await fs.readFile(path.join(mediateFixture, 'seen'), 'utf8').catch(() => '');
+                    if (seen) return seen;
+                    await sleep(500);
+                }
+                return '';
+            };
+            let seen = await started(90);
+            /*
+             * Terminal hangs on GitHub's Intel Macs, which have no GPU: it is
+             * opened with the script and then sits drawing icons, before or
+             * after its window appears, without getting as far as running
+             * anything (stack samples, for five minutes). The app's part is
+             * done once Terminal has been opened, so there the script is run
+             * here instead, the way Terminal would have.
+             */
+            const terminal = terminalPid();
+            check('Terminal was opened with the script', seen !== '' || (!terminalBefore && terminal !== ''),
+                `before: ${terminalBefore || 'not running'}, after: ${terminal || 'not running'}`);
+            if (!seen && terminal) {
+                const stack = spawnSync('sample', [terminal, '1'], { encoding: 'utf8' }).stdout ?? '';
+                const stuckIn = [...new Set(stack.match(/[-+]\[NS\w*(?:Image|Icon|Nib)\w*[^\]]*\]/g) ?? [])].slice(0, 4).join(' ');
+                console.log(`  -- Terminal has hung on this machine, so the script is run without it. It is in: ${stuckIn || 'nothing recognised'}`);
+                spawn(script, { stdio: ['pipe', 'ignore', 'ignore'] }).stdin.end('n\n');
+                seen = await started(30);
+            }
+            const [args = '', app = '', ...sidecar] = seen.split('\n');
+            check('the script starts mediate on it, asking only to look', args === `${library}|--rename|--skip-rejected|--dry-run|`, seen || 'mediate never ran');
+            check('once photo-slap has gone', app === 'gone', app);
+            check('and a heart pressed just before is on disk', sidecar.join('\n').includes('one.jpg'), sidecar.join(' '));
+            const left = await fs.readdir(userData.dir);
+            check('and the script it was handed is gone', !left.some(name => name.endsWith('.command')), left.join());
+        }
+    }
+
     if (fixtureVolume) {
         console.log('what the run deleted');
         const inTrash = await countTrash(path.join(fixtureVolume.mount, '.Trashes', String(process.getuid())));
@@ -3344,6 +3471,7 @@ try {
     if (wipeFixture) await fs.rm(wipeFixture, { recursive: true, force: true });
     if (autoplayFixture) await fs.rm(autoplayFixture, { recursive: true, force: true });
     if (jumpFixture) await fs.rm(jumpFixture, { recursive: true, force: true });
+    if (mediateFixture) await fs.rm(mediateFixture, { recursive: true, force: true });
     if (blankVideoFixture) await fs.rm(blankVideoFixture, { recursive: true, force: true });
     if (lateBase) {
         spawnSync('hdiutil', ['detach', '-quiet', '-force', lateVolume]);

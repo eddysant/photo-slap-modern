@@ -41,6 +41,13 @@ describe('options menu organization', () => {
     });
 });
 
+describe('library tools', () => {
+    it('offers mediate only where it can run', () => {
+        expect(render()).not.toContain('Clean Up with mediate');
+        expect(render({ onCleanUp: noop })).toContain('Clean Up with mediate');
+    });
+});
+
 describe('metadata storage control', () => {
     it('offers every transition style, by name', () => {
         const html = render();

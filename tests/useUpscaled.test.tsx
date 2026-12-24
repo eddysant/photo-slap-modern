@@ -33,6 +33,8 @@ const planUpscale = vi.fn();
 const saveUpscaled = vi.fn();
 const onUnavailable = vi.fn();
 type Props = { index: number; enabled?: boolean; size?: { w: number; h: number } };
+/** Past the pause before the GPU is asked for again. */
+const pause = () => act(async () => { await vi.advanceTimersByTimeAsync(2000); });
 const settle = () => act(async () => { await new Promise(r => setTimeout(r)); });
 async function mount(initialProps: Props) {
     const hook = renderHook(({ index, enabled = true, size = box }: Props) =>
@@ -49,7 +51,7 @@ beforeEach(() => {
     onUnavailable.mockReset();
     (window as unknown as { api: unknown }).api = { planUpscale, saveUpscaled };
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('enlarging the photos around the show', () => {
     it('loads nothing until it is wanted, and lets go when it is not', async () => {
@@ -98,6 +100,22 @@ describe('enlarging the photos around the show', () => {
         expect(planUpscale.mock.calls.filter(([p]) => p === '/a.jpg')).toHaveLength(2);
     });
 
+    // With two photos the second effect has nothing left to ask, so it told the
+    // worker what was wanted before the first one's answers were in.
+    it('makes a photo whose answer comes after the show has moved on', async () => {
+        const answers: Array<() => void> = [];
+        planUpscale.mockImplementation((path: string) => new Promise(res => {
+            answers.push(() => res({ state: 'make', key: `key${path}`, dim: 2560 }));
+        }));
+        const two = files.slice(0, 2);
+        const { rerender } = renderHook(({ index }) => useUpscaled(two, index, true, box, onUnavailable), { initialProps: { index: 0 } });
+        rerender({ index: 1 });
+        await settle();
+        answers.forEach(answer => answer());
+        await settle();
+        expect(FakeWorker.last.now).toEqual(['/b.jpg', '/a.jpg']);
+    });
+
     it('keeps the slide just left, for going back to', async () => {
         const { go, result } = await mount({ index: 0 });
         await FakeWorker.last.finish('/a.jpg');
@@ -134,14 +152,43 @@ describe('without a GPU', () => {
     it('says so once and stops, until it is turned on again', async () => {
         const { go, result } = await mount({ index: 0 });
         expect(result.current.isOn).toBe(true);
-        await FakeWorker.last.say({ type: 'no-gpu' });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        for (let i = 0; i < 3; i++) {
+            expect(onUnavailable).not.toHaveBeenCalled();
+            await FakeWorker.last.say({ type: 'no-gpu' });
+            await pause();
+        }
+        vi.useRealTimers();
         await go({ index: 1 });
         expect(result.current.isOn).toBe(false);
         expect(onUnavailable).toHaveBeenCalledTimes(1);
-        expect(FakeWorker.all).toHaveLength(1);
+        expect(FakeWorker.all).toHaveLength(3);
         await go({ index: 1, enabled: false });
         await go({ index: 1, enabled: true });
+        expect(FakeWorker.all).toHaveLength(4);
+    });
+
+    // Seen on hosted Linux about once in thirty launches: no GPU, then one 2s later.
+    it('asks again when there is no GPU yet, after a pause, unless it is turned off', async () => {
+        const { rerender, result } = await mount({ index: 0 });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        await FakeWorker.last.say({ type: 'no-gpu' });
+        expect(FakeWorker.all).toHaveLength(1);
+        await pause();
         expect(FakeWorker.all).toHaveLength(2);
+        vi.useRealTimers();
+        await settle();
+        await FakeWorker.last.finish('/a.jpg');
+        expect(result.current.urlFor('/a.jpg')).not.toBeNull();
+        expect(onUnavailable).not.toHaveBeenCalled();
+
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        await FakeWorker.last.say({ type: 'no-gpu' });
+        rerender({ index: 0, enabled: false });
+        rerender({ index: 0, enabled: true });
+        expect(FakeWorker.all).toHaveLength(3);
+        await pause();
+        expect(FakeWorker.all).toHaveLength(3);
     });
 
     it('says so when it cannot start at all', async () => {
@@ -156,7 +203,10 @@ describe('without a GPU', () => {
     it('starts again when the GPU is taken away, keeping the copies it has', async () => {
         const { result } = await mount({ index: 0 });
         await FakeWorker.last.finish('/a.jpg');
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         await FakeWorker.last.say({ type: 'lost' });
+        await pause();
+        vi.useRealTimers();
         await settle();
         expect(FakeWorker.all).toHaveLength(2);
         expect(FakeWorker.all[0].terminated).toBe(true);
@@ -166,9 +216,10 @@ describe('without a GPU', () => {
 
     it('gives up on one that keeps going', async () => {
         await mount({ index: 0 });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         for (let i = 0; i < 3; i++) {
             await FakeWorker.last.say({ type: 'lost' });
-            await settle();
+            await pause();
         }
         expect(FakeWorker.all).toHaveLength(3);
         expect(onUnavailable).toHaveBeenCalledTimes(1);

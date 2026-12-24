@@ -270,10 +270,18 @@ try {
     // The same for the GPU: the runtime's other half, a second model, and the
     // copy's way through main and back.
     console.log('upscaler');
-    const adapter = await cdp.evaluate(`navigator.gpu?.requestAdapter().then(a => !!a) ?? false`);
+    let adapter = false;
+    for (let i = 0; i < 3 && !adapter; i++) { // as the app does: the first answer can be a wrong no
+        if (i > 0) await sleep(2000);
+        adapter = await cdp.evaluate(`navigator.gpu?.requestAdapter().then(a => !!a) ?? false`);
+    }
     if (!adapter) {
         // A virtual Mac may have none. The app has to say so, rather than wait.
-        const said = await cdp.evaluate(`window.__said`);
+        let said = '';
+        for (let i = 0; i < 40 && !/upscaled/.test(said); i++) { // it asks three times first
+            said = await cdp.evaluate(`window.__said`);
+            await sleep(500);
+        }
         console.log('  -- no GPU here, so nothing can be enlarged');
         check('and the app says so', /can.t be upscaled/i.test(said), said.slice(0, 200));
     } else {
@@ -300,7 +308,9 @@ try {
                 return JSON.stringify(out);
             })()`).then(JSON.parse);
         }
-        check('a small photo is shown as an enlarged copy', up.src.includes('&up='), up.src.split('/').pop());
+        // An app that gave up on the GPU says so in a notice, and only there.
+        const said = up.src.includes('&up=') ? '' : `; the app said: ${await cdp.evaluate('window.__said') || 'nothing'}`;
+        check('a small photo is shown as an enlarged copy', up.src.includes('&up='), up.src.split('/').pop() + said);
         check('four times its size', up.size === `${SMALL.w * 4}x${SMALL.h * 4}`, up.size);
         check('and still the same picture', up.off < 12, `${up.off?.toFixed(1)} levels off on average`);
         check('filling the window', up.drawn > 1000, `${up.drawn}px wide`);

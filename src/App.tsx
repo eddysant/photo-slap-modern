@@ -8,6 +8,7 @@ import { GridView } from './components/GridView'
 import { IntroScreen } from './components/IntroScreen'
 import { LibraryHealthModal } from './components/LibraryHealthModal'
 import { SpaceReportModal } from './components/SpaceReportModal'
+import { CleanUpModal } from './components/CleanUpModal'
 import { TagEditor } from './components/TagEditor'
 import { SettingsMenu, MediaFilter, ControlsPosition, ControlsSize, SortOrder } from './components/SettingsMenu'
 import { ShortcutsOverlay } from './components/ShortcutsOverlay'
@@ -80,6 +81,8 @@ function App() {
   const [healthRoots, setHealthRoots] = useState<string[]>([])
   const [isSpaceOpen, setIsSpaceOpen] = useState(false)
   const [spaceRoots, setSpaceRoots] = useState<string[]>([])
+  const [isCleanUpOpen, setIsCleanUpOpen] = useState(false)
+  const [cleanUpRoots, setCleanUpRoots] = useState<string[]>([])
 
   const [healthReport, setHealthReport] = useState<LibraryHealthReport | null>(null)
   // Session-only view filters (not persisted — a hidden filter across
@@ -422,6 +425,20 @@ function App() {
     setIsSettingsOpen(false);
     setIsGridOpen(false);
     setIsSpaceOpen(true);
+  }, [currentDirs]);
+
+  /** And the same again. Its last step quits the app, so it always asks. */
+  const openCleanUp = useCallback(async () => {
+    let roots = currentDirs;
+    if (roots.length === 0) {
+      const picked = await window.api.pickDirectory();
+      if (!picked) return;
+      roots = [picked];
+    }
+    setCleanUpRoots(roots);
+    setIsSettingsOpen(false);
+    setIsGridOpen(false);
+    setIsCleanUpOpen(true);
   }, [currentDirs]);
 
   /**
@@ -1278,6 +1295,7 @@ function App() {
         }}
         onScanHealth={openHealthScan}
         onSpaceReport={openSpaceReport}
+        onCleanUp={window.api.platform === 'darwin' ? openCleanUp : undefined}
         recentNotices={notices}
       />
 
@@ -1616,6 +1634,15 @@ function App() {
           jumpFrom('grid', i, currentIndex);
           return true;
         }}
+      />
+
+      <CleanUpModal
+        isOpen={isCleanUpOpen}
+        roots={cleanUpRoots}
+        rejectedCount={cleanUpRoots === currentDirs
+          ? Object.values(cullingDecisions).filter(decision => decision === 'reject').length : null}
+        sessionOnly={metadataStorage === 'memory'}
+        onClose={() => setIsCleanUpOpen(false)}
       />
 
       <LibraryHealthModal

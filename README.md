@@ -67,6 +67,18 @@ Favorites and tags are saved in a small hidden file beside your photos, so they 
 
 **Library Health** finds photos and videos that are damaged, unreadable, suspiciously tiny or missing a date, and moves the broken ones to a quarantine folder you can restore from. A **deep scan** reads every photo in full for damage a quick check would miss. If the library's drive is unplugged during a scan, it says so rather than calling your photos damaged.
 
+## Convert and tidy with mediate
+
+**Clean Up with mediate** hands the open folder to [mediate](https://github.com/eddysant/mediate), a separate command-line tool that converts photos to lossless WebP and videos to MP4 and tidies file names. Install it first:
+
+```bash
+brew install eddysant/tap/mediate
+```
+
+Then open **Options › Library tools › Clean Up with mediate** and choose what to do. photo-slap closes and Terminal opens, shows what would change, and asks before doing anything. Your favorites, tags and ratings stay with their files, and files you rejected can be left out of converting. Afterwards it offers to open photo-slap again.
+
+If you ran mediate 0.26 or older on this library, run `mediate <folder> --repair-marks` first, with photo-slap closed. Those versions left favorites and tags on the old file names.
+
 ## Show it off
 
 - **Photo frame** (`P`) adds a clock and the date the photo was taken. Turn on **Reopen last folder at launch** and **Auto-play on open**, add photo-slap to your login items, and a spare screen becomes a photo frame. If your photos are on an external drive that mounts after login, it waits for the drive and starts the show when it appears.
