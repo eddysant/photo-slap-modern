@@ -557,23 +557,40 @@ try {
         // Until it is over: pressed again mid-wipe, the slide it was replacing
         // is still there too, which is three and not the two asked about.
         for (let i = 0; i < 100 && document.querySelectorAll('.viewer-container > div').length > 1; i++) await new Promise(r => setTimeout(r, 100));
-        const samples = [];
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
-        for (let i = 0; i < 9; i++) {
-            await new Promise(r => setTimeout(r, 60));
-            const slides = document.querySelectorAll('.viewer-container > div');
-            samples.push({
-                at: Math.round(performance.now()), mounted: slides.length, clips: [...slides].map(el => getComputedStyle(el).clipPath),
-                photos: [...slides].map(el => el.querySelector('.media-element')?.alt ?? '?').join('+'),
-            });
+        let drawn = 0, counting = true;
+        const count = () => { drawn++; if (counting) requestAnimationFrame(count); };
+        count();
+        // A hosted Mac can stop drawing for half a second, and a wipe it drew
+        // nothing of says nothing about the wipe: go back and take it again.
+        let samples = [], frames = 0, takes = 0;
+        while (takes < 4 && frames < 7) {
+            if (takes++ > 0) {
+                window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+                await new Promise(r => setTimeout(r, 1000));
+                for (let i = 0; i < 100 && document.querySelectorAll('.viewer-container > div').length > 1; i++) await new Promise(r => setTimeout(r, 100));
+            }
+            samples = [];
+            const drawnAt = new Set();
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+            for (let i = 0; i < 9; i++) {
+                await new Promise(r => setTimeout(r, 60));
+                const slides = document.querySelectorAll('.viewer-container > div');
+                drawnAt.add(drawn);
+                samples.push({
+                    at: Math.round(performance.now()), mounted: slides.length, clips: [...slides].map(el => getComputedStyle(el).clipPath),
+                    photos: [...slides].map(el => el.querySelector('.media-element')?.alt ?? '?').join('+'),
+                });
+            }
+            frames = drawnAt.size;
         }
-        return JSON.stringify({ configured, samples });
+        counting = false;
+        return JSON.stringify({ configured, samples, frames, takes });
     })()`).then(JSON.parse);
     check('star transition setting hydrated', wipe.configured);
     const midWipe = wipe.samples.filter(s => s.mounted === 2);
     const incoming = midWipe.map(s => s.clips[1]).filter(c => c?.startsWith('polygon'));
     check('both slides mounted during the wipe', midWipe.length >= 5, `${midWipe.length}/9 samples${midWipe.length >= 5 ? '' : `: ${wipe.samples.map(s => `${s.at}ms ${s.photos}`).join(', ')}`}`);
-    check('incoming clip-path interpolates', new Set(incoming).size >= 4, `${new Set(incoming).size} distinct shapes`);
+    check('incoming clip-path interpolates', new Set(incoming).size >= 4, `${new Set(incoming).size} distinct shapes; ${wipe.frames} of 9 samples on a new frame, take ${wipe.takes}`);
     check('outgoing slide keeps full-star clip', midWipe.every(s => s.clips[0]?.includes('-150%')));
 
     console.log('transition speed');
@@ -649,19 +666,35 @@ try {
                 await sleep(100);
             }
         };
-        const sampleExitX = async (key) => {
-            await waitIdle(); // don't dispatch mid-transition
-            window.dispatchEvent(new KeyboardEvent('keydown', { key }));
-            const xs = [];
-            for (let i = 0; i < 6; i++) {
-                await sleep(45);
-                const els = document.querySelectorAll('.viewer-container > div');
-                for (const el of els) xs.push(new DOMMatrix(getComputedStyle(el).transform).m41);
+        let drawn = 0, counting = true;
+        const count = () => { drawn++; if (counting) requestAnimationFrame(count); };
+        count();
+        const sampleExitX = async (key, back) => {
+            // As with the star wipe: taken again if the machine drew too little.
+            let xs = [], frames = 0;
+            for (let take = 0; take < 4 && frames < 4; take++) {
+                if (take > 0) {
+                    await waitIdle();
+                    window.dispatchEvent(new KeyboardEvent('keydown', { key: back }));
+                    await sleep(1000);
+                }
+                await waitIdle(); // don't dispatch mid-transition
+                window.dispatchEvent(new KeyboardEvent('keydown', { key }));
+                xs = [];
+                const drawnAt = new Set();
+                for (let i = 0; i < 6; i++) {
+                    await sleep(45);
+                    drawnAt.add(drawn);
+                    const els = document.querySelectorAll('.viewer-container > div');
+                    for (const el of els) xs.push(new DOMMatrix(getComputedStyle(el).transform).m41);
+                }
+                frames = drawnAt.size;
             }
             return xs;
         };
-        const forward = await sampleExitX('ArrowRight');
-        const backward = await sampleExitX('ArrowLeft');
+        const forward = await sampleExitX('ArrowRight', 'ArrowLeft');
+        const backward = await sampleExitX('ArrowLeft', 'ArrowRight');
+        counting = false;
         return JSON.stringify({ forward, backward });
     })()`).then(JSON.parse);
     check('forward exit slides left', Math.min(...dir.forward) < -50, `min x=${Math.min(...dir.forward).toFixed(0)}`);
@@ -784,26 +817,33 @@ try {
         for (let i = 0; i < 40 && document.querySelector('.settings-menu'); i++) await sleep(100);
         document.querySelector('button[title="Settings"]').click();
         // The title glitches in once as the panel opens: sample it doing so.
-        const samples = [], times = [];
+        const samples = [], times = [], drawnAt = new Set();
+        let drawn = 0, counting = true;
+        const count = () => { drawn++; if (counting) requestAnimationFrame(count); };
+        count();
         for (let i = 0; i < 14; i++) {
             await sleep(35);
+            drawnAt.add(drawn);
             const t = document.querySelector('.settings-header > div > span');
             if (t) samples.push(getComputedStyle(t).transform + ' | ' + getComputedStyle(t).textShadow);
             times.push(Math.round(performance.now()) + (t ? ':' + (t.getAnimations().map(a => a.playState + Math.round(a.currentTime)).join() || 'still') : ':none'));
         }
+        counting = false;
         await sleep(600);
         const title = getComputedStyle(document.querySelector('.settings-header > div > span'));
         const smallest = (${SMALLEST_TEXT})(document.querySelector('.settings-menu'));
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
         await sleep(500);
         return JSON.stringify({
-            glitchFrames: new Set(samples).size, times,
+            glitchFrames: new Set(samples).size, times, frames: drawnAt.size,
             settled: { tf: title.transform, font: title.fontFamily, size: title.fontSize, shadow: title.textShadow },
             smallest,
         });
     })()`).then(JSON.parse);
     await motion('no-preference');
-    const look = await openTitle();
+    // Opened again if the machine drew too little of it to judge.
+    let look = await openTitle();
+    for (let take = 1; take < 4 && look.frames < 8; take++) look = await openTitle();
     await motion('reduce');
     const calm = await openTitle();
     await motion(null);

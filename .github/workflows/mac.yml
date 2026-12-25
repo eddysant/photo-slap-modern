@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: mac-${{ github.ref }}
@@ -24,6 +25,9 @@ jobs:
     # (macos-latest) were cancelled with none free. The release build uses one.
     runs-on: macos-26-intel
     timeout-minutes: 45
+    # `verdict` decides whether the run failed: a job no Mac ever picked up is
+    # cancelled after 15 minutes, and that alone must not fail the run.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -50,6 +54,42 @@ jobs:
           "$RUNNER_TEMP/bin/ffmpeg" -version | head -1
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: npx tsc && npx vite build
-      - run: npm run test:smoke
-      - if: ${{ !cancelled() }}
+      # `verdict` looks for these two steps by the start of their names.
+      - name: Test on a Mac (smoke)
+        run: npm run test:smoke
+      - name: Test on a Mac (e2e)
+        if: ${{ !cancelled() }}
         run: npm run test:e2e
+
+  # Fails the run unless both test steps passed, with one exception: a job that
+  # never got a Mac has no steps at all, and says nothing about the code.
+  # Skipped when a newer push cancels the run.
+  verdict:
+    if: ${{ !cancelled() }}
+    needs: e2e
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tell a failed test from a missing runner
+        id: verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The job record can trail the job itself by a moment.
+          for _ in 1 2 3 4 5 6; do
+            job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+              --jq '.jobs[] | select(.name == "e2e")')
+            [ "$(jq -r .status <<<"$job")" = completed ] && break
+            sleep 5
+          done
+          steps=$(jq '.steps | length' <<<"$job")
+          passed=$(jq '[.steps[] | select((.name | startswith("Test on a Mac")) and .conclusion == "success")] | length' <<<"$job")
+          status=$(jq -r .status <<<"$job")
+          echo "status=$status steps=$steps passed=$passed"
+          if [ "$passed" = 2 ]; then
+            echo "Both test steps passed."
+          elif [ "$status" = completed ] && [ "$steps" = 0 ]; then
+            echo "::warning::NOT TESTED: GitHub had no free Mac. Re-run all jobs to test this commit."
+          else
+            echo "::error::The Mac tests did not pass; see the e2e job."
+            exit 1
+          fi
