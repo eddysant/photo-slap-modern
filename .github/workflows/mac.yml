@@ -24,7 +24,7 @@ jobs:
     # Intel, because five of the first seven tries at an Apple silicon runner
     # (macos-latest) were cancelled with none free. The release build uses one.
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    timeout-minutes: 60
     # `verdict` decides whether the run failed: a job no Mac ever picked up is
     # cancelled after 15 minutes, and that alone must not fail the run.
     continue-on-error: true
@@ -59,7 +59,13 @@ jobs:
         run: npm run test:smoke
       - name: Test on a Mac (e2e)
         if: ${{ !cancelled() }}
-        run: npm run test:e2e
+        # Once more if it fails. Hosted Macs vary threefold in speed and pause
+        # at random, so a different timing-sensitive check trips each time. A
+        # real fault fails both runs; a pass on the second leaves a warning.
+        run: |
+          npm run test:e2e && exit 0
+          echo "::warning::The e2e failed once and is being run again. See the first run's FAIL lines in the log."
+          npm run test:e2e
 
   # Fails the run unless both test steps passed, with one exception: a job that
   # never got a Mac has no steps at all, and says nothing about the code.

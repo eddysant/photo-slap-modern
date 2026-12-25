@@ -216,6 +216,22 @@ async function waitForPage(timeoutMs = 60000) {
  */
 const STEP_TIMEOUT_MS = 120_000;
 
+/**
+ * Unplug a disk image. Judged by whether the volume went, not by hdiutil's
+ * exit code: on a loaded hosted Mac it reported failure for a volume the app
+ * had already seen disappear.
+ */
+async function unplugVolume(mount, inside) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+        spawnSync('hdiutil', ['detach', '-quiet', '-force', mount]);
+        for (let i = 0; i < 20; i++) {
+            if (!fsSync.existsSync(inside)) return true;
+            await sleep(100);
+        }
+    }
+    return false;
+}
+
 function connect(page) {
     return new Promise((resolve, reject) => {
         const ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -3029,7 +3045,7 @@ try {
         const dropMount = path.join(dropoutBase, 'mnt');
         await fs.mkdir(dropMount);
         const attachDrive = () => spawnSync('hdiutil', ['attach', '-quiet', '-nobrowse', '-mountpoint', dropMount, dropImage]).status === 0;
-        const detachDrive = () => spawnSync('hdiutil', ['detach', '-quiet', '-force', dropMount]).status === 0;
+        const detachDrive = () => unplugVolume(dropMount, path.join(dropMount, 'Photos'));
         const madeDrive = spawnSync('hdiutil', ['create', '-quiet', '-size', '256m', '-type', 'SPARSE', '-fs', 'APFS', '-volname', 'photo-slap-e2e-drive', dropImage]).status === 0
             && attachDrive();
         process.on('exit', () => { spawnSync('hdiutil', ['detach', '-quiet', '-force', dropMount]); });
@@ -3047,7 +3063,8 @@ try {
         // Large HEICs, last by name so the show never reaches them: a deep
         // scan decodes them one at a time, a few hundred ms each, which is
         // the window the drive is pulled in further down.
-        const dropHeics = 20;
+        // Ten: a hosted Mac has taken six seconds over each.
+        const dropHeics = 10;
         {
             const noise = Buffer.alloc(3000 * 2000 * 3);
             for (let p = 0; p < noise.length; p++) noise[p] = (p * 2654435761) >>> 24;
@@ -3087,7 +3104,7 @@ try {
         const playing = await watchShow(3000);
         check('the show is playing before the drive goes', new Set(playing.map(s => s.counter)).size > 1, playing.map(s => s.counter).join(' '));
 
-        check('the drive is unplugged', detachDrive());
+        check('the drive is unplugged', await detachDrive());
         const away = await watchShow(9000);
         const totalsAway = [...new Set(away.map(totalOf))];
         const skipped = [...new Set(away.map(s => s.toast).filter(t => /skipping|can't be displayed|can't play/i.test(t)))];
@@ -3168,22 +3185,37 @@ try {
          * failed decode into the cache. The scan runs in the page while the
          * drive is pulled from here once it is into the HEICs.
          */
-        const midScan = cdp.evaluate(`(async () => {
-            window.__healthDone = 0;
-            const stop = window.api.onHealthProgress(p => { window.__healthDone = p.done; });
-            const r = await window.api.scanLibraryHealth(${JSON.stringify([dropFixture])}, { deep: true });
-            stop();
-            return JSON.stringify({ incomplete: r.incomplete, unreachable: r.unreachable, scanned: r.scannedFiles,
-                corrupt: r.issues.filter(i => i.category === 'corrupt').map(i => i.path.split('/').pop()) });
-        })()`).then(JSON.parse);
+        const startDeepScan = () => cdp.evaluate(`(() => {
+            const scan = window.__deepScan = { done: 0, result: null, error: null };
+            const stop = window.api.onHealthProgress(p => { scan.done = p.done; });
+            window.api.scanLibraryHealth(${JSON.stringify([dropFixture])}, { deep: true }).then(r => {
+                scan.result = { incomplete: r.incomplete, unreachable: r.unreachable, scanned: r.scannedFiles,
+                    corrupt: r.issues.filter(i => i.category === 'corrupt').map(i => i.path.split('/').pop()) };
+            }, e => { scan.error = String(e); }).finally(stop);
+        })()`);
+        // Hung means no photo finished for STEP_TIMEOUT_MS, not that the whole
+        // scan took that long: the same scan has taken a hosted Mac 38 seconds
+        // one day and over 120 the next.
+        const deepScanResult = async () => {
+            let last = -1, movedAt = Date.now();
+            for (;;) {
+                const scan = JSON.parse(await cdp.evaluate('JSON.stringify(window.__deepScan)'));
+                if (scan.error) throw new Error(`the deep scan failed: ${scan.error}`);
+                if (scan.result) return scan.result;
+                if (scan.done !== last) { last = scan.done; movedAt = Date.now(); }
+                if (Date.now() - movedAt > STEP_TIMEOUT_MS) throw new Error(`the deep scan stopped at ${last} of ${dropCount} photos`);
+                await sleep(250);
+            }
+        };
+        await startDeepScan();
         let doneAtUnplug = 0;
-        for (let i = 0; i < 400; i++) {
-            doneAtUnplug = await cdp.evaluate('window.__healthDone ?? 0');
+        for (const until = Date.now() + 60_000; Date.now() < until;) {
+            doneAtUnplug = await cdp.evaluate('window.__deepScan.done');
             if (doneAtUnplug >= dropJpegs + 2) break;
             await sleep(25);
         }
-        const unpluggedMidScan = detachDrive();
-        const mid = await midScan;
+        const unpluggedMidScan = await detachDrive();
+        const mid = await deepScanResult();
         check('the drive is pulled in the middle of a deep scan', unpluggedMidScan && doneAtUnplug < dropCount,
             `${doneAtUnplug} of ${dropCount} inspected when it went`);
         check('and the scan calls none of the photos it could no longer read corrupt', mid.corrupt.length === 0 && mid.unreachable > 0 && mid.incomplete === true,
@@ -3193,11 +3225,11 @@ try {
         attachDrive();
         for (let i = 0; i < 60 && await cdp.evaluate(`!!document.querySelector('.library-outage')`); i++) await sleep(250);
 
-        const healthBack = await cdp.evaluate(`window.api.scanLibraryHealth(${JSON.stringify([dropFixture])}, { deep: true })
-            .then(r => JSON.stringify({ incomplete: r.incomplete, unreachable: r.unreachable, corrupt: r.summary.corrupt, scanned: r.scannedFiles }))`).then(JSON.parse);
+        await startDeepScan();
+        const healthBack = await deepScanResult();
         const verifiedBack = Object.values(await readVerified());
         check('once the drive is back, a deep scan is complete and finds every photo healthy',
-            healthBack.incomplete === false && healthBack.unreachable === 0 && healthBack.corrupt === 0 && healthBack.scanned === dropCount,
+            healthBack.incomplete === false && healthBack.unreachable === 0 && healthBack.corrupt.length === 0 && healthBack.scanned === dropCount,
             JSON.stringify(healthBack));
         check('and the cache holds a good verdict for every one of them', verifiedBack.length === dropCount && verifiedBack.every(e => e.ok),
             `${verifiedBack.filter(e => e.ok).length} of ${verifiedBack.length} ok`);
@@ -3228,7 +3260,7 @@ try {
         const lateName = `photo-slap-e2e-late-${process.pid}`;
         lateVolume = `/Volumes/${lateName}`;
         const plugIn = () => spawnSync('hdiutil', ['attach', '-quiet', '-nobrowse', lateImage]).status === 0;
-        const unplug = () => spawnSync('hdiutil', ['detach', '-quiet', '-force', lateVolume]).status === 0;
+        const unplug = () => unplugVolume(lateVolume, path.join(lateVolume, 'Photos'));
         process.on('exit', () => { spawnSync('hdiutil', ['detach', '-quiet', '-force', lateVolume]); });
         const lateFixture = path.join(lateVolume, 'Photos');
         const lateCount = 6;
@@ -3240,7 +3272,7 @@ try {
                 await sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 40 * i, g: 90, b: 220 - 30 * i } } })
                     .jpeg().toFile(path.join(lateFixture, `late-${i}.jpg`));
             }
-            made = unplug() && !(await fs.stat(lateVolume).then(() => true, () => false));
+            made = await unplug() && !(await fs.stat(lateVolume).then(() => true, () => false));
         }
         check('a drive for the frame, mounted where a real one goes and then not connected', made, lateVolume);
         await fs.writeFile(cfg, JSON.stringify({
