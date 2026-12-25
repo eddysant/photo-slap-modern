@@ -216,6 +216,22 @@ async function waitForPage(timeoutMs = 60000) {
  */
 const STEP_TIMEOUT_MS = 120_000;
 
+/**
+ * Unplug a disk image. Judged by whether the volume went, not by hdiutil's
+ * exit code: on a loaded hosted Mac it reported failure for a volume the app
+ * had already seen disappear.
+ */
+async function unplugVolume(mount, inside) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+        spawnSync('hdiutil', ['detach', '-quiet', '-force', mount]);
+        for (let i = 0; i < 20; i++) {
+            if (!fsSync.existsSync(inside)) return true;
+            await sleep(100);
+        }
+    }
+    return false;
+}
+
 function connect(page) {
     return new Promise((resolve, reject) => {
         const ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -557,23 +573,40 @@ try {
         // Until it is over: pressed again mid-wipe, the slide it was replacing
         // is still there too, which is three and not the two asked about.
         for (let i = 0; i < 100 && document.querySelectorAll('.viewer-container > div').length > 1; i++) await new Promise(r => setTimeout(r, 100));
-        const samples = [];
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
-        for (let i = 0; i < 9; i++) {
-            await new Promise(r => setTimeout(r, 60));
-            const slides = document.querySelectorAll('.viewer-container > div');
-            samples.push({
-                at: Math.round(performance.now()), mounted: slides.length, clips: [...slides].map(el => getComputedStyle(el).clipPath),
-                photos: [...slides].map(el => el.querySelector('.media-element')?.alt ?? '?').join('+'),
-            });
+        let drawn = 0, counting = true;
+        const count = () => { drawn++; if (counting) requestAnimationFrame(count); };
+        count();
+        // A hosted Mac can stop drawing for half a second, and a wipe it drew
+        // nothing of says nothing about the wipe: go back and take it again.
+        let samples = [], frames = 0, takes = 0;
+        while (takes < 4 && frames < 7) {
+            if (takes++ > 0) {
+                window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+                await new Promise(r => setTimeout(r, 1000));
+                for (let i = 0; i < 100 && document.querySelectorAll('.viewer-container > div').length > 1; i++) await new Promise(r => setTimeout(r, 100));
+            }
+            samples = [];
+            const drawnAt = new Set();
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+            for (let i = 0; i < 9; i++) {
+                await new Promise(r => setTimeout(r, 60));
+                const slides = document.querySelectorAll('.viewer-container > div');
+                drawnAt.add(drawn);
+                samples.push({
+                    at: Math.round(performance.now()), mounted: slides.length, clips: [...slides].map(el => getComputedStyle(el).clipPath),
+                    photos: [...slides].map(el => el.querySelector('.media-element')?.alt ?? '?').join('+'),
+                });
+            }
+            frames = drawnAt.size;
         }
-        return JSON.stringify({ configured, samples });
+        counting = false;
+        return JSON.stringify({ configured, samples, frames, takes });
     })()`).then(JSON.parse);
     check('star transition setting hydrated', wipe.configured);
     const midWipe = wipe.samples.filter(s => s.mounted === 2);
     const incoming = midWipe.map(s => s.clips[1]).filter(c => c?.startsWith('polygon'));
     check('both slides mounted during the wipe', midWipe.length >= 5, `${midWipe.length}/9 samples${midWipe.length >= 5 ? '' : `: ${wipe.samples.map(s => `${s.at}ms ${s.photos}`).join(', ')}`}`);
-    check('incoming clip-path interpolates', new Set(incoming).size >= 4, `${new Set(incoming).size} distinct shapes`);
+    check('incoming clip-path interpolates', new Set(incoming).size >= 4, `${new Set(incoming).size} distinct shapes; ${wipe.frames} of 9 samples on a new frame, take ${wipe.takes}`);
     check('outgoing slide keeps full-star clip', midWipe.every(s => s.clips[0]?.includes('-150%')));
 
     console.log('transition speed');
@@ -649,19 +682,35 @@ try {
                 await sleep(100);
             }
         };
-        const sampleExitX = async (key) => {
-            await waitIdle(); // don't dispatch mid-transition
-            window.dispatchEvent(new KeyboardEvent('keydown', { key }));
-            const xs = [];
-            for (let i = 0; i < 6; i++) {
-                await sleep(45);
-                const els = document.querySelectorAll('.viewer-container > div');
-                for (const el of els) xs.push(new DOMMatrix(getComputedStyle(el).transform).m41);
+        let drawn = 0, counting = true;
+        const count = () => { drawn++; if (counting) requestAnimationFrame(count); };
+        count();
+        const sampleExitX = async (key, back) => {
+            // As with the star wipe: taken again if the machine drew too little.
+            let xs = [], frames = 0;
+            for (let take = 0; take < 4 && frames < 4; take++) {
+                if (take > 0) {
+                    await waitIdle();
+                    window.dispatchEvent(new KeyboardEvent('keydown', { key: back }));
+                    await sleep(1000);
+                }
+                await waitIdle(); // don't dispatch mid-transition
+                window.dispatchEvent(new KeyboardEvent('keydown', { key }));
+                xs = [];
+                const drawnAt = new Set();
+                for (let i = 0; i < 6; i++) {
+                    await sleep(45);
+                    drawnAt.add(drawn);
+                    const els = document.querySelectorAll('.viewer-container > div');
+                    for (const el of els) xs.push(new DOMMatrix(getComputedStyle(el).transform).m41);
+                }
+                frames = drawnAt.size;
             }
             return xs;
         };
-        const forward = await sampleExitX('ArrowRight');
-        const backward = await sampleExitX('ArrowLeft');
+        const forward = await sampleExitX('ArrowRight', 'ArrowLeft');
+        const backward = await sampleExitX('ArrowLeft', 'ArrowRight');
+        counting = false;
         return JSON.stringify({ forward, backward });
     })()`).then(JSON.parse);
     check('forward exit slides left', Math.min(...dir.forward) < -50, `min x=${Math.min(...dir.forward).toFixed(0)}`);
@@ -784,26 +833,33 @@ try {
         for (let i = 0; i < 40 && document.querySelector('.settings-menu'); i++) await sleep(100);
         document.querySelector('button[title="Settings"]').click();
         // The title glitches in once as the panel opens: sample it doing so.
-        const samples = [], times = [];
+        const samples = [], times = [], drawnAt = new Set();
+        let drawn = 0, counting = true;
+        const count = () => { drawn++; if (counting) requestAnimationFrame(count); };
+        count();
         for (let i = 0; i < 14; i++) {
             await sleep(35);
+            drawnAt.add(drawn);
             const t = document.querySelector('.settings-header > div > span');
             if (t) samples.push(getComputedStyle(t).transform + ' | ' + getComputedStyle(t).textShadow);
             times.push(Math.round(performance.now()) + (t ? ':' + (t.getAnimations().map(a => a.playState + Math.round(a.currentTime)).join() || 'still') : ':none'));
         }
+        counting = false;
         await sleep(600);
         const title = getComputedStyle(document.querySelector('.settings-header > div > span'));
         const smallest = (${SMALLEST_TEXT})(document.querySelector('.settings-menu'));
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
         await sleep(500);
         return JSON.stringify({
-            glitchFrames: new Set(samples).size, times,
+            glitchFrames: new Set(samples).size, times, frames: drawnAt.size,
             settled: { tf: title.transform, font: title.fontFamily, size: title.fontSize, shadow: title.textShadow },
             smallest,
         });
     })()`).then(JSON.parse);
     await motion('no-preference');
-    const look = await openTitle();
+    // Opened again if the machine drew too little of it to judge.
+    let look = await openTitle();
+    for (let take = 1; take < 4 && look.frames < 8; take++) look = await openTitle();
     await motion('reduce');
     const calm = await openTitle();
     await motion(null);
@@ -2989,7 +3045,7 @@ try {
         const dropMount = path.join(dropoutBase, 'mnt');
         await fs.mkdir(dropMount);
         const attachDrive = () => spawnSync('hdiutil', ['attach', '-quiet', '-nobrowse', '-mountpoint', dropMount, dropImage]).status === 0;
-        const detachDrive = () => spawnSync('hdiutil', ['detach', '-quiet', '-force', dropMount]).status === 0;
+        const detachDrive = () => unplugVolume(dropMount, path.join(dropMount, 'Photos'));
         const madeDrive = spawnSync('hdiutil', ['create', '-quiet', '-size', '256m', '-type', 'SPARSE', '-fs', 'APFS', '-volname', 'photo-slap-e2e-drive', dropImage]).status === 0
             && attachDrive();
         process.on('exit', () => { spawnSync('hdiutil', ['detach', '-quiet', '-force', dropMount]); });
@@ -3007,7 +3063,8 @@ try {
         // Large HEICs, last by name so the show does not reach them before it
         // is paused: a deep scan decodes them one at a time, a few hundred ms
         // each, which is the window the drive is pulled in further down.
-        const dropHeics = 20;
+        // Ten: a hosted Mac has taken six seconds over each.
+        const dropHeics = 10;
         {
             const noise = Buffer.alloc(3000 * 2000 * 3);
             for (let p = 0; p < noise.length; p++) noise[p] = (p * 2654435761) >>> 24;
@@ -3047,7 +3104,7 @@ try {
         const playing = await watchShow(3000);
         check('the show is playing before the drive goes', new Set(playing.map(s => s.counter)).size > 1, playing.map(s => s.counter).join(' '));
 
-        check('the drive is unplugged', detachDrive());
+        check('the drive is unplugged', await detachDrive());
         const away = await watchShow(9000);
         const totalsAway = [...new Set(away.map(totalOf))];
         const skipped = [...new Set(away.map(s => s.toast).filter(t => /skipping|can't be displayed|can't play/i.test(t)))];
@@ -3136,22 +3193,37 @@ try {
          * failed decode into the cache. The scan runs in the page while the
          * drive is pulled from here once it is into the HEICs.
          */
-        const midScan = cdp.evaluate(`(async () => {
-            window.__healthDone = 0;
-            const stop = window.api.onHealthProgress(p => { window.__healthDone = p.done; });
-            const r = await window.api.scanLibraryHealth(${JSON.stringify([dropFixture])}, { deep: true });
-            stop();
-            return JSON.stringify({ incomplete: r.incomplete, unreachable: r.unreachable, scanned: r.scannedFiles,
-                corrupt: r.issues.filter(i => i.category === 'corrupt').map(i => i.path.split('/').pop()) });
-        })()`).then(JSON.parse);
+        const startDeepScan = () => cdp.evaluate(`(() => {
+            const scan = window.__deepScan = { done: 0, result: null, error: null };
+            const stop = window.api.onHealthProgress(p => { scan.done = p.done; });
+            window.api.scanLibraryHealth(${JSON.stringify([dropFixture])}, { deep: true }).then(r => {
+                scan.result = { incomplete: r.incomplete, unreachable: r.unreachable, scanned: r.scannedFiles,
+                    corrupt: r.issues.filter(i => i.category === 'corrupt').map(i => i.path.split('/').pop()) };
+            }, e => { scan.error = String(e); }).finally(stop);
+        })()`);
+        // Hung means no photo finished for STEP_TIMEOUT_MS, not that the whole
+        // scan took that long: the same scan has taken a hosted Mac 38 seconds
+        // one day and over 120 the next.
+        const deepScanResult = async () => {
+            let last = -1, movedAt = Date.now();
+            for (;;) {
+                const scan = JSON.parse(await cdp.evaluate('JSON.stringify(window.__deepScan)'));
+                if (scan.error) throw new Error(`the deep scan failed: ${scan.error}`);
+                if (scan.result) return scan.result;
+                if (scan.done !== last) { last = scan.done; movedAt = Date.now(); }
+                if (Date.now() - movedAt > STEP_TIMEOUT_MS) throw new Error(`the deep scan stopped at ${last} of ${dropCount} photos`);
+                await sleep(250);
+            }
+        };
+        await startDeepScan();
         let doneAtUnplug = 0;
-        for (let i = 0; i < 400; i++) {
-            doneAtUnplug = await cdp.evaluate('window.__healthDone ?? 0');
+        for (const until = Date.now() + 60_000; Date.now() < until;) {
+            doneAtUnplug = await cdp.evaluate('window.__deepScan.done');
             if (doneAtUnplug >= dropJpegs + 2) break;
             await sleep(25);
         }
-        const unpluggedMidScan = detachDrive();
-        const mid = await midScan;
+        const unpluggedMidScan = await detachDrive();
+        const mid = await deepScanResult();
         check('the drive is pulled in the middle of a deep scan', unpluggedMidScan && doneAtUnplug < dropCount,
             `${doneAtUnplug} of ${dropCount} inspected when it went`);
         check('and the scan calls none of the photos it could no longer read corrupt', mid.corrupt.length === 0 && mid.unreachable > 0 && mid.incomplete === true,
@@ -3162,11 +3234,11 @@ try {
         for (let i = 0; i < 60 && await cdp.evaluate(`!!document.querySelector('.library-outage')`); i++) await sleep(250);
 
         const scanFrom = Date.now();
-        const healthBack = await cdp.evaluate(`window.api.scanLibraryHealth(${JSON.stringify([dropFixture])}, { deep: true })
-            .then(r => JSON.stringify({ incomplete: r.incomplete, unreachable: r.unreachable, corrupt: r.summary.corrupt, scanned: r.scannedFiles }))`).then(JSON.parse);
+        await startDeepScan();
+        const healthBack = await deepScanResult();
         const verifiedBack = Object.values(await readVerified());
         check('once the drive is back, a deep scan is complete and finds every photo healthy',
-            healthBack.incomplete === false && healthBack.unreachable === 0 && healthBack.corrupt === 0 && healthBack.scanned === dropCount,
+            healthBack.incomplete === false && healthBack.unreachable === 0 && healthBack.corrupt.length === 0 && healthBack.scanned === dropCount,
             `${JSON.stringify(healthBack)} in ${((Date.now() - scanFrom) / 1000).toFixed(0)}s`);
         const stillAt = await cdp.evaluate(`document.querySelector('.file-info')?.textContent`);
         check('with the show paused, out of the scan\'s way', pausedAt === stillAt, `${pausedAt} then ${stillAt}`);
@@ -3199,7 +3271,7 @@ try {
         const lateName = `photo-slap-e2e-late-${process.pid}`;
         lateVolume = `/Volumes/${lateName}`;
         const plugIn = () => spawnSync('hdiutil', ['attach', '-quiet', '-nobrowse', lateImage]).status === 0;
-        const unplug = () => spawnSync('hdiutil', ['detach', '-quiet', '-force', lateVolume]).status === 0;
+        const unplug = () => unplugVolume(lateVolume, path.join(lateVolume, 'Photos'));
         process.on('exit', () => { spawnSync('hdiutil', ['detach', '-quiet', '-force', lateVolume]); });
         const lateFixture = path.join(lateVolume, 'Photos');
         const lateCount = 6;
@@ -3211,7 +3283,7 @@ try {
                 await sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 40 * i, g: 90, b: 220 - 30 * i } } })
                     .jpeg().toFile(path.join(lateFixture, `late-${i}.jpg`));
             }
-            made = unplug() && !(await fs.stat(lateVolume).then(() => true, () => false));
+            made = await unplug() && !(await fs.stat(lateVolume).then(() => true, () => false));
         }
         check('a drive for the frame, mounted where a real one goes and then not connected', made, lateVolume);
         await fs.writeFile(cfg, JSON.stringify({
