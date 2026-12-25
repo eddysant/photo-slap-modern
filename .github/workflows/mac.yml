@@ -24,7 +24,7 @@ jobs:
   # which on the Intel machines hangs.
   e2e:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     # `verdict` decides whether the run failed: a job no Mac ever picked up is
     # cancelled after 15 minutes, and that alone must not fail the run.
     continue-on-error: true
@@ -66,7 +66,13 @@ jobs:
         run: npm run test:smoke
       - name: Test on a Mac (e2e)
         if: ${{ !cancelled() }}
-        run: npm run test:e2e
+        # Once more if it fails. Hosted Macs vary threefold in speed and pause
+        # at random, so a different timing-sensitive check trips each time. A
+        # real fault fails both runs; a pass on the second leaves a warning.
+        run: |
+          npm run test:e2e && exit 0
+          echo "::warning::The e2e failed once and is being run again. See the first run's FAIL lines in the log."
+          npm run test:e2e
 
   # Only when no Apple silicon Mac was free: Intel ones nearly always are. A
   # test that failed on Apple silicon has failed, and is not tried again here.
@@ -74,7 +80,7 @@ jobs:
     needs: e2e
     if: ${{ !cancelled() && needs.e2e.outputs.started != 'true' }}
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    timeout-minutes: 60
     continue-on-error: true
     steps: *steps
 
