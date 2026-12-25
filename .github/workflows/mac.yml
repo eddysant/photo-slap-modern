@@ -20,15 +20,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Apple silicon first: it is all the cask installs on, and its Terminal works,
+  # which on the Intel machines hangs.
   e2e:
-    # Intel, because five of the first seven tries at an Apple silicon runner
-    # (macos-latest) were cancelled with none free. The release build uses one.
-    runs-on: macos-26-intel
+    runs-on: macos-latest
     timeout-minutes: 60
     # `verdict` decides whether the run failed: a job no Mac ever picked up is
     # cancelled after 15 minutes, and that alone must not fail the run.
     continue-on-error: true
-    steps:
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+    steps: &steps
+      - name: Say that a Mac was found
+        id: started
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
@@ -43,11 +48,13 @@ jobs:
       - name: Install ffmpeg
         timeout-minutes: 2
         env:
-          URL: https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-x64.gz
-          SHA256: 929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106
+          URL: https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin
+          SHA256_arm64: 8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa
+          SHA256_x64: 929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106
         run: |
+          if [ "$(uname -m)" = arm64 ]; then ARCH=arm64 SHA256=$SHA256_arm64; else ARCH=x64 SHA256=$SHA256_x64; fi
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL --retry 3 "$URL" -o "$RUNNER_TEMP/ffmpeg.gz"
+          curl -fsSL --retry 3 "$URL-$ARCH.gz" -o "$RUNNER_TEMP/ffmpeg.gz"
           echo "$SHA256  $RUNNER_TEMP/ffmpeg.gz" | shasum -a 256 -c -
           gunzip -c "$RUNNER_TEMP/ffmpeg.gz" > "$RUNNER_TEMP/bin/ffmpeg"
           chmod +x "$RUNNER_TEMP/bin/ffmpeg"
@@ -67,12 +74,22 @@ jobs:
           echo "::warning::The e2e failed once and is being run again. See the first run's FAIL lines in the log."
           npm run test:e2e
 
-  # Fails the run unless both test steps passed, with one exception: a job that
-  # never got a Mac has no steps at all, and says nothing about the code.
-  # Skipped when a newer push cancels the run.
+  # Only when no Apple silicon Mac was free: Intel ones nearly always are. A
+  # test that failed on Apple silicon has failed, and is not tried again here.
+  e2e-intel:
+    needs: e2e
+    if: ${{ !cancelled() && needs.e2e.outputs.started != 'true' }}
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    continue-on-error: true
+    steps: *steps
+
+  # Fails the run unless both test steps passed on the Mac that ran them, with
+  # one exception: a job that never got a Mac has no steps at all, and says
+  # nothing about the code. Skipped when a newer push cancels the run.
   verdict:
     if: ${{ !cancelled() }}
-    needs: e2e
+    needs: [e2e, e2e-intel]
     runs-on: ubuntu-latest
     steps:
       - name: Tell a failed test from a missing runner
@@ -80,13 +97,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The job record can trail the job itself by a moment.
+          # The job record can trail the job itself by a moment. The Intel job
+          # is there too, skipped and without steps, when it was not needed.
           for _ in 1 2 3 4 5 6; do
-            job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
-              --jq '.jobs[] | select(.name == "e2e")')
-            [ "$(jq -r .status <<<"$job")" = completed ] && break
+            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+              --jq '[.jobs[] | select(.name == "e2e" or .name == "e2e-intel")]')
+            [ "$(jq 'length == 2 and all(.status == "completed")' <<<"$jobs")" = true ] && break
             sleep 5
           done
+          # The one that got a Mac, or else either.
+          job=$(jq 'max_by(.steps | length)' <<<"$jobs")
+          echo "job=$(jq -r .name <<<"$job")"
           steps=$(jq '.steps | length' <<<"$job")
           passed=$(jq '[.steps[] | select((.name | startswith("Test on a Mac")) and .conclusion == "success")] | length' <<<"$job")
           status=$(jq -r .status <<<"$job")
@@ -96,6 +117,6 @@ jobs:
           elif [ "$status" = completed ] && [ "$steps" = 0 ]; then
             echo "::warning::NOT TESTED: GitHub had no free Mac. Re-run all jobs to test this commit."
           else
-            echo "::error::The Mac tests did not pass; see the e2e job."
+            echo "::error::The Mac tests did not pass; see the $(jq -r .name <<<"$job") job."
             exit 1
           fi
