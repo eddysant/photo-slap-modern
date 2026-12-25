@@ -183,6 +183,21 @@
   position: relative;
 }
 
+.video-upscaler {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* Exactly over the video, which is fitted the same way (App's isVideoFitted). */
+.video-upscaled {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 /* Smart Background */
 .smart-background-layer {
   position: absolute;

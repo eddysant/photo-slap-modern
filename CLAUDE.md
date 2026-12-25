@@ -59,14 +59,16 @@ src/                      React renderer
   App.tsx                 Slideshow state, viewer, video controls
   components/             SettingsMenu, GridView, DedupeModal, LibraryHealthModal,
                           QuarantineManager, SpaceReportModal, IntroScreen, ShortcutsOverlay,
-                          FrameOverlay, TagEditor, ZoomPan, SlidePhoto, Toast
+                          FrameOverlay, TagEditor, ZoomPan, SlidePhoto, Toast,
+                          VideoUpscaler
   hooks/                  usePlayableList, useSlidePosition, useSlideNavigation,
                           useSlideshowPlayback, useVideoElement, useLibraryMeta,
                           useShuffleCycle, usePendingDeletes, useImagePreloader,
                           useSlideSource, useSlideDecorations, useAmbientColor,
                           useRemote, useToast, usePersistedState, useLibraryOutage,
                           useFolderWait, useResumePositions, useSlideZoom,
-                          useShownPhotos, useSubjects, useUpscaled
+                          useShownPhotos, useSubjects, useUpscaled,
+                          useVideoUpscaling
   workers/phashWorker.ts  Perceptual hashing off the main thread
   workers/subjectWorker.ts  Finds what a photo is of, with a small bundled model
   workers/upscaleWorker.ts  Enlarges small photos on the GPU
@@ -94,6 +96,8 @@ src/                      React renderer
   shortcuts.ts            The shortcut list, shared with the help overlay
   firstRunHint.ts         The once-ever pointer to `?`
   upscale.ts              Cutting a photo into tiles for the upscaler, and back
+  videoUpscale.ts         Which videos are enlarged, and whether the machine keeps up
+  videoScaler.ts          The two shader passes that enlarge a video frame
   subject.ts              Reading that model, choosing the subject, and the move to it
   slideTrace.ts           What moved the show, written to the log when a slide is skipped
   utils.ts                media:// URLs and display-size bucketing
@@ -401,6 +405,16 @@ Every handler that touches a path runs it through `assertAllowedPath` / `assertA
   - **What is started is finished**, even if the show has moved on; otherwise a show faster than the GPU would start every photo and finish none.
   - **The subject finder shares its runtime** (`onnxruntime-web/jspi`, 18MB): the build with GPU support is 3MB larger than the one without, and two would be 33MB. The finder's memory is within 10MB of what it was.
   - **Never timed on a real GPU.** It was built where the only GPU was a software one, where its output matches the processor's to 0.000004. `test:smoke` asks Chromium for that one on Linux and requires a real enlarged slide; on a Mac without a GPU it requires the notice.
+- **Upscale small videos** (`isVideoUpscale`, off by default; `src/videoUpscale.ts`, `src/videoScaler.ts`, `components/VideoUpscaler.tsx`, `hooks/useVideoUpscaling.ts`). Every frame of a small video is drawn enlarged and sharpened as it plays. This is AMD's FSR 1 (MIT), rewritten for WebGL: a model like the photos' has 33ms a frame and takes far longer, and what it invents would flicker. What it rests on:
+  - **The `<video>` is untouched, and the canvas lies over it.** It stays the one thing that is played, paused, heard and clicked, so giving up is removing the canvas. Drawn from `requestVideoFrameCallback`, in the frame it is shown.
+  - **Which videos**: the photos' rule, 1.5x or more to fill the window and at most 1.3 megapixels, up to 4x.
+  - **It gives up on a clip when it falls behind** (`createPace`): two bad windows of two seconds, bad being under 22 frames a second *and* under 70% of what there was. Two clips in a row and it stops, says so once, and tries again when the setting is switched off and on.
+  - **A frame that arrives during a seek is drawn whatever `readyState` says.** It still says there is none; checking it left the old picture up after scrubbing a paused clip.
+  - **The texture's size is asked of the texture.** A clip whose pixels are not square is stored at one shape and shown at another, and `videoWidth` is the second.
+  - **Letting go of a context fires `webglcontextlost` too**, so only the canvas in use counts as a failure.
+  - **It adds no detail.** Measured on a 640x360 copy of an HD clip against the original: 56% more edge contrast than the plain video and 0.2dB closer. It is sharper, not HD.
+  - **Never timed on a real GPU**, like the photos'. `test:smoke` plays a clip of four colours, stored on its side, and requires each in its corner.
+  - `crossOrigin` on the slide's `<video>` is for this: without it the frames cannot be read.
 - **Media that cannot be displayed is skipped, not shown broken.** The `<video>` has an `onError`, and so now does the slideshow `<img>` — a photo deleted from disk mid-show used to sit there as a broken-image icon. The handler removes it from the view only: the file is left alone and its sidecar metadata is **not** pruned, because an image can fail to load for reasons unrelated to it being gone. `GridView` falls back to the same placeholder tile videos use. Covered by the `9-corrupt.jpg` fixture in `scripts/e2e.mjs` — garbage bytes rather than a deleted file, because a deleted file can still be served from the preloader's in-memory decode and the check would pass for the wrong reason.
 - **Unless its library has gone away** (`electron/libraryAvailability.ts`, `hooks/useLibraryOutage.ts`). The skip above was right for a corrupt photo and badly wrong for a library on an external drive that went away — a cable, a hub, an eject. Every slide then failed, each failure removed its photo and showed the next, which failed in turn: measured at 21 photos in 15 seconds over a 50,000-photo exFAT library, at a rate set by how fast the errors come back rather than by the slide duration, and paused or not. Nothing put them back when the drive returned, because the folder watcher still counted them as known, so an overnight outage would have emptied the show until the next launch. Now a failed slide is asked about first (`file:availability`), and only a file that is there (its contents are the problem) or gone from a library that is still there is skipped. Five details:
   - **"Unavailable" means the library's folder is gone, or the volume answered with an I/O-class error** (`EIO`, `ENXIO`, `ETIMEDOUT`, `ESTALE`, the network ones). `EACCES` on one file is about that file and still skips: a single unreadable photo must not park the show forever. The owning folder is the *shallowest* opened root containing the file (`ownerRootOf` in `pathAccess.ts`), since quick-move targets are allowlisted too and usually sit inside the library; and it is found even once it has vanished, because `realPathOf` falls back to the nearest existing ancestor.
