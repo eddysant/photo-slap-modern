@@ -47,7 +47,7 @@ jobs:
       HEAD_REF: ${{ github.head_ref || github.ref_name }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       # GitHub gives up after 15, and that would mark the run as failed.
-      APPLE_WAIT_MINUTES: 0
+      APPLE_WAIT_MINUTES: 5
       INTEL_WAIT_MINUTES: 13
     steps:
       - uses: actions/checkout@v7
