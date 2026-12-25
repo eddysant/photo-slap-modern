@@ -1,10 +1,10 @@
-import { bmvbhash } from 'blockhash-core';
+import { fingerprintOf, SIDE } from '../photoMatch';
 import { getDisplayUrl } from '../utils';
 
-// Perceptual hashing off the main thread: fetch a 256px variant of each
-// image over media:// (the hash only needs 16x16 — decoding full-resolution
-// originals made big-library scans ~30x slower), decode, downscale on an
-// OffscreenCanvas, and blockhash it.
+// Fingerprinting off the main thread: fetch a 256px variant of each image
+// over media:// (32x32 is all that is kept — decoding full-resolution
+// originals made big-library scans ~30x slower), decode, and downscale on an
+// OffscreenCanvas.
 
 export interface PHashRequest {
     paths: string[];
@@ -28,12 +28,14 @@ self.onmessage = async (e: MessageEvent<PHashRequest>) => {
     const { paths } = e.data;
     const hashes: { path: string; hash: string }[] = [];
 
-    const canvas = new OffscreenCanvas(16, 16);
+    const canvas = new OffscreenCanvas(SIDE, SIDE);
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
         post({ type: 'done', hashes });
         return;
     }
+
+    ctx.imageSmoothingQuality = 'high';
 
     let done = 0;
     let handedOver = 0;
@@ -49,10 +51,11 @@ self.onmessage = async (e: MessageEvent<PHashRequest>) => {
                 const bitmap = await createImageBitmap(await res.blob());
                 // Drawn and read back with no await in between, so the
                 // requests in flight can share the one canvas.
-                ctx.drawImage(bitmap, 0, 0, 16, 16);
+                ctx.clearRect(0, 0, SIDE, SIDE);
+                ctx.drawImage(bitmap, 0, 0, SIDE, SIDE);
+                const ratio = bitmap.width / bitmap.height;
                 bitmap.close();
-                const imageData = ctx.getImageData(0, 0, 16, 16);
-                hashes.push({ path: filePath, hash: bmvbhash(imageData, 16) });
+                hashes.push({ path: filePath, hash: fingerprintOf(ctx.getImageData(0, 0, SIDE, SIDE).data, ratio) });
             }
         } catch {
             // Unreadable or undecodable image — skip it.

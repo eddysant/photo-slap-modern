@@ -31,13 +31,15 @@ import { writeCacheEntry } from './imageCache'
 import { createExitWork, createSerialQueue } from './exitWork'
 import { openStampedCacheFile, LIBRARY_SIZED_MAX_ENTRIES } from './stampedCache'
 import { lookupDates, DATE_CACHE_VERSION } from './dateTaken'
-import { lookupHashes, storeHashes, isHash, HASH_CACHE_VERSION } from './perceptualHashCache'
+import { isFingerprint } from '../src/photoMatch'
+import { lookupHashes, storeHashes, HASH_CACHE_VERSION, HASH_CACHE_FLUSH_MS } from './perceptualHashCache'
 import { decodeHeicImage } from './lazyDeps'
 import { inspectHeifStructure } from './heifStructure'
 import { fittedDim, parseBox, type PhotoShape } from './displayFit'
 import { createUpscaleStore } from './upscaled'
 import { createAppLog } from './appLog'
 import { sanitizeTrace } from '../src/slideTrace'
+import { loadSession } from '../src/dedupeSession'
 import { diagnoseTrashFailure, redactMessage } from './trashDiagnosis'
 import { checkTrashable, unlockFile } from './trashCheck'
 import { moveFileInto } from './moveFile'
@@ -1147,8 +1149,8 @@ ipcMain.handle('dedupe:scan:files', async (_event, dirPaths: string[], kind: 'im
 const hashCacheFile = openStampedCacheFile<string>(
   () => path.join(app.getPath('userData'), 'phash-cache.json'),
   HASH_CACHE_VERSION,
-  isHash,
-  { max: LIBRARY_SIZED_MAX_ENTRIES },
+  isFingerprint,
+  { max: LIBRARY_SIZED_MAX_ENTRIES, flushDelayMs: HASH_CACHE_FLUSH_MS },
 );
 
 ipcMain.handle('dedupe:hashes:get', async (_event, paths: string[]) => {
@@ -1160,6 +1162,29 @@ ipcMain.handle('dedupe:hashes:put', async (_event, entries: unknown) => {
   if (stored > 0) hashCacheFile.scheduleFlush();
   return stored;
 });
+
+// The duplicate review as it was last left (src/dedupeSession.ts). In a file of
+// its own: thousands of groups of paths would weigh on every settings write.
+const sessionFile = () => path.join(app.getPath('userData'), 'dedupe-session.json');
+const inSessionOrder = createSerialQueue();
+const readSession = async () =>
+  loadSession(await fs.readFile(sessionFile(), 'utf8').then(JSON.parse).catch(() => null));
+
+ipcMain.handle('dedupe:session:get', () => inSessionOrder(readSession));
+
+// Its folders are ones that were open when it was saved, so taking the review
+// up again opens them, as Resume does for the slideshow.
+ipcMain.handle('dedupe:session:open', () => inSessionOrder(async () => {
+  (await readSession())?.roots.forEach(root => allowRoot(root));
+}));
+
+ipcMain.handle('dedupe:session:put', (_event, raw: unknown) => exitWork.track(inSessionOrder(async () => {
+  if (raw === null) return await fs.rm(sessionFile(), { force: true });
+  const session = loadSession(raw);
+  if (!session) return;
+  assertAllowedPaths(session.roots);
+  await writeCacheEntry(sessionFile(), Buffer.from(JSON.stringify(session)));
+})));
 
 // --------- Library metadata (favorites & tags, stored with the photos) ---------
 // One at a time, in the order asked: two saves overlapping could land the
@@ -1527,9 +1552,10 @@ let exitWaited = false;
 app.on('will-quit', event => {
   settings.close()
   mediaWatcher.close()
-  // Best effort: the debounce may still be holding the last batch.
-  void dateCacheFile.flush()
-  void hashCacheFile.flush()
+  // The delay may still be holding the last batch of a scan.
+  for (const cache of [dateCacheFile, hashCacheFile]) {
+    if (cache.pending) void exitWork.track(cache.flush())
+  }
   if (exitWork.pending > 0 && !exitWaited) {
     exitWaited = true;
     event.preventDefault();

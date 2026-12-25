@@ -1,8 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { bmvbhash } from 'blockhash-core';
-import { samplePoints, isFlatFrame, isBlankHash } from '../src/videoSample';
+import { samplePoints, isFlatFrame } from '../src/videoSample';
 
 /** A 16x16 RGBA frame from a brightness per pixel. */
 const frame = (luma: (i: number) => number, alpha = 255) => {
@@ -35,23 +34,11 @@ describe('choosing the frame a video is compared by', () => {
         expect(isFlatFrame(frame(() => 0, 0).data)).toBe(true);
     });
 
-    it('recognises the hashes flat and empty frames produce, which every such video shared', () => {
-        // Why this matters: two unrelated videos opening on black hashed alike.
-        const black = bmvbhash(frame(() => 0), 16);
-        const grey = bmvbhash(frame(() => 128), 16);
-        const empty = bmvbhash(frame(() => 0, 0), 16);
-        expect(black).toBe(grey);
-        expect(isBlankHash(black)).toBe(true);
-        expect(isBlankHash(empty)).toBe(true);
-        expect(isBlankHash(bmvbhash(frame(i => (i % 16) * 16), 16))).toBe(false);
-    });
-
-    it('is what the scan uses, and old blank hashes are sampled again', () => {
+    it('is what the scan uses', () => {
         const modal = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'DedupeModal.tsx'), 'utf8');
         const sampler = modal.slice(modal.indexOf('const hashVideoFrame'), modal.indexOf('const startScan'));
         expect(sampler).toMatch(/videoWidth === 0\) return finish\(null\)/);
         expect(sampler).toMatch(/samplePoints\(video\.duration\)/);
-        expect(sampler).toMatch(/if \(!isFlatFrame\(frame\.data\)\) return finish\(bmvbhash\(frame, 16\)\)/);
-        expect(modal).toMatch(/for \(const v of videos\) if \(known\[v\] !== undefined && isBlankHash\(known\[v\]\)\) delete known\[v\]/);
+        expect(sampler).toMatch(/if \(!isFlatFrame\(frame\.data\)\) return finish\(fingerprintOf\(frame\.data, /);
     });
 });

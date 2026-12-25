@@ -37,6 +37,8 @@ interface SettingsMenuProps {
     onToggleSubjectZoom: () => void;
     isUpscale: boolean;
     onToggleUpscale: () => void;
+    isVideoUpscale: boolean;
+    onToggleVideoUpscale: () => void;
     isExifEnabled: boolean;
     onToggleExif: () => void;
     transitionStyle: TransitionStyle;
@@ -162,6 +164,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
                             <Toggle checked={props.isKenBurns} onChange={props.onToggleKenBurns}>Ken Burns motion</Toggle>
                             <Toggle checked={props.isSubjectZoom} onChange={props.onToggleSubjectZoom}>Zoom to subject</Toggle>
                             <Toggle checked={props.isUpscale} onChange={props.onToggleUpscale}>Upscale small photos</Toggle>
+                            <Toggle checked={props.isVideoUpscale} onChange={props.onToggleVideoUpscale}>Upscale small videos</Toggle>
                             <Toggle checked={props.isExifEnabled} onChange={props.onToggleExif}>EXIF details</Toggle>
                             <Toggle checked={props.showSlideTimer} onChange={props.onToggleSlideTimer}>Timer bar</Toggle>
                             <Toggle checked={props.frameMode} onChange={props.onToggleFrameMode}>Photo frame overlay</Toggle>

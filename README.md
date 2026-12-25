@@ -25,6 +25,7 @@ Open a folder from the start screen, drag one onto the window, or run `photo-sla
 - **Shuffle that never repeats** until you have seen everything, and remembers where it got to between launches.
 - **Zoom to subject** finds the person, pet or thing a photo is of and slowly moves in on it. It runs entirely on your Mac. Turn it on in Options.
 - **Upscale small photos** fills the window with a sharper copy of a low-resolution photo. It runs on your Mac's graphics processor and never changes your files. The extra detail is a guess, so very small faces can look slightly drawn. Turn it on in Options.
+- **Upscale small videos** sharpens a low-resolution video as it plays, up to four times its size. It adds no detail that isn't there, and if your Mac can't keep up the video simply plays as it is. Turn it on in Options.
 - **Ken Burns** pan and zoom, **zoom in** with the scroll wheel or a pinch, and a **camera details** overlay.
 - **Fills the space** around a photo with a blurred copy of it, or its own colour, instead of black bars.
 - **New photos join the show** as you copy or sync them into the folder — no need to reopen it.
@@ -35,12 +36,13 @@ Open a folder from the start screen, drag one onto the window, or run `photo-sla
 
 ## Find and clear duplicates
 
-**Find Duplicates** looks for copies across everything you have open, from byte-for-byte identical files to photos that only look the same — a resized copy, a re-save from a messaging app, a burst of near-identical shots.
+**Find Duplicates** looks for copies across everything you have open, from byte-for-byte identical files to photos that only look the same — a resized copy, a re-save from a messaging app, one that was cropped, straightened, turned or mirrored, a burst of near-identical shots.
 
 - **Identical copies** are cleared in one step: keep one of each, trash the rest. Choose which folder's copies win.
 - **Similar photos** come a page of groups at a time, with the best one in each group already kept — most pixels, then largest file. Click only where you disagree, then press Enter.
 - **Undo for seven seconds** after every page, and a re-scan never asks about something you have already answered.
-- **Built for big libraries.** Photos already checked are remembered, so scanning 50,000 photos again takes seconds.
+- **Stop whenever you like.** Close the window or quit, and **Continue Last Review** takes you back to the same page, with your picks, without scanning again.
+- **Built for big libraries.** Photos already checked are remembered, so scanning 50,000 photos again takes a minute or less.
 - Everything goes to the **Trash**, never deleted outright.
 
 ![Reviewing similar photos a page at a time](docs/screenshots/duplicates.jpg)

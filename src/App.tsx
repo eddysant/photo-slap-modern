@@ -14,6 +14,7 @@ import { SettingsMenu, MediaFilter, ControlsPosition, ControlsSize, SortOrder } 
 import { ShortcutsOverlay } from './components/ShortcutsOverlay'
 import { Toast } from './components/Toast'
 import { SlidePhoto } from './components/SlidePhoto'
+import { VideoUpscaler } from './components/VideoUpscaler'
 import { ZoomPan } from './components/ZoomPan'
 import { useAmbientColor } from './hooks/useAmbientColor'
 import { useImagePreloader } from './hooks/useImagePreloader'
@@ -32,6 +33,7 @@ import { useShownPhotos } from './hooks/useShownPhotos'
 import { useSlideBox, useSlideSource } from './hooks/useSlideSource'
 import { useSubjects } from './hooks/useSubjects'
 import { useUpscaled } from './hooks/useUpscaled'
+import { useVideoUpscaling } from './hooks/useVideoUpscaling'
 import { useSlideZoom } from './hooks/useSlideZoom'
 import { createSlideTrace, type TraceCause } from './slideTrace'
 import { useToast } from './hooks/useToast'
@@ -103,6 +105,7 @@ function App() {
   const [isKenBurns, setIsKenBurns] = usePersistedState('isKenBurns', false)
   const [isSubjectZoom, setIsSubjectZoom] = usePersistedState('isSubjectZoom', false)
   const [isUpscale, setIsUpscale] = usePersistedState('isUpscale', false)
+  const [isVideoUpscale, setIsVideoUpscale] = usePersistedState('isVideoUpscale', false)
   const [isExifEnabled, setIsExifEnabled] = usePersistedState('isExifEnabled', false)
   const [transitionStyle, setTransitionStyle] = usePersistedState<TransitionStyle>('transitionStyle', 'fade')
   const [transitionSpeed, setTransitionSpeed] = usePersistedState<TransitionSpeed>('transitionSpeed', 'normal')
@@ -937,6 +940,8 @@ function App() {
   const slideBox = useSlideBox();
   const upscaled = useUpscaled(files, currentIndex, isUpscale, slideBox, () =>
     showToast('Small photos can’t be upscaled: no usable graphics processor was found'));
+  const videoUpscaling = useVideoUpscaling(isVideoUpscale, () =>
+    showToast('Small videos can’t be upscaled smoothly on this computer'));
   const slideSrc = useSlideSource(currentFile?.path ?? null, currentFile?.type, isZoomed, slideBox,
     currentFile ? upscaled.urlFor(currentFile.path) : null);
 
@@ -965,6 +970,8 @@ function App() {
   // An enlarged copy is for filling the window with. Without this a small photo
   // is drawn at its own size, and would jump to the window's when the copy came.
   const isFitted = isStretch || (upscaled.isOn && !isPanning);
+  // By the setting alone: a video given up on part-way keeps its size.
+  const isVideoFitted = isStretch || isVideoUpscale;
 
   // Auto-hide controls logic
   const [showControls, setShowControls] = useState(false);
@@ -1231,6 +1238,8 @@ function App() {
         onToggleSubjectZoom={() => setIsSubjectZoom(!isSubjectZoom)}
         isUpscale={isUpscale}
         onToggleUpscale={() => setIsUpscale(!isUpscale)}
+        isVideoUpscale={isVideoUpscale}
+        onToggleVideoUpscale={() => setIsVideoUpscale(!isVideoUpscale)}
         isExifEnabled={isExifEnabled}
         onToggleExif={() => setIsExifEnabled(!isExifEnabled)}
         transitionStyle={transitionStyle}
@@ -1433,6 +1442,8 @@ function App() {
                   key={mediaReload}
                   ref={attachVideo}
                   src={fileUrl}
+                  // Its frames can only be read back by the upscaler with this.
+                  crossOrigin="anonymous"
                   className="media-element"
                   controls={false}
                   autoPlay // Always autoplay
@@ -1454,12 +1465,15 @@ function App() {
                   style={{
                     cursor: 'pointer',
                     objectFit: 'contain',
-                    width: isStretch ? '100%' : 'auto',
-                    height: isStretch ? '100%' : 'auto',
+                    width: isVideoFitted ? '100%' : 'auto',
+                    height: isVideoFitted ? '100%' : 'auto',
                     maxWidth: '100%',
                     maxHeight: '100%'
                   }}
                 />
+                {videoUpscaling.isOn && (
+                  <VideoUpscaler key={`up-${mediaReload}`} onFailed={videoUpscaling.onFailed} onKeptUp={videoUpscaling.onKeptUp} />
+                )}
                 {isUserPaused && (
                   <div className="pause-overlay">
                     <FiPlay size={48} />

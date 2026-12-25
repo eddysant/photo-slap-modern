@@ -2,12 +2,15 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { splitKnown, inScanOrder, withStamps, scanStatus } from '../src/hashReuse';
-import { groupSimilar } from '../src/similarity';
+import { groupsFrom } from '../src/similarity';
 
 const paths = ['/a.jpg', '/b.jpg', '/c.jpg', '/d.jpg'];
 const hashOf: Record<string, string> = {
-    '/a.jpg': 'f'.repeat(64), '/b.jpg': 'f'.repeat(64), '/c.jpg': '0'.repeat(64), '/d.jpg': 'f'.repeat(63) + 'e',
+    '/a.jpg': 'one', '/b.jpg': 'one', '/c.jpg': 'two', '/d.jpg': 'one',
 };
+/** Every pair with the same hash, as the workers would report them. */
+const grouped = (hashes: { path: string; hash: string }[]) => groupsFrom(hashes,
+    hashes.flatMap((a, i) => hashes.flatMap((b, j) => (j > i && a.hash === b.hash ? [[i, j] as [number, number]] : []))));
 
 describe('splitting a scan into remembered and still-to-do', () => {
     it('keeps the scan order in both halves', () => {
@@ -39,17 +42,17 @@ describe('putting the hashes back together', () => {
      * move a file to the front.
      */
     it('gives the grouping the same list — and so the same keepers — however much was cached', () => {
-        const fresh = groupSimilar(all, 4);
+        const fresh = grouped(all);
         for (const cachedPaths of [[], ['/d.jpg'], ['/b.jpg', '/d.jpg'], paths]) {
             const known = Object.fromEntries(cachedPaths.map(p => [p, hashOf[p]]));
             const { cached, missing } = splitKnown(paths, known);
             const hashedNow = missing.map(p => ({ path: p, hash: hashOf[p] }));
             const rejoined = inScanOrder(paths, [...cached, ...hashedNow]);
             expect(rejoined).toEqual(all);
-            expect(groupSimilar(rejoined, 4)).toEqual(fresh);
+            expect(grouped(rejoined)).toEqual(fresh);
         }
         // and the check is not vacuous: order does change the keeper
-        expect(groupSimilar([...all].reverse(), 4)).not.toEqual(fresh);
+        expect(grouped([...all].reverse())).not.toEqual(fresh);
     });
 });
 
@@ -107,11 +110,7 @@ describe('the duplicate scan uses the hash cache', () => {
     });
 
     it('groups from the scan-ordered list', () => {
-        // The grouping runs in a worker: the modal sends it the scan-ordered
-        // list, and the worker groups exactly what it was sent.
-        expect(modal).toMatch(/hashes:\s*inScanOrder\(/);
-        const grouper = fs.readFileSync(path.join(import.meta.dirname, '../src/workers/groupWorker.ts'), 'utf8');
-        expect(grouper).toMatch(/groupSimilar\(e\.data\.hashes,/);
+        expect(modal).toMatch(/findSimilar\(\s*inScanOrder\(all,/);
     });
 
     it('and the worker hands hashes over as it goes, not only at the end', () => {

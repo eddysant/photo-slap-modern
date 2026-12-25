@@ -179,6 +179,19 @@ describe('the cache as a file', () => {
         expect(Object.keys(JSON.parse(await fs.readFile(file, 'utf8')).entries)).toHaveLength(50);
     });
 
+    it('says when a quit would lose something, until it is on the disk', async () => {
+        const opened = openStampedCacheFile<number>(file, 1, isNumber, { flushDelayMs: 60_000 });
+        (await opened.cache()).set('/a.jpg', 's', 1);
+        opened.scheduleFlush();
+        expect(opened.pending).toBe(true);
+        const first = opened.flush();
+        expect(opened.pending).toBe(true);
+        await opened.flush(); // nothing new to write, but the first has to land
+        expect(await fs.readdir(dir)).toEqual(['cache.json']);
+        await first;
+        expect(opened.pending).toBe(false);
+    });
+
     /*
      * Two things each make this hold — the flush clears the timer, and a
      * timer that fires anyway finds nothing dirty — and removing either one

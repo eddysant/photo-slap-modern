@@ -74,6 +74,8 @@ async function makeFixture() {
     await sharp(Buffer.from(svg), { density: 200 }).resize(1500).jpeg().toFile(path.join(dir, 'smoke.jpg'));
     // Tiny, because the GPU here may be a software one: about 15 seconds for this.
     await sharp(Buffer.from(svg)).resize(SMALL.w, SMALL.h, { fit: 'fill' }).jpeg({ quality: 95 }).toFile(path.join(dir, 'tiny.jpg'));
+    // Four plain colours, stored on their side as a phone does; last by name.
+    await fs.copyFile(path.join(PROJECT_ROOT, 'scripts/fixtures/turned.mp4'), path.join(dir, 'turned.mp4'));
     return dir;
 }
 
@@ -151,7 +153,7 @@ let cdp = null;
 // settings and caches are never touched, and their own photo-slap can stay
 // open — the single-instance lock lives in the settings folder too.
 const userData = isolatedUserData('smoke');
-await fs.writeFile(userData.cfg, JSON.stringify({ isSubjectZoom: true, isUpscale: true }));
+await fs.writeFile(userData.cfg, JSON.stringify({ isSubjectZoom: true, isUpscale: true, isVideoUpscale: true, sortOrder: 'name' }));
 
 // VITE_DEV_SERVER_URL must not leak in: its presence is what selects the dev
 // server and the relaxed CSP, which would make this test meaningless.
@@ -172,7 +174,7 @@ const target = appBundle
     ? path.join(appBundle, 'Contents/MacOS/photo-slap')
     : 'npx';
 // A Linux machine without a GPU, which CI is, can stand in for one in software.
-const softwareGpu = process.platform === 'linux' ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'] : [];
+const softwareGpu = process.platform === 'linux' ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader'] : [];
 const args = appBundle ? [] : ['electron', ...softwareGpu, 'dist-electron/main.js'];
 
 console.log(`Smoke-testing ${appBundle ?? 'dist-electron/main.js'} (file:// + production CSP)`);
@@ -315,6 +317,48 @@ try {
         check('and still the same picture', up.off < 12, `${up.off?.toFixed(1)} levels off on average`);
         check('filling the window', up.drawn > 1000, `${up.drawn}px wide`);
     }
+
+    // A video is drawn enlarged over itself. Read in the frame it is drawn in,
+    // which is as long as a canvas holds what it was given.
+    console.log('video upscaler');
+    const press = key => cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', code: '${key}', bubbles: true }))`);
+    for (let i = 0; i < 4 && !await cdp.evaluate(`!!document.querySelector('video.media-element')`); i++) {
+        await press('ArrowRight');
+        await sleep(1500);
+    }
+    const drawn = await cdp.evaluate(`(async () => {
+        const video = document.querySelector('video.media-element');
+        if (!video) return JSON.stringify({ why: 'the video never came up' });
+        const hasGpu = !!document.createElement('canvas').getContext('webgl2');
+        const read = from => {
+            const ctx = new OffscreenCanvas(4, 4).getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(from, 0, 0, 4, 4);
+            return [[0, 0], [3, 0], [0, 3], [3, 3]].flatMap(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data].slice(0, 3));
+        };
+        for (const until = Date.now() + 15000; hasGpu && Date.now() < until;) {
+            const out = await new Promise(resolve => {
+                setTimeout(() => resolve(null), 1000);
+                video.requestVideoFrameCallback(() => {
+                    const canvas = document.querySelector('canvas.video-upscaled');
+                    resolve(canvas && { size: canvas.width + 'x' + canvas.height, canvas: read(canvas), video: read(video) });
+                });
+            });
+            if (out) return JSON.stringify({ hasGpu, box: [innerWidth * devicePixelRatio, innerHeight * devicePixelRatio], ...out });
+        }
+        return JSON.stringify({ hasGpu, shown: video.offsetHeight, why: window.__said || 'no canvas' });
+    })()`).then(JSON.parse);
+    if (drawn.hasGpu === false) {
+        console.log('  -- no GPU here, so nothing can be enlarged');
+        check('and the video plays as it is', drawn.shown > 0, `${drawn.shown}px tall`);
+    } else {
+        check('a small video is drawn enlarged', !!drawn.canvas, drawn.why ?? drawn.size);
+        const off = drawn.canvas ? Math.max(...drawn.canvas.map((v, i) => Math.abs(v - drawn.video[i]))) : NaN;
+        const corners = new Set([0, 3, 6, 9].map(i => drawn.video?.slice(i, i + 3).map(v => v >> 5).join()));
+        check('the right way up, in the right colours', off <= 12 && corners.size === 4, `${off} levels off at most, ${corners.size} colours`);
+        check('to fit the window', drawn.size === `${Math.round(320 * Math.min(drawn.box?.[0] / 320, drawn.box?.[1] / 180, 4))}x${Math.round(180 * Math.min(drawn.box?.[0] / 320, drawn.box?.[1] / 180, 4))}`, drawn.size);
+    }
+    await press('ArrowLeft');
+    await sleep(1500);
 
     // Snapshot before the deliberate 403 probe below, so the test's own
     // expected failure doesn't show up as error-level console noise.

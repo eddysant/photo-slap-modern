@@ -1,7 +1,7 @@
 {
   "name": "photo-slap",
   "private": true,
-  "version": "1.23.1",
+  "version": "1.24.0",
   "description": "Retro-styled photo & video slideshow with duplicate finder",
   "author": "Eddy Sant <eddysant@gmail.com>",
   "license": "MIT",
@@ -21,7 +21,6 @@
     "test:memory": "node scripts/memory.mjs"
   },
   "dependencies": {
-    "blockhash-core": "^0.1.0",
     "electron-store": "^12.0.0",
     "exifreader": "^4.58.0",
     "fast-glob": "^3.3.3",
