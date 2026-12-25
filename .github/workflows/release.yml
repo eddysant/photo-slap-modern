@@ -1,15 +1,67 @@
+# A push to `main` whose version has no tag yet is built, tagged and released.
+# Any other push stops after `version`, without taking a Mac. Pushing a `v*`
+# tag by hand still works. The tag made here starts no second run: GitHub does
+# not run workflows for what a workflow's own token pushed.
 name: Release
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
+
+# One at a time, or two quick pushes would both find the version untagged.
+concurrency:
+  group: release-${{ github.ref }}
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Is there a version to release?
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(jq -r .version package.json)
+          LOCKED=$(jq -r '.version + " " + .packages[""].version' package-lock.json)
+          if [ "$LOCKED" != "$VERSION $VERSION" ]; then
+            echo "::error::package.json says $VERSION and package-lock.json says $LOCKED; use npm version"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+              echo "::error::tag $GITHUB_REF_NAME is on a commit whose version is $VERSION"
+              exit 1
+            fi
+            RELEASE=true
+          else
+            # Lists what starts with it, so v1.2.3 also finds v1.2.30. Unlike
+            # asking for the one tag, "none" is not an error, and an error
+            # stops the run instead of passing for "none".
+            TAGS=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq '.[].ref')
+            if grep -qxF "refs/tags/v$VERSION" <<<"$TAGS"; then
+              echo "v$VERSION is already tagged; nothing to release"
+              RELEASE=false
+            else
+              RELEASE=true
+            fi
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -28,13 +80,13 @@ jobs:
       # shipped bugs before.
       - name: Smoke-test the built app
         run: npm run test:smoke -- --app "$(ls -d release/*/mac-*/photo-slap.app | head -1)"
-      - uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            release/*/photo-slap-Mac-*-Installer.dmg
-            release/*/photo-slap-Mac-*-Installer.dmg.blockmap
-          generate_release_notes: true
-          body: |
+      # Creates the tag too, on the commit that was built. The release stays a
+      # draft until both files are up, so the tap never sees one without them.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          NOTES: |
             > [!IMPORTANT]
             > This build is unsigned, so macOS will claim the app is *"damaged and can't be opened."*
             > After dragging photo-slap.app to Applications, clear the quarantine flag:
@@ -42,3 +94,10 @@ jobs:
             > xattr -dr com.apple.quarantine /Applications/photo-slap.app
             > ```
             > The flag returns on every upgrade, since each install stages a fresh copy.
+        run: |
+          DMG="release/$VERSION/photo-slap-Mac-$VERSION-Installer.dmg"
+          gh release create "v$VERSION" "$DMG" "$DMG.blockmap" \
+            --target "$GITHUB_SHA" \
+            --title "v$VERSION" \
+            --notes "$NOTES" \
+            --generate-notes
