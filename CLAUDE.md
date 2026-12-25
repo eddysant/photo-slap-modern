@@ -800,23 +800,23 @@ the tap serves it. Steps, in order:
    version string alone cannot tell you what an app contains. Commit as
    `Release vX.Y.Z`, with the user-visible changes since the last tag
    (`git log vPREV..HEAD`) in the message.
-3. **Tag and push both.** `git tag vX.Y.Z && git push origin main vX.Y.Z`. The
-   tag runs `.github/workflows/release.yml`: unit tests, a build, the smoke
+3. **Get it onto `main`.** Merge the PR, or push. `.github/workflows/release.yml`
+   sees a version with no tag and does the rest: unit tests, a build, the smoke
    test against the packaged app, then a GitHub Release carrying
-   `photo-slap-Mac-X.Y.Z-Installer.dmg`.
-4. **Watch it land.** `gh run watch` the Release run, then `gh release view
-   vX.Y.Z` and check the DMG is attached. If the run fails, fix forward and
-   tag a new patch version; never move a published tag.
-
-**What GitHub enforces** (repository rulesets, Dec 2026): `main` cannot be
-force-pushed or deleted, and a `v*` tag cannot be moved or deleted once
-pushed — the cask pins each release's DMG by checksum, so a moved tag would
-break installs. Nothing requires a pull request or a status check: releases
-push straight to `main` and the Dependabot merge relies on that, so adding
-either means reworking both. Merged PR branches are deleted automatically.
+   `photo-slap-Mac-X.Y.Z-Installer.dmg`, which also makes the tag on the commit
+   that was built. A push whose version is already tagged releases nothing, so
+   **merging a version bump is releasing it**. Nobody has to push a tag, which a
+   cloud session cannot do and which left 1.23.0 waiting; a `v*` tag
+   pushed by hand still works.
+4. **Watch it land.** Watch the Release run on `main`, then `gh release view
+   vX.Y.Z` and check the DMG is attached. A `build` job with no steps in it is
+   GitHub having had no Mac free: run the failed job again. If it failed for a
+   reason of its own nothing was tagged, so fix forward on `main` under the same
+   version. Never move a tag that was published.
 5. **Update the tap.** [eddysant/homebrew-tap](https://github.com/eddysant/homebrew-tap)
-   updates `Casks/photo-slap.rb` from the latest release on a daily schedule
-   (06:27 UTC), so a release would otherwise wait up to a day. Dispatch it:
+   updates `Casks/photo-slap.rb` from the latest release by itself, every hour as
+   far as GitHub keeps to it (scheduled runs there have started hours late). To
+   have it now, dispatch it:
    `gh workflow run update-photo-slap-cask.yml -R eddysant/homebrew-tap`, and
    `gh run watch` that run. It refuses a release whose DMG asset is missing,
    which is why step 4 comes first. Then confirm on the tap's `main` that the
@@ -826,6 +826,13 @@ either means reworking both. Merged PR branches are deleted automatically.
    install on the Mac is the user's own step — `brew update && brew upgrade
    --cask photo-slap`, then clear the quarantine flag (the build is unsigned;
    see the README).
+
+**What GitHub enforces** (repository rulesets, Dec 2026): `main` cannot be
+force-pushed or deleted, and a `v*` tag cannot be moved or deleted once
+pushed — the cask pins each release's DMG by checksum, so a moved tag would
+break installs. Nothing requires a pull request or a status check: releases
+push straight to `main` and the Dependabot merge relies on that, so adding
+either means reworking both. Merged PR branches are deleted automatically.
 
 ## Dependencies
 
