@@ -402,14 +402,30 @@ async function shutdownApp(proc) {
     throw new Error('the app was still running after SIGTERM');
 }
 
+/**
+ * Wait for the app to open its folder: for a file counter, ending in `total`
+ * if one is given. Returns the counter it last saw. Until then every file is
+ * still a 403, so a check that goes ahead fails on something else entirely.
+ * It took a hosted Mac 18 seconds once, and past the 20 allowed another time.
+ */
+const SHOW_TIMEOUT_MS = 90_000;
+async function waitForShow(conn, total = '') {
+    const deadline = Date.now() + SHOW_TIMEOUT_MS;
+    let counter;
+    do {
+        // Nothing comes back from a page that is just reloading.
+        counter = (await conn.evaluate(`document.querySelector('.file-info')?.textContent ?? ''`) ?? '').trim();
+        if (counter && counter.includes(total)) return counter;
+        await sleep(500);
+    } while (Date.now() < deadline);
+    if (!counter) throw new Error(`the app did not open its folder within ${SHOW_TIMEOUT_MS / 1000}s`);
+    return counter;
+}
+
 /** Connect and wait for the slideshow to show a file counter. */
 async function attach() {
     const cdpConn = await connect(await waitForPage());
-    for (let i = 0; i < 40; i++) {
-        const counter = await cdpConn.evaluate(`document.querySelector('.file-info')?.textContent ?? ''`);
-        if (counter) break;
-        await sleep(500);
-    }
+    await waitForShow(cdpConn);
     return cdpConn;
 }
 
@@ -437,12 +453,7 @@ try {
     const page = await waitForPage();
     cdp = await connect(page);
 
-    // Wait for the auto-opened folder to load
-    for (let i = 0; i < 40; i++) {
-        const counter = await cdp.evaluate(`document.querySelector('.file-info')?.textContent ?? ''`);
-        if (counter) break;
-        await sleep(500);
-    }
+    await waitForShow(cdp);
 
     console.log('media:// protocol');
     const jpgUrl = `media://local${path.join(fixture, 'a.jpg').split('/').map(encodeURIComponent).join('/')}`;
@@ -1541,12 +1552,7 @@ try {
     child = launchApp(brokenFixture);
     cdp = await attach();
 
-    let opened = '';
-    for (let i = 0; i < 40; i++) {
-        opened = await cdp.evaluate(`document.querySelector('.file-info')?.textContent ?? ''`);
-        if (opened.trim().endsWith(`/ ${resilienceCount}`)) break;
-        await sleep(500);
-    }
+    const opened = await waitForShow(cdp, `/ ${resilienceCount}`);
     check('relaunched against the resilience fixture', opened.trim().endsWith(`/ ${resilienceCount}`), opened);
 
     // A photo that cannot be decoded used to sit on screen as a broken-image
@@ -1800,12 +1806,7 @@ try {
     child = launchApp(shuffleFixture);
     cdp = await attach();
 
-    let shuffled = '';
-    for (let i = 0; i < 40; i++) {
-        shuffled = await cdp.evaluate(`document.querySelector('.file-info')?.textContent ?? ''`);
-        if (shuffled.includes('/ 8')) break;
-        await sleep(500);
-    }
+    const shuffled = await waitForShow(cdp, '/ 8');
     check('relaunched into a shuffled library', shuffled.includes('/ 8'), shuffled);
 
     const walk = await cdp.evaluate(`(async () => {
@@ -1917,12 +1918,7 @@ try {
     child = launchApp(sidecarFixture);
     cdp = await attach();
 
-    let sidecarShow = '';
-    for (let i = 0; i < 40; i++) {
-        sidecarShow = await cdp.evaluate(`document.querySelector('.file-info')?.textContent ?? ''`);
-        if (sidecarShow.includes('/ 3')) break;
-        await sleep(500);
-    }
+    const sidecarShow = await waitForShow(cdp, '/ 3');
     check('relaunched with metadata kept in memory', sidecarShow.includes('/ 3'), sidecarShow);
 
     await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', bubbles: true }))`);
@@ -1978,12 +1974,7 @@ try {
     child = launchApp(deepFixture);
     cdp = await attach();
 
-    let deepShow = '';
-    for (let i = 0; i < 40; i++) {
-        deepShow = await cdp.evaluate(`document.querySelector('.file-info')?.textContent ?? ''`);
-        if (deepShow.includes('/ 2')) break;
-        await sleep(500);
-    }
+    const deepShow = await waitForShow(cdp, '/ 2');
     check('relaunched into a library holding one truncated photo', deepShow.includes('/ 2'), deepShow);
 
     // Through the real preload bridge and the real IPC handler, both ways.
@@ -2138,12 +2129,7 @@ try {
     child = launchApp(trashFailFixture);
     cdp = await attach();
 
-    let noTrashShow = '';
-    for (let i = 0; i < 40; i++) {
-        noTrashShow = await cdp.evaluate(`document.querySelector('.file-info')?.textContent ?? ''`);
-        if (noTrashShow.includes('/ 4')) break;
-        await sleep(500);
-    }
+    const noTrashShow = await waitForShow(cdp, '/ 4');
     check('relaunched into a library with a locked photo in it', noTrashShow.includes('/ 4'), noTrashShow);
 
     /*
@@ -2344,12 +2330,7 @@ try {
     }));
     child = launchApp(placeFixture);
     cdp = await attach();
-    let placeShow = '';
-    for (let i = 0; i < 40; i++) {
-        placeShow = await cdp.evaluate(`document.querySelector('.file-info')?.textContent ?? ''`);
-        if (placeShow.includes('/ 10')) break;
-        await sleep(500);
-    }
+    const placeShow = await waitForShow(cdp, '/ 10');
     check('relaunched into a shuffled library with a group of copies', placeShow.includes('/ 10'), placeShow);
 
     const kept = await cdp.evaluate(`(async () => {
@@ -2528,12 +2509,7 @@ try {
     }));
     child = launchApp(bulkFixture);
     cdp = await attach();
-    let bulkShow = '';
-    for (let i = 0; i < 40; i++) {
-        bulkShow = await cdp.evaluate(`document.querySelector('.file-info')?.textContent ?? ''`);
-        if (bulkShow.includes('/ 11')) break;
-        await sleep(500);
-    }
+    const bulkShow = await waitForShow(cdp, '/ 11');
     check('relaunched into a library of similar photos', bulkShow.includes('/ 11'), bulkShow);
 
     const bulkPage = await cdp.evaluate(`(async () => {
@@ -2794,12 +2770,7 @@ try {
     child = launchApp(exactFixture);
     cdp = await attach();
 
-    let exactShow = '';
-    for (let i = 0; i < 40; i++) {
-        exactShow = await cdp.evaluate(`document.querySelector('.file-info')?.textContent ?? ''`);
-        if (exactShow.includes('/ 7')) break;
-        await sleep(500);
-    }
+    const exactShow = await waitForShow(cdp, '/ 7');
     check('relaunched into a library of scattered copies', exactShow.includes('/ 7'), exactShow);
 
     const summary = await cdp.evaluate(`(async () => {
