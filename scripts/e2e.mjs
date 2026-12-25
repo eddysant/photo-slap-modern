@@ -3004,9 +3004,9 @@ try {
             await sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 30 * i, g: 120, b: 200 - 20 * i } } })
                 .jpeg().toFile(path.join(dropFixture, `drop-${i}.jpg`));
         }
-        // Large HEICs, last by name so the show never reaches them: a deep
-        // scan decodes them one at a time, a few hundred ms each, which is
-        // the window the drive is pulled in further down.
+        // Large HEICs, last by name so the show does not reach them before it
+        // is paused: a deep scan decodes them one at a time, a few hundred ms
+        // each, which is the window the drive is pulled in further down.
         const dropHeics = 20;
         {
             const noise = Buffer.alloc(3000 * 2000 * 3);
@@ -3123,6 +3123,14 @@ try {
         check('the show carries on by itself', new Set(afterResume.map(s => s.counter)).size > 1, [...new Set(afterResume.map(s => s.counter))].join(' '));
         check('with every photo still in it', afterResume.every(s => totalOf(s) === String(dropCount)),
             [...new Set(back.map(totalOf))].join(', '));
+        // The show has nothing left to prove, and it would reach the HEICs
+        // during the scans below. Every HEIC is decoded one at a time, so a
+        // slide's and the scan's queue behind each other: the last scan took
+        // twice as long (81s against 36), and on GitHub's Macs up to the
+        // step's whole two minutes.
+        await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }))`);
+        await sleep(300);
+        const pausedAt = await cdp.evaluate(`document.querySelector('.file-info')?.textContent`);
         /*
          * And the drive going *during* a deep scan, the case that wrote a
          * failed decode into the cache. The scan runs in the page while the
@@ -3153,12 +3161,15 @@ try {
         attachDrive();
         for (let i = 0; i < 60 && await cdp.evaluate(`!!document.querySelector('.library-outage')`); i++) await sleep(250);
 
+        const scanFrom = Date.now();
         const healthBack = await cdp.evaluate(`window.api.scanLibraryHealth(${JSON.stringify([dropFixture])}, { deep: true })
             .then(r => JSON.stringify({ incomplete: r.incomplete, unreachable: r.unreachable, corrupt: r.summary.corrupt, scanned: r.scannedFiles }))`).then(JSON.parse);
         const verifiedBack = Object.values(await readVerified());
         check('once the drive is back, a deep scan is complete and finds every photo healthy',
             healthBack.incomplete === false && healthBack.unreachable === 0 && healthBack.corrupt === 0 && healthBack.scanned === dropCount,
-            JSON.stringify(healthBack));
+            `${JSON.stringify(healthBack)} in ${((Date.now() - scanFrom) / 1000).toFixed(0)}s`);
+        const stillAt = await cdp.evaluate(`document.querySelector('.file-info')?.textContent`);
+        check('with the show paused, out of the scan\'s way', pausedAt === stillAt, `${pausedAt} then ${stillAt}`);
         check('and the cache holds a good verdict for every one of them', verifiedBack.length === dropCount && verifiedBack.every(e => e.ok),
             `${verifiedBack.filter(e => e.ok).length} of ${verifiedBack.length} ok`);
 
