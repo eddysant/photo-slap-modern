@@ -5,8 +5,8 @@
  * The cache itself lives in main (`electron/perceptualHashCache.ts`); this is
  * the renderer's half, kept pure because the one thing it must get right is
  * invisible from a rendered modal: **the list handed to the grouping must be
- * the same list whatever was cached.** `groupSimilar` walks its input in
- * order and a group's first file is the one the review offers to keep, so a
+ * the same list whatever was cached.** Groups keep the order they are given
+ * and a group's first file is the one the review offers to keep, so a
  * cache that put remembered hashes ahead of fresh ones would change which
  * photo is the keeper depending on whether the library had been scanned
  * before.

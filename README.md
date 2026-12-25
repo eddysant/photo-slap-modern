@@ -36,12 +36,13 @@ Open a folder from the start screen, drag one onto the window, or run `photo-sla
 
 ## Find and clear duplicates
 
-**Find Duplicates** looks for copies across everything you have open, from byte-for-byte identical files to photos that only look the same — a resized copy, a re-save from a messaging app, a burst of near-identical shots.
+**Find Duplicates** looks for copies across everything you have open, from byte-for-byte identical files to photos that only look the same — a resized copy, a re-save from a messaging app, one that was cropped, straightened, turned or mirrored, a burst of near-identical shots.
 
 - **Identical copies** are cleared in one step: keep one of each, trash the rest. Choose which folder's copies win.
 - **Similar photos** come a page of groups at a time, with the best one in each group already kept — most pixels, then largest file. Click only where you disagree, then press Enter.
 - **Undo for seven seconds** after every page, and a re-scan never asks about something you have already answered.
-- **Built for big libraries.** Photos already checked are remembered, so scanning 50,000 photos again takes seconds.
+- **Stop whenever you like.** Close the window or quit, and **Continue Last Review** takes you back to the same page, with your picks, without scanning again.
+- **Built for big libraries.** Photos already checked are remembered, so scanning 50,000 photos again takes a minute or less.
 - Everything goes to the **Trash**, never deleted outright.
 
 ![Reviewing similar photos a page at a time](docs/screenshots/duplicates.jpg)

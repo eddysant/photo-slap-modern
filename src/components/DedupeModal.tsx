@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
 import { FiX, FiCheck, FiMaximize2 } from 'react-icons/fi';
-import { bmvbhash } from 'blockhash-core';
 import { getFileUrl, getDisplayUrl, formatBytes } from '../utils';
 import { pickBest, splitGroup, bytesOf, groupMaxima, gridKeyAction } from '../dedupeBest';
 import { planExactClear, confirmPlan, displayPath, duplicateFolders } from '../exactClear';
@@ -10,15 +9,22 @@ import {
     bulkKeyAction,
 } from '../bulkReview';
 import { scanEta } from '../scanEta';
-import { samplePoints, isFlatFrame, isBlankHash } from '../videoSample';
+import { samplePoints, isFlatFrame } from '../videoSample';
+import { fingerprintOf, SIDE, type Closeness } from '../photoMatch';
+import { CLOSENESS } from '../similarity';
+import { findSimilar } from '../findSimilar';
 import { createHold, type HeldAction } from '../heldAction';
 import { UNDO_WINDOW_MS } from '../hooks/usePendingDeletes';
-import type { GroupRequest, GroupResult } from '../workers/groupWorker';
 import { splitKnown, inScanOrder, withStamps, scanStatus, type PathHash } from '../hashReuse';
 import {
     type DedupeHistory, type FileStat,
     loadHistory, recordGroup, undecidedFrom,
 } from '../dedupeHistory';
+import {
+    type DedupeSession, type SessionStep,
+    SESSION_VERSION, saveRow, resumeSession, describeSession,
+} from '../dedupeSession';
+import { createDelayedWrite, type DelayedWrite } from '../delayedWrite';
 import type { PHashMessage, PHashRequest } from '../workers/phashWorker';
 
 const isVideoFile = (p: string) => /\.(mp4|mov|webm|mkv|ogg|gifv)$/i.test(p);
@@ -42,27 +48,27 @@ interface Dimensions { w: number; h: number }
 interface FileInfo { size: number; mtimeMs: number }
 
 // One knob instead of "Exact vs Similar": level 0 is byte-identical, the
-// rest are perceptual-hash Hamming-distance thresholds of increasing laxity.
+// rest compare what the photos look like, more and more loosely.
 const STRICTNESS_LEVELS = [
     {
         label: 'Exact',
         desc: 'Byte-for-byte identical files only. The safest level — a match is always a true duplicate.',
-        threshold: null as number | null,
+        closeness: null as Closeness | null,
     },
     {
         label: 'Strict',
-        desc: 'Visually identical photos — the same image resized, re-saved, or converted.',
-        threshold: 4,
+        desc: 'The same photo saved another way — resized, re-saved, converted or recoloured.',
+        closeness: CLOSENESS.strict,
     },
     {
         label: 'Normal',
-        desc: 'Near-identical photos — minor edits, small crops, or light color tweaks.',
-        threshold: 12,
+        desc: 'Also copies that were cropped, straightened, turned or mirrored.',
+        closeness: CLOSENESS.normal,
     },
     {
         label: 'Loose',
-        desc: 'Similar-looking photos — bursts and same-scene shots. Expect some false matches; review carefully.',
-        threshold: 20,
+        desc: 'Also similar shots — bursts, and the same scene a moment later. Expect some false matches; review carefully.',
+        closeness: CLOSENESS.loose,
     },
 ];
 
@@ -99,6 +105,77 @@ function splitPath(path: string) {
     return { name, folder: parts.join('/') };
 }
 
+/** A page of rows, or one group's picks, to be put back just as it was. */
+interface BulkPlace { page: number; rows: (BulkRow | undefined)[] }
+interface GridPlace { index: number; keep: Set<string> }
+
+/** How long a change to the review may go unsaved. */
+const SESSION_SAVE_MS = 1000;
+
+type Held = { step: 'bulk'; at: BulkPlace } | { step: 'review'; at: GridPlace };
+
+interface ReviewState {
+    step: string;
+    groups: DuplicateGroup[];
+    bulkPage: number;
+    bulkRows: BulkRow[];
+    bulkMeasured: boolean;
+    currentGroupIndex: number;
+    groupFiles: string[];
+    keep: Set<string>;
+    measured: boolean;
+    reviewedBefore: number;
+    scanRoots: string[];
+    strictness: number;
+    preferFolder: string | null;
+    freedBytes: number;
+    trashedCount: number;
+}
+
+/**
+ * The review as it stands, to be saved. `held` is a page or group whose picks
+ * are not on screen: one still waiting to be trashed, which a quit during its
+ * undo window would lose, or one about to be put back.
+ * Null once it has all been gone through; undefined while copies are being
+ * cleared, when there is nothing new to say.
+ */
+function sessionOf(now: ReviewState, held: Held | null, stats: Record<string, FileStat>): DedupeSession | null | undefined {
+    const step = held?.step ?? now.step;
+    if (step === 'clearing') return undefined;
+    if (step !== 'exactSummary' && step !== 'bulk' && step !== 'review') return null;
+
+    let from = 0;
+    let rows: (BulkRow | undefined)[] = [];
+    if (step === 'bulk') {
+        const page = held?.step === 'bulk' ? held.at.page : now.bulkPage;
+        from = page * BULK_PAGE_SIZE;
+        if (held?.step === 'bulk') rows = held.at.rows;
+        else if (now.bulkMeasured && now.bulkRows[0]?.files === now.groups[from]?.files) rows = now.bulkRows;
+    } else if (step === 'review') {
+        from = held?.step === 'review' ? held.at.index : now.currentGroupIndex;
+        const files = now.groups[from]?.files;
+        if (held?.step === 'review') rows = [{ files, keep: held.at.keep, mode: 'pick' }];
+        else if (now.measured && now.groupFiles === files) rows = [{ files, keep: now.keep, mode: 'pick' }];
+    }
+    const left = now.groups.slice(from);
+    if (left.length === 0) return null;
+    return {
+        version: SESSION_VERSION,
+        savedAt: Date.now(),
+        roots: now.scanRoots,
+        strictness: now.strictness,
+        step: step satisfies SessionStep,
+        type: left[0].type,
+        total: now.reviewedBefore + now.groups.length,
+        groups: left.map(g => g.files),
+        stats: Object.fromEntries(left.flatMap(g => g.files).filter(f => stats[f]).map(f => [f, stats[f]])),
+        rows: rows.flatMap(row => (row ? [saveRow(row)] : [])),
+        preferFolder: now.preferFolder,
+        freedBytes: now.freedBytes,
+        trashedCount: now.trashedCount,
+    };
+}
+
 export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: DedupeModalProps) {
     const [step, setStep] = useState<'intro' | 'scanning' | 'exactSummary' | 'clearing' | 'bulk' | 'review' | 'done'>('intro');
     /**
@@ -122,8 +199,19 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
      */
     const holdRef = useRef(createHold(UNDO_WINDOW_MS));
     const [pendingTrash, setPendingTrash] = useState<{ files: number; bytes: number; key: number } | null>(null);
-    const bulkRestoreRef = useRef<{ page: number; rows: BulkRow[]; best: (string | null)[] } | null>(null);
-    const gridRestoreRef = useRef<{ index: number; keep: Set<string> } | null>(null);
+    const bulkRestoreRef = useRef<BulkPlace | null>(null);
+    const gridRestoreRef = useRef<GridPlace | null>(null);
+    /**
+     * The review as it can be picked up again (dedupeSession.ts). `live` is
+     * whether there is one to save; `held` is the page or group whose trash
+     * is still waiting, which is where a review cut short now has got to;
+     * `reviewedBefore` counts the groups gone through before it was resumed.
+     */
+    const [session, setSession] = useState<DedupeSession | null>(null);
+    const [resumeNote, setResumeNote] = useState('');
+    const [reviewedBefore, setReviewedBefore] = useState(0);
+    const liveRef = useRef(false);
+    const heldRef = useRef<Held | null>(null);
     /**
      * Exact groups can be cleared in one step (exactClear.ts): every copy is
      * the same bytes, so the grid could only ever say "keep one". The folder
@@ -176,7 +264,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     const [fileInfos, setFileInfos] = useState<Record<string, FileInfo>>({});
     const [dimensions, setDimensions] = useState<Record<string, Dimensions>>({});
 
-    const workerRef = useRef<Worker | null>(null);
+    const workerRef = useRef<{ terminate(): void } | null>(null);
     /**
      * Which scan is running. Terminating the worker stops only the hashing it
      * does itself: closed while files were being listed, or while videos were
@@ -203,10 +291,43 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     // can be picked here directly (the modal is reachable from the start screen).
     const [scanRoots, setScanRoots] = useState<string[]>(rootPaths);
 
+    const reviewState = {
+        step, groups, bulkPage, bulkRows, bulkMeasured, currentGroupIndex, groupFiles, keep, measured,
+        reviewedBefore, scanRoots, strictness, preferFolder, freedBytes, trashedCount,
+    };
+    const reviewRef = useRef(reviewState);
+    const saverRef = useRef<DelayedWrite | null>(null);
+    useEffect(() => {
+        reviewRef.current = reviewState;
+        saverRef.current ??= createDelayedWrite(() => {
+            if (!liveRef.current) return;
+            // Picks about to be put back count too: they are not on the page
+            // until its photos have been measured.
+            const { step: at, bulkPage: page, currentGroupIndex: index } = reviewRef.current;
+            const [bulk, grid] = [bulkRestoreRef.current, gridRestoreRef.current];
+            const next = sessionOf(reviewRef.current, heldRef.current
+                ?? (at === 'bulk' && bulk?.page === page ? { step: 'bulk', at: bulk } : null)
+                ?? (at === 'review' && grid?.index === index ? { step: 'review', at: grid } : null), statsRef.current);
+            if (next === null) liveRef.current = false; // gone through
+            if (next !== undefined) void window.api.putDedupeSession(next);
+        }, SESSION_SAVE_MS);
+        if (liveRef.current) saverRef.current.request();
+    // `reviewState` is these, in a new object each time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [...Object.values(reviewState), pendingTrash]);
+
     // Reset when opened
     useEffect(() => {
         scanIdRef.current++; // opened, closed or pointed at other folders
+        saverRef.current?.flush();
         if (isOpen) {
+            liveRef.current = false;
+            bulkRestoreRef.current = null;
+            gridRestoreRef.current = null;
+            setSession(null);
+            setResumeNote('');
+            setReviewedBefore(0);
+            void window.api.getDedupeSession().then(setSession, () => { });
             setStep('intro');
             setGroups([]);
             setProgress(0);
@@ -292,7 +413,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             const restore = gridRestoreRef.current;
             gridRestoreRef.current = null;
             // An undo puts back the selection the group was applied with.
-            setKeep(restore && restore.index === currentIndexRef.current
+            setKeep(restore && restore.index === currentIndexRef.current && restore.keep.size > 0
                 ? restore.keep
                 : new Set(pick ? [pick] : []));
             setMeasured(true);
@@ -339,6 +460,8 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         }
 
         setGroups(open);
+        setReviewedBefore(0);
+        liveRef.current = true;
         setCurrentGroupIndex(0);
         // Exact groups stop at a summary first: clearing them all is the
         // common answer, and the one-by-one review is still a click away.
@@ -347,6 +470,58 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         // them are a burst or a resave where the pre-pick is the answer.
         setBulkPage(0);
         setStep(open[0].type === 'exact' ? 'exactSummary' : 'bulk');
+    };
+
+    /**
+     * Carry on with the saved review: the photos are checked against the disk
+     * and against anything answered since, and the page comes back with its
+     * picks. If the drive they are on is not connected, nothing is given up.
+     */
+    const resumeReview = async () => {
+        if (!session) return;
+        const scanId = ++scanIdRef.current;
+        const stale = () => scanId !== scanIdRef.current;
+        const states: Record<string, string> = await window.api.folderStates(session.roots).catch(() => ({}));
+        if (stale()) return;
+        const away = session.roots.find(root => states[root] !== 'present' && states[root] !== 'missing');
+        if (away) {
+            setResumeNote(`“${splitPath(away).name}” is on a drive that isn't connected. Connect it and try again.`);
+            return;
+        }
+        await window.api.openDedupeSession();
+        const now = await window.api.getFileInfo([...new Set(session.groups.flat())]).catch(() => null);
+        if (stale()) return;
+        if (!now) {
+            setResumeNote('The photos could not be read. Try again.');
+            return;
+        }
+        const { groups: open, rows } = resumeSession(session, now, historyRef.current);
+        setScanRoots(session.roots);
+        setStrictness(session.strictness);
+        setFreedBytes(session.freedBytes);
+        setTrashedCount(session.trashedCount);
+        if (open.length === 0) {
+            void window.api.putDedupeSession(null);
+            setStatusMsg('Nothing is left of that review: its photos have gone or changed since, or been decided.');
+            setStep('done');
+            return;
+        }
+        statsRef.current = now;
+        setFileInfos(now);
+        setGroups(open.map(files => ({ hash: '', files, type: session.type })));
+        setReviewedBefore(Math.max(0, session.total - open.length));
+        setPreferFolder(session.preferFolder);
+        setBulkPage(0);
+        setCurrentGroupIndex(0);
+        if (session.step === 'bulk') bulkRestoreRef.current = { page: 0, rows };
+        if (session.step === 'review' && rows[0]) gridRestoreRef.current = { index: 0, keep: new Set(rows[0].keep) };
+        liveRef.current = true;
+        setStep(session.step);
+    };
+
+    const forgetSession = () => {
+        setSession(null);
+        void window.api.putDedupeSession(null);
     };
 
     /**
@@ -369,15 +544,11 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             setDimensions(prev => ({ ...prev, ...found }));
             const restore = bulkRestoreRef.current;
             bulkRestoreRef.current = null;
-            if (restore && restore.page === bulkPage) {
-                // An undo: the page exactly as it was left, edits and all.
-                setBulkBest(restore.best);
-                setBulkRows(restore.rows);
-            } else {
-                const best = onPage.map(g => pickBest(g.files, statsRef.current, found));
-                setBulkBest(best);
-                setBulkRows(onPage.map((g, i) => initialRow(g.files, best[i])));
-            }
+            // An undo, or a review taken up again: the page as it was left, edits and all.
+            const left = restore && restore.page === bulkPage ? restore.rows : [];
+            const best = onPage.map(g => pickBest(g.files, statsRef.current, found));
+            setBulkBest(best);
+            setBulkRows(onPage.map((g, i) => left[i] ?? initialRow(g.files, best[i])));
             setBulkFocus(0);
             setBulkMeasured(true);
         });
@@ -440,6 +611,9 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         setFreedBytes(freed);
         setTrashedCount(count);
 
+        // Stopped part-way, the review is still there to come back to: what has
+        // already gone is left out when it is.
+        if (cancelClearRef.current) liveRef.current = false;
         const failed = failedDeletesRef.current.length;
         setStatusMsg(cancelClearRef.current
             ? `Stopped after ${done} of ${total} copies.`
@@ -460,7 +634,10 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     // Quitting is not an undo either, and the window can close the modal
     // without going through `close` (App owns isOpen).
     useEffect(() => {
-        const flush = () => { void holdRef.current.flush(); };
+        const flush = () => {
+            saverRef.current?.flush(); // first, while the held page is still where it is
+            void holdRef.current.flush();
+        };
         window.addEventListener('beforeunload', flush);
         return () => window.removeEventListener('beforeunload', flush);
     }, []);
@@ -468,7 +645,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         if (!isOpen) void holdRef.current.flush();
     }, [isOpen]);
 
-    // Perceptual hash of a sampled video frame: about a second in, and later
+    // Fingerprint of a sampled video frame: about a second in, and later
     // if that frame is flat (videoSample.ts). Runs on the main thread — video
     // decoding isn't worker-friendly. Null when there is nothing to compare.
     const hashVideoFrame = (src: string): Promise<string | null> => new Promise(resolve => {
@@ -499,13 +676,14 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         video.onseeked = () => {
             try {
                 const canvas = document.createElement('canvas');
-                canvas.width = 16;
-                canvas.height = 16;
+                canvas.width = SIDE;
+                canvas.height = SIDE;
                 const ctx = canvas.getContext('2d', { willReadFrequently: true });
                 if (!ctx) return finish(null);
-                ctx.drawImage(video, 0, 0, 16, 16);
-                const frame = ctx.getImageData(0, 0, 16, 16);
-                if (!isFlatFrame(frame.data)) return finish(bmvbhash(frame, 16));
+                ctx.imageSmoothingQuality = 'high';
+                ctx.drawImage(video, 0, 0, SIDE, SIDE);
+                const frame = ctx.getImageData(0, 0, SIDE, SIDE);
+                if (!isFlatFrame(frame.data)) return finish(fingerprintOf(frame.data, video.videoWidth / video.videoHeight));
                 if (++attempt < points.length) video.currentTime = points[attempt];
                 else finish(null); // flat everywhere it was looked at
             } catch {
@@ -528,14 +706,14 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         try {
             const level = STRICTNESS_LEVELS[strictness];
 
-            if (level.threshold === null) {
+            if (level.closeness === null) {
                 const result = await window.api.scanDedupeExact(scanRoots, includeVideos);
                 await enterReview(result.map(g => ({ ...g, type: 'exact' as const })), scanId);
                 return;
             }
 
-            // Similarity scan: images hashed in a worker; videos (optional)
-            // hashed by a sampled frame on the main thread.
+            // Similarity scan: images fingerprinted in a worker; videos
+            // (optional) by a sampled frame on the main thread.
             setStatusMsg('Finding files...');
             const images = await window.api.scanDedupeFiles(scanRoots, 'images');
             const videos = includeVideos ? await window.api.scanDedupeFiles(scanRoots, 'videos') : [];
@@ -548,9 +726,6 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             // and go back with every hash that is stored.
             const { known, stamps } = await window.api.getCachedHashes(all);
             if (stale()) return;
-            // A blank video hash was stored before flat frames were skipped:
-            // sample that video again rather than match it to every other.
-            for (const v of videos) if (known[v] !== undefined && isBlankHash(known[v])) delete known[v];
             const img = splitKnown(images, known);
             const vid = splitKnown(videos, known);
             const reused = img.cached.length + vid.cached.length;
@@ -610,20 +785,17 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             // In scan order whatever was cached: a group's first file is the
             // one the review offers to keep.
             setStatusMsg('Comparing...');
-            // In a worker: a large library is seconds of comparing, and the
+            setEtaLabel('');
+            setProgress(0);
+            // In workers: a large library is a while of comparing, and the
             // window must not freeze for it.
-            const threshold = level.threshold;
-            const grouper = new Worker(new URL('../workers/groupWorker.ts', import.meta.url), { type: 'module' });
-            workerRef.current = grouper;
-            const similar = await new Promise<string[][]>((resolve, reject) => {
-                grouper.onmessage = (e: MessageEvent<GroupResult>) => resolve(e.data.groups);
-                grouper.onerror = (e) => reject(new Error(e.message));
-                grouper.postMessage({
-                    hashes: inScanOrder(all, [...img.cached, ...vid.cached, ...fresh]),
-                    threshold,
-                } satisfies GroupRequest);
-            });
-            grouper.terminate();
+            const search = findSimilar(
+                inScanOrder(all, [...img.cached, ...vid.cached, ...fresh]),
+                level.closeness,
+                done => setProgress(Math.round(done * 100)),
+            );
+            workerRef.current = search;
+            const similar = await search.groups;
             workerRef.current = null;
             const newGroups: DuplicateGroup[] = similar.map(files => ({ hash: '', files, type: 'similar' as const }));
 
@@ -687,7 +859,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         // Nothing kept would trash the whole group, which is never what a
         // duplicate review means; the button is disabled, and so is this.
         if (kept.length === 0) return;
-        const snapshot = { index: currentGroupIndex, keep: new Set(keep) };
+        const snapshot: GridPlace = { index: currentGroupIndex, keep: new Set(keep) };
         // Moves on now; the trash waits out the undo window.
         nextGroup();
         await holdTrash({
@@ -717,14 +889,14 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                 setStep('review');
                 setCurrentGroupIndex(snapshot.index);
             },
-        }, trash.length, bytesOf(trash, statsRef.current));
+        }, trash.length, bytesOf(trash, statsRef.current), { step: 'review', at: snapshot });
     };
 
     /**
      * Hold a trash for the undo window. One with nothing to trash — a page of
      * keep-alls and skips — is committed at once: there is nothing to undo.
      */
-    const holdTrash = async (action: HeldAction, files: number, bytes: number) => {
+    const holdTrash = async (action: HeldAction, files: number, bytes: number, from: Held) => {
         setBusy(true);
         try {
             if (files === 0) {
@@ -732,9 +904,15 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                 await action.commit();
                 return;
             }
+            heldRef.current = from;
             await holdRef.current.hold({
-                commit: async () => { setPendingTrash(null); await action.commit(); },
-                undo: () => { setPendingTrash(null); action.undo(); },
+                commit: async () => {
+                    setPendingTrash(null);
+                    await action.commit();
+                    if (heldRef.current === from) heldRef.current = null;
+                    saverRef.current?.request();
+                },
+                undo: () => { heldRef.current = null; setPendingTrash(null); action.undo(); },
             });
             setPendingTrash({ files, bytes, key: Date.now() });
         } finally {
@@ -764,7 +942,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     const applyBulkPage = async () => {
         if (busy || !bulkMeasured) return;
         const decisions = bulkRows.map(rowDecision);
-        const snapshot = { page: bulkPage, rows: bulkRows, best: bulkBest };
+        const snapshot: BulkPlace = { page: bulkPage, rows: bulkRows };
         const totals = pageTotals(bulkRows, fileInfos);
 
         // Move on now; the trash waits out the undo window.
@@ -811,7 +989,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                 setStep('bulk');
                 setBulkPage(snapshot.page);
             },
-        }, totals.files, totals.bytes);
+        }, totals.files, totals.bytes, { step: 'bulk', at: snapshot });
     };
 
     /** Leave the page view for the one-group grid, starting at this page's first group. */
@@ -921,6 +1099,20 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                                 <button className="text-btn" onClick={chooseFolder}>Choose Folder…</button>
                             </div>
 
+                            {session && (
+                                <div className="dedupe-resume">
+                                    <button className="retro-button primary" onClick={() => void resumeReview()}>
+                                        CONTINUE LAST REVIEW
+                                    </button>
+                                    <span title={session.roots.join('\n')}>
+                                        {describeSession(session)} in {session.roots.map(r => splitPath(r).name).join(', ')},
+                                        from {new Date(session.savedAt).toLocaleDateString()}
+                                    </span>
+                                    <button className="text-btn" onClick={forgetSession}>Discard</button>
+                                    {resumeNote && <p role="alert">{resumeNote}</p>}
+                                </div>
+                            )}
+
                             <div className="strictness-block">
                                 <div className="strictness-title">
                                     MATCH STRICTNESS: <span className="strictness-value">{level.label.toUpperCase()}</span>
@@ -960,7 +1152,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                                 </small>
                             </div>
 
-                            <button className="retro-button primary" onClick={startScan} disabled={scanRoots.length === 0}>
+                            <button className={`retro-button ${session ? '' : 'primary'}`} onClick={startScan} disabled={scanRoots.length === 0}>
                                 START SCAN
                             </button>
 
@@ -1064,12 +1256,13 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                     {step === 'bulk' && (() => {
                         const totals = pageTotals(bulkRows, fileInfos);
                         const pages = pageCount(groups.length);
-                        const first = bulkPage * BULK_PAGE_SIZE + 1;
-                        const last = Math.min(groups.length, first + BULK_PAGE_SIZE - 1);
+                        const total = reviewedBefore + groups.length;
+                        const first = reviewedBefore + bulkPage * BULK_PAGE_SIZE + 1;
+                        const last = Math.min(total, first + BULK_PAGE_SIZE - 1);
                         return (
                         <div className="step-bulk">
                             <div className="progress-indicator">
-                                Groups {first}–{last} of {groups.length} · page {bulkPage + 1} / {pages}
+                                Groups {first}–{last} of {total} · page {bulkPage + 1} / {pages}
                                 {suppressed > 0 && ` (${suppressed} already decided)`}
                                 {freedBytes > 0 && <span className="dedupe-freed"> · {formatBytes(freedBytes)} freed</span>}
                             </div>
@@ -1159,7 +1352,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                         return (
                         <div className="step-review">
                             <div className="progress-indicator">
-                                Group {currentGroupIndex + 1} / {groups.length} — {groupFiles.length} files
+                                Group {reviewedBefore + currentGroupIndex + 1} / {reviewedBefore + groups.length} — {groupFiles.length} files
                                 {suppressed > 0 && ` (${suppressed} already decided)`}
                                 {freedBytes > 0 && <span className="dedupe-freed"> · {formatBytes(freedBytes)} freed</span>}
                             </div>

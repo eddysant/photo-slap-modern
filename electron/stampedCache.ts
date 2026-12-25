@@ -157,6 +157,8 @@ export interface StampedCacheFile<T> {
     scheduleFlush(): void;
     /** Write now if anything changed. Safe to call when nothing was loaded. */
     flush(): Promise<void>;
+    /** Whether there is something a quit would lose: a write waiting, or under way. */
+    readonly pending: boolean;
 }
 
 export function openStampedCacheFile<T>(
@@ -179,13 +181,20 @@ export function openStampedCacheFile<T>(
         return loaded;
     };
 
-    const flush = async () => {
-        if (timer) { clearTimeout(timer); timer = null; }
-        if (!loaded) return;
+    let writing = 0;
+    let lastWrite: Promise<void> = Promise.resolve();
+    const write = async () => {
         const current = await loaded;
-        if (!current.dirty) return;
+        if (!current?.dirty) return;
         const body = Buffer.from(serializeStamped(current.snapshot(), version));
         await writeCacheEntry(where(), body).catch(() => { /* a cache that cannot be saved is only slower next time */ });
+    };
+    // One after another, so that what is waited for includes a write already under way.
+    const flush = () => {
+        if (timer) { clearTimeout(timer); timer = null; }
+        writing++;
+        lastWrite = lastWrite.then(write).finally(() => { writing--; });
+        return lastWrite;
     };
 
     return {
@@ -195,5 +204,6 @@ export function openStampedCacheFile<T>(
             timer = setTimeout(() => { timer = null; void flush(); }, flushDelayMs);
         },
         flush,
+        get pending() { return timer !== null || writing > 0; },
     };
 }

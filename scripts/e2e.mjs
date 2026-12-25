@@ -107,7 +107,7 @@ async function makeFixture() {
       <defs><linearGradient id="g" ${grad}><stop offset="0" stop-color="#ff004c"/><stop offset="1" stop-color="#001122"/></linearGradient></defs>
       <rect width="800" height="600" fill="url(#g)"/>${shape}</svg>`;
 
-    // Structured images: solid colors would all blockhash identically.
+    // Structured images: a solid color has nothing in it to compare.
     const a = svg('x1="0" y1="0" x2="1" y2="1"', '<circle cx="250" cy="200" r="120" fill="#fff"/><rect x="450" y="350" width="250" height="180" fill="#000"/>');
     const b = svg('x1="1" y1="0" x2="0" y2="1"', '<polygon points="400,80 550,500 250,500" fill="#ff0"/>');
 
@@ -2445,9 +2445,7 @@ try {
     /*
      * Three groups of genuinely similar photos — an original, a half-size
      * copy and a low-quality resave of each — and two photos like nothing
-     * else. High-contrast shapes, because a perceptual hash of a flat colour
-     * is the same for every flat colour, and the "unrelated" photos would
-     * group with each other.
+     * else.
      */
     bulkFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-bulk-'));
     const bk = (...p) => path.join(bulkFixture, ...p);
@@ -2634,8 +2632,8 @@ try {
         for (let i = 0; i < 60 && document.querySelector('.step-bulk') && document.querySelector('.bulk-apply')?.disabled !== false; i++) await sleep(100);
         const header = document.querySelector('.progress-indicator')?.textContent ?? '';
         const rows = [...document.querySelectorAll('.bulk-row')].map(r => [...r.querySelectorAll('.bulk-tile')].map(t => t.getAttribute('title').split('/').pop()).sort());
-        document.querySelector('.dedupe-modal .close-btn')?.click();
-        await sleep(400);
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true })); // keep the lot, not applied yet
+        await sleep(100);
         return JSON.stringify({ header, rows });
     })()`).then(JSON.parse);
     // g2 was kept whole and g3's two keepers were kept on purpose: answered.
@@ -2643,6 +2641,64 @@ try {
     check('a re-scan asks only what is still open', rescan.rows.length === 1
         && JSON.stringify(rescan.rows[0]) === '["g1-orig.jpg","g1-q30.jpg"]' && /2 already decided/.test(rescan.header),
         JSON.stringify(rescan));
+
+    /*
+     * Quit on the spot, with that page open and a choice made on it: the
+     * review has to be there to carry on with, choice and all, without a scan.
+     */
+    console.log('a review picked up again, and copies that were cropped or turned');
+    cdp.close();
+    cdp = null;
+    await shutdownApp(child);
+    const scene = `<svg width="1200" height="900" xmlns="http://www.w3.org/2000/svg"><rect width="1200" height="900" fill="#345"/>
+        <circle cx="300" cy="250" r="170" fill="#fc6"/><rect x="560" y="120" width="420" height="190" fill="#b32"/><polygon points="120,820 420,480 640,800" fill="#dfe"/>
+        <rect x="760" y="430" width="120" height="380" fill="#121"/><circle cx="1010" cy="640" r="110" fill="#8cf"/><rect x="480" y="370" width="200" height="60" fill="#fff"/></svg>`;
+    const drawn = () => sharp(Buffer.from(scene));
+    await drawn().jpeg({ quality: 95 }).toFile(bk('s-orig.jpg'));
+    await drawn().extract({ left: 90, top: 40, width: 1050, height: 800 }).jpeg({ quality: 90 }).toFile(bk('s-crop.jpg'));
+    await drawn().rotate(90).jpeg({ quality: 90 }).toFile(bk('s-turned.jpg'));
+    await drawn().flop().resize(800).jpeg({ quality: 90 }).toFile(bk('s-mirror.jpg'));
+    child = launchApp(bulkFixture);
+    cdp = await attach();
+    const again = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const btnByText = txt => [...document.querySelectorAll('button')].find(b => b.textContent.toUpperCase().includes(txt.toUpperCase()));
+        const read = () => [...document.querySelectorAll('.bulk-row')].map(r => [...r.querySelectorAll('.bulk-tile')].map(t => t.getAttribute('title').split('/').pop()).sort());
+        const openFinder = async () => {
+            document.querySelector('button[title="Settings"]').click();
+            await sleep(500);
+            btnByText('FIND DUPLICATES').click();
+            await sleep(600);
+        };
+        const pageReady = async () => {
+            for (let i = 0; i < 240 && !document.querySelector('.step-bulk, .step-done'); i++) await sleep(250);
+            for (let i = 0; i < 60 && document.querySelector('.step-bulk') && document.querySelector('.bulk-apply')?.disabled !== false; i++) await sleep(100);
+        };
+        for (let i = 0; i < 60 && !document.querySelector('button[title="Settings"]'); i++) await sleep(250);
+        await openFinder();
+        const offered = document.querySelector('.dedupe-resume')?.textContent ?? '';
+        btnByText('CONTINUE LAST REVIEW')?.click();
+        if (offered) await pageReady();
+        const resumed = { rows: read(), mode: document.querySelector('.bulk-row')?.className ?? '', header: document.querySelector('.progress-indicator')?.textContent ?? '' };
+        document.querySelector('.dedupe-modal .close-btn').click();
+        await sleep(400);
+        await openFinder();
+        const slider = document.querySelector('.strictness-slider');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, '2'); // Normal
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+        await sleep(100);
+        btnByText('START SCAN').click();
+        await pageReady();
+        const normal = read();
+        document.querySelector('.dedupe-modal .close-btn').click();
+        await sleep(400);
+        return JSON.stringify({ offered, resumed, normal });
+    })()`).then(JSON.parse);
+    check('a review cut short by quitting is offered again, and comes back as it was left',
+        /1 group to go through/.test(again.offered) && JSON.stringify(again.resumed.rows) === '[["g1-orig.jpg","g1-q30.jpg"]]'
+            && /bulk-mode-keepAll/.test(again.resumed.mode) && /Groups 1–1 of 1/.test(again.resumed.header), JSON.stringify(again));
+    check('Normal finds the copies that were cropped, turned and mirrored',
+        again.normal.some(g => JSON.stringify(g) === '["s-crop.jpg","s-mirror.jpg","s-orig.jpg","s-turned.jpg"]'), JSON.stringify(again.normal));
 
     console.log('clearing exact duplicates in one step');
     cdp.close();
@@ -2910,7 +2966,7 @@ try {
     /*
      * A video is compared by one frame. Two different clips that both open
      * on black, and two different recordings with no picture, used to give
-     * that frame the same blank hash and come back as duplicates — one of
+     * that frame the same fingerprint and come back as duplicates — one of
      * each pre-picked for the Trash, at Strict. Only the real copy may group.
      */
     console.log('videos that only look alike at the start');
@@ -2948,8 +3004,7 @@ try {
             await sleep(300);
             const slider = document.querySelector('.strictness-slider');
             // Normal: the copy is a small, heavily compressed re-encode, which
-            // Strict does not call the same video — and the blank hashes the
-            // unrelated files used to share match at every level.
+            // Strict does not call the same video.
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, '2');
             slider.dispatchEvent(new Event('input', { bubbles: true }));
             const videos = document.querySelector('.dedupe-videos-option input')?.checked;

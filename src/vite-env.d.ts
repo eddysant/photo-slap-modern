@@ -178,6 +178,12 @@ interface Window {
         /** Hashes an earlier scan computed that are still good, plus each file's current stamp. */
         getCachedHashes: (paths: string[]) => Promise<{ known: Record<string, string>; stamps: Record<string, string> }>;
         putCachedHashes: (entries: { path: string; stamp: string; hash: string }[]) => Promise<number>;
+        /** The duplicate review as it was last left, or null. */
+        getDedupeSession: () => Promise<import('./dedupeSession').DedupeSession | null>;
+        /** Open the saved review's folders, so that its photos can be shown. */
+        openDedupeSession: () => Promise<void>;
+        /** Null forgets it. */
+        putDedupeSession: (session: import('./dedupeSession').DedupeSession | null) => Promise<void>;
         getFileInfo: (paths: string[]) => Promise<Record<string, { size: number; mtimeMs: number }>>;
         getFileDimensions: (paths: string[]) => Promise<Record<string, { w: number; h: number }>>;
         platform: string;

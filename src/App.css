@@ -810,6 +810,21 @@
   text-align: center;
 }
 
+.dedupe-resume {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  font-size: var(--text-md);
+  color: #aaa;
+}
+
+.dedupe-resume p {
+  margin: 0;
+  max-width: 460px;
+  color: #ffb84d;
+}
+
 .dedupe-done-note {
   font-size: var(--text-md);
   color: #888;

@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises'
+import { isFingerprint } from '../src/photoMatch'
 import { fileStamp, type StampedCache } from './stampedCache'
 
 /**
- * Perceptual hashes a duplicate scan has already computed.
+ * Fingerprints a duplicate scan has already made ("hashes", below: that is
+ * what they used to be).
  *
  * The duplicate history stops a re-scan from *asking* about pairs that have
  * been answered, but finding the pairs still meant hashing the whole library
@@ -21,15 +23,16 @@ import { fileStamp, type StampedCache } from './stampedCache'
  */
 
 /**
- * Bump when what is hashed changes — the 256px variant an image is read
- * from, the frame a video is sampled at, the 16-bit blockhash — so hashes
- * the current code would not have produced are not compared against ones it
- * did.
+ * Bump when what is kept changes — the 256px variant an image is read from,
+ * the frame a video is sampled at, the fingerprint (`src/photoMatch.ts`) — so
+ * ones the current code would not have made are not compared with ones it did.
  */
-export const HASH_CACHE_VERSION = 1;
-
-const HASH = /^[0-9a-f]{16,256}$/;
-export const isHash = (value: unknown): value is string => typeof value === 'string' && HASH.test(value);
+export const HASH_CACHE_VERSION = 2;
+/**
+ * A fingerprint is half a kilobyte, so 50,000 of them are a 30MB file, and a
+ * scan adds to it all the way through.
+ */
+export const HASH_CACHE_FLUSH_MS = 15_000;
 
 export interface KnownHashes {
     /** Hashes still good for the file as it is now. */
@@ -68,7 +71,7 @@ export function storeHashes(entries: unknown, cache: StampedCache<string>, isAll
     let stored = 0;
     for (const entry of entries as Partial<NewHash>[]) {
         if (!entry || typeof entry.path !== 'string' || typeof entry.stamp !== 'string') continue;
-        if (!isHash(entry.hash) || !isAllowed(entry.path)) continue;
+        if (!isFingerprint(entry.hash) || !isAllowed(entry.path)) continue;
         cache.set(entry.path, entry.stamp, entry.hash);
         stored++;
     }

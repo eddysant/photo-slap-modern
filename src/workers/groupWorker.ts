@@ -1,20 +1,27 @@
-import { groupSimilar } from '../similarity';
+import type { Closeness, Share } from '../photoMatch';
+import { pairsIn } from '../similarity';
 
-// The similarity grouping, off the main thread. Even bucketed it is about a
-// second for 50,000 photos at the loosest setting, and more when much of a
-// library hashes alike (dark or blank frames all land in the same buckets) —
-// long enough to freeze the window mid-scan if it ran in the page.
+// Finds which photos are the same picture, off the main thread: for a large
+// library it is a good few seconds of work, shared between several of these
+// (`findSimilar.ts`).
 
 export interface GroupRequest {
-    hashes: { path: string; hash: string }[];
-    threshold: number;
+    /** Fingerprints, in scan order. */
+    prints: string[];
+    closeness: Closeness;
+    share: Share;
 }
 
-export interface GroupResult {
-    groups: string[][];
-}
+export type GroupMessage =
+    /** 0 to 1. */
+    | { type: 'progress'; done: number }
+    /** Places in `prints`. */
+    | { type: 'pairs'; pairs: [number, number][] };
+
+const post = (message: GroupMessage) =>
+    (self as unknown as { postMessage(m: GroupMessage): void }).postMessage(message);
 
 self.onmessage = (e: MessageEvent<GroupRequest>) => {
-    const groups = groupSimilar(e.data.hashes, e.data.threshold);
-    (self as unknown as { postMessage(m: GroupResult): void }).postMessage({ groups });
+    const { prints, closeness, share } = e.data;
+    post({ type: 'pairs', pairs: pairsIn(prints, closeness, share, done => post({ type: 'progress', done })) });
 };

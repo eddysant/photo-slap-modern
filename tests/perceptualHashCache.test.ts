@@ -2,11 +2,11 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { lookupHashes, storeHashes, isHash } from '../electron/perceptualHashCache';
+import { lookupHashes, storeHashes } from '../electron/perceptualHashCache';
 import { createStampedCache } from '../electron/stampedCache';
 
-const HASH_A = 'a'.repeat(64);
-const HASH_B = 'b'.repeat(64);
+const HASH_A = `133:${'a'.repeat(512)}`;
+const HASH_B = `75:${'b'.repeat(512)}`;
 const anywhere = () => true;
 
 let dir: string;
@@ -18,16 +18,6 @@ const touch = async (name: string, body = 'x') => {
     await fs.writeFile(p, body);
     return p;
 };
-
-describe('what counts as a hash', () => {
-    it('is lowercase hex of a plausible length', () => {
-        expect(isHash(HASH_A)).toBe(true);
-        expect(isHash('0123456789abcdef')).toBe(true);
-        for (const bad of ['', 'abc', 'A'.repeat(64), 'g'.repeat(64), 'a'.repeat(300), 42, null, undefined, {}]) {
-            expect(isHash(bad)).toBe(false);
-        }
-    });
-});
 
 describe('asking which hashes are still good', () => {
     it('gives every file a stamp and only the remembered ones a hash', async () => {
@@ -98,8 +88,9 @@ describe('storing what a scan computed', () => {
             null,
             'nope',
             { path: '/no-stamp.jpg', hash: HASH_A },
-            { path: '/bad-hash.jpg', stamp: '1:1', hash: 'not hex' },
-            { path: '/short.jpg', stamp: '1:1', hash: 'abc' },
+            { path: '/bad-hash.jpg', stamp: '1:1', hash: 'nothing like one' },
+            { path: '/short.jpg', stamp: '1:1', hash: '133:abc' },
+            { path: '/before-fingerprints.jpg', stamp: '1:1', hash: 'a'.repeat(64) },
             { path: 7, stamp: '1:1', hash: HASH_A },
             { path: '/ok.jpg', stamp: '1:1', hash: HASH_A },
         ], cache, anywhere);
