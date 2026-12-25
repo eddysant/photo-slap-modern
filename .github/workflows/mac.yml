@@ -5,36 +5,65 @@
 # job that has waited 15 minutes for one is cancelled. Inside CI that marked
 # `main` as failing when nothing was wrong, and would hold back the Dependabot
 # merge, which waits for CI to succeed.
+#
+# It starts itself: `mac` runs first, on Linux, and starts this workflow again
+# with a kind of Mac to run `e2e` on. scripts/ci-mac.sh says why.
 name: Mac
+# ci-mac.sh finds the run it started by this title.
+run-name: ${{ inputs.runner && format('{0} for run {1}', inputs.runner, inputs.parent) || '' }}
 
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Filled in by the workflow itself. Leave all of these empty.
+      sha:
+        description: The commit to test
+      parent:
+        description: The run that asked
+      for:
+        description: The branch or pull request it asked for
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
-  group: mac-${{ github.ref }}
+  group: mac-${{ inputs.runner && format('tests-{0}', inputs.for) || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # Apple silicon first: it is all the cask installs on, and its Terminal works,
-  # which on the Intel machines hangs.
-  e2e:
-    runs-on: macos-latest
-    timeout-minutes: 60
-    # `verdict` decides whether the run failed: a job no Mac ever picked up is
-    # cancelled after 15 minutes, and that alone must not fail the run.
-    continue-on-error: true
-    outputs:
-      started: ${{ steps.started.outputs.started }}
-    steps: &steps
-      - name: Say that a Mac was found
-        id: started
-        run: echo "started=true" >> "$GITHUB_OUTPUT"
+  # Passes or fails as the tests did, and passes with a warning if there was no
+  # Mac to be had.
+  mac:
+    if: ${{ !inputs.runner }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      actions: write # to start and cancel the run with the tests
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HEAD_REF: ${{ github.head_ref || github.ref_name }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      # GitHub gives up after 15, and that would mark the run as failed.
+      APPLE_WAIT_MINUTES: 5
+      INTEL_WAIT_MINUTES: 13
+    steps:
       - uses: actions/checkout@v7
+      - run: scripts/ci-mac.sh
+      # A newer push cancels this run; the one with the tests goes with it.
+      - if: ${{ cancelled() }}
+        run: scripts/ci-mac.sh cancel
+
+  e2e:
+    if: ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -61,10 +90,8 @@ jobs:
           "$RUNNER_TEMP/bin/ffmpeg" -version | head -1
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: npx tsc && npx vite build
-      # `verdict` looks for these two steps by the start of their names.
-      - name: Test on a Mac (smoke)
-        run: npm run test:smoke
-      - name: Test on a Mac (e2e)
+      - run: npm run test:smoke
+      - name: npm run test:e2e
         if: ${{ !cancelled() }}
         # Once more if it fails. Hosted Macs vary threefold in speed and pause
         # at random, so a different timing-sensitive check trips each time. A
@@ -73,50 +100,3 @@ jobs:
           npm run test:e2e && exit 0
           echo "::warning::The e2e failed once and is being run again. See the first run's FAIL lines in the log."
           npm run test:e2e
-
-  # Only when no Apple silicon Mac was free: Intel ones nearly always are. A
-  # test that failed on Apple silicon has failed, and is not tried again here.
-  e2e-intel:
-    needs: e2e
-    if: ${{ !cancelled() && needs.e2e.outputs.started != 'true' }}
-    runs-on: macos-26-intel
-    timeout-minutes: 60
-    continue-on-error: true
-    steps: *steps
-
-  # Fails the run unless both test steps passed on the Mac that ran them, with
-  # one exception: a job that never got a Mac has no steps at all, and says
-  # nothing about the code. Skipped when a newer push cancels the run.
-  verdict:
-    if: ${{ !cancelled() }}
-    needs: [e2e, e2e-intel]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Tell a failed test from a missing runner
-        id: verdict
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # The job record can trail the job itself by a moment. The Intel job
-          # is there too, skipped and without steps, when it was not needed.
-          for _ in 1 2 3 4 5 6; do
-            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
-              --jq '[.jobs[] | select(.name == "e2e" or .name == "e2e-intel")]')
-            [ "$(jq 'length == 2 and all(.status == "completed")' <<<"$jobs")" = true ] && break
-            sleep 5
-          done
-          # The one that got a Mac, or else either.
-          job=$(jq 'max_by(.steps | length)' <<<"$jobs")
-          echo "job=$(jq -r .name <<<"$job")"
-          steps=$(jq '.steps | length' <<<"$job")
-          passed=$(jq '[.steps[] | select((.name | startswith("Test on a Mac")) and .conclusion == "success")] | length' <<<"$job")
-          status=$(jq -r .status <<<"$job")
-          echo "status=$status steps=$steps passed=$passed"
-          if [ "$passed" = 2 ]; then
-            echo "Both test steps passed."
-          elif [ "$status" = completed ] && [ "$steps" = 0 ]; then
-            echo "::warning::NOT TESTED: GitHub had no free Mac. Re-run all jobs to test this commit."
-          else
-            echo "::error::The Mac tests did not pass; see the $(jq -r .name <<<"$job") job."
-            exit 1
-          fi
