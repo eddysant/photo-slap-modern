@@ -854,8 +854,10 @@ the tap serves it. Steps, in order:
    cloud session cannot do and which left 1.23.0 waiting; a `v*` tag
    pushed by hand still works.
 4. **Watch it land.** Watch the Release run on `main`, then `gh release view
-   vX.Y.Z` and check the DMG is attached. A `build` job with no steps in it is
-   GitHub having had no Mac free: run the failed job again. If it failed for a
+   vX.Y.Z` and check the DMG is attached. Its `build` job waits for a Mac, for up
+   to about two and a half hours, and starts a second Release run that does the
+   work; cancelled ones beside it found no Mac. If it ends in `NOT RELEASED`
+   there never was one: run the failed job again. If it failed for a
    reason of its own nothing was tagged, so fix forward on `main` under the same
    version. Never move a tag that was published.
 5. **Update the tap.** [eddysant/homebrew-tap](https://github.com/eddysant/homebrew-tap)
