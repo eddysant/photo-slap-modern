@@ -2,22 +2,39 @@
 # Any other push stops after `version`, without taking a Mac. Pushing a `v*`
 # tag by hand still works. The tag made here starts no second run: GitHub does
 # not run workflows for what a workflow's own token pushed.
+#
+# The build needs a Mac, and GitHub does not always have one free. `build` waits
+# for one on Linux: it starts this workflow again to run `publish`, as often as
+# it takes. scripts/ci-mac.sh says why.
 name: Release
+# ci-mac.sh finds the run it started by this title.
+run-name: ${{ inputs.runner && format('{0} for run {1}', inputs.runner, inputs.parent) || '' }}
 
 on:
   push:
     branches: [main]
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Filled in by the workflow itself. Leave all of these empty.
+      sha:
+        description: The commit to release
+      parent:
+        description: The run that asked
+      for:
+        description: The branch or tag it asked for
 
 permissions:
   contents: read
 
 # One at a time, or two quick pushes would both find the version untagged.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.runner && format('publish-{0}', inputs.for) || github.ref }}
 
 jobs:
   version:
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -59,11 +76,34 @@ jobs:
   build:
     needs: version
     if: needs.version.outputs.release == 'true'
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      actions: write # to start and cancel the run that publishes
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HEAD_REF: ${{ github.ref_name }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      # GitHub gives up after 15, and that would mark the run as failed.
+      APPLE_WAIT_MINUTES: 13
+      TRIES: 12
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/ci-mac.sh release
+      - if: ${{ cancelled() }}
+        run: scripts/ci-mac.sh cancel release
+
+  publish:
+    if: ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    timeout-minutes: 60
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -85,7 +125,7 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.version.outputs.version }}
+          SHA: ${{ inputs.sha }}
           NOTES: |
             > [!IMPORTANT]
             > This build is unsigned, so macOS will claim the app is *"damaged and can't be opened."*
@@ -95,9 +135,10 @@ jobs:
             > ```
             > The flag returns on every upgrade, since each install stages a fresh copy.
         run: |
+          VERSION=$(jq -r .version package.json)
           DMG="release/$VERSION/photo-slap-Mac-$VERSION-Installer.dmg"
           gh release create "v$VERSION" "$DMG" "$DMG.blockmap" \
-            --target "$GITHUB_SHA" \
+            --target "$SHA" \
             --title "v$VERSION" \
             --notes "$NOTES" \
             --generate-notes

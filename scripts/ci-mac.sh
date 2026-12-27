@@ -1,24 +1,31 @@
 #!/usr/bin/env bash
-# Runs the Mac tests on whichever of GitHub's Macs is free, for mac.yml.
+# Runs a job on one of GitHub's Macs once one is free: the tests for mac.yml, and
+# the build that release.yml publishes.
 #
 # GitHub cancels a job that has waited 15 minutes for a Mac, and that marks the
 # whole run as failed whatever the run itself says: `continue-on-error` does not
-# cover it. So the tests go in a run of their own, started from here. One that
-# finds no Mac is cancelled from here before GitHub gets to it, and the next
-# kind of Mac is tried. This job then passes or fails as the tests did.
+# cover it. So the job goes in a run of its own, started from here. One that
+# finds no Mac is cancelled from here before GitHub gets to it, and another is
+# asked for. This job then passes or fails as that one did.
 #
-#   ci-mac.sh                run the tests
-#   ci-mac.sh cancel         cancel whatever this run started
+#   ci-mac.sh                    run the tests
+#   ci-mac.sh release            build and publish the release
+#   ci-mac.sh cancel [release]   cancel whatever this run started
 set -uo pipefail
 
 api="repos/$GITHUB_REPOSITORY/actions"
 parent="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 poll=${POLL_SECONDS:-15}
+case " $* " in
+  *" release "*) workflow=release.yml job=publish what="The release" ;;
+  *) workflow=mac.yml job=e2e what="The Mac tests" ;;
+esac
+tried= # the runs that found no Mac, as "id,id,"
 
 # The runs this one started, newest first: "id status". A run started through
-# the API can only be recognised by its title, which mac.yml puts together.
+# the API can only be recognised by its title, which the workflow puts together.
 started_runs() {
-  gh api "$api/workflows/mac.yml/runs?event=workflow_dispatch&per_page=50" \
+  gh api "$api/workflows/$workflow/runs?event=workflow_dispatch&per_page=50" \
     --jq ".workflow_runs[] | select(.display_title | endswith(\"for run $parent\")) | \"\(.id) \(.status)\""
 }
 
@@ -36,13 +43,13 @@ start() { # runner -> run id
   # The branch itself, so that a change to the workflow is tested by its own
   # pull request. An older branch does not know these inputs: main's does.
   for ref in "$HEAD_REF" "$DEFAULT_BRANCH"; do
-    gh api -X POST "$api/workflows/mac.yml/dispatches" --silent -f ref="$ref" \
+    gh api -X POST "$api/workflows/$workflow/dispatches" --silent -f ref="$ref" \
       -f "inputs[runner]=$runner" -f "inputs[sha]=$GITHUB_SHA" \
       -f "inputs[parent]=$parent" -f "inputs[for]=$GITHUB_REF" || continue
     for _ in $(seq 40); do
       sleep 3
-      id=$(gh api "$api/workflows/mac.yml/runs?event=workflow_dispatch&per_page=50" \
-        --jq "[.workflow_runs[] | select(.display_title == \"$runner for run $parent\")][0].id // empty")
+      id=$(gh api "$api/workflows/$workflow/runs?event=workflow_dispatch&per_page=50" \
+        --jq "[.workflow_runs[] | select(.display_title == \"$runner for run $parent\" and (.id | IN(${tried}0) | not))][0].id // empty")
       [ -n "$id" ] && { echo "$id"; return 0; }
     done
     return 1
@@ -50,24 +57,25 @@ start() { # runner -> run id
   return 1
 }
 
-# "status conclusion steps" of the job with the tests; nothing if GitHub did not
+# "status conclusion steps" of the job on the Mac; nothing if GitHub did not
 # answer, which is asked again rather than believed.
-job() {
+mac_job() {
   gh api "$api/runs/$1/jobs" \
-    --jq '.jobs[] | select(.name == "e2e") | "\(.status) \(.conclusion) \(.steps | length)"'
+    --jq ".jobs[] | select(.name == \"$job\") | \"\(.status) \(.conclusion) \(.steps | length)\""
 }
 
 try() { # runner, minutes to wait for one -> 0 passed, 1 failed, 2 no Mac
   local runner=$1 deadline=$((SECONDS + $2 * 60)) id url status conclusion steps
-  id=$(start "$runner") || { echo "::error::Could not start the tests on $runner."; return 1; }
+  id=$(start "$runner") || { echo "::error::$what could not be started on $runner."; return 1; }
   url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id"
+  tried+="$id,"
   echo "Asked for a $runner Mac: $url"
   while :; do
-    read -r status conclusion steps < <(job "$id") || status=
+    read -r status conclusion steps < <(mac_job "$id") || status=
     if [ "$status" = completed ]; then
-      [ "$conclusion" = success ] && { echo "The Mac tests passed on $runner."; return 0; }
+      [ "$conclusion" = success ] && { echo "$what: passed on $runner."; return 0; }
       [ "$conclusion" = cancelled ] && [ "$steps" = 0 ] && return 2
-      echo "::error::The Mac tests did not pass on $runner ($conclusion): $url"
+      echo "::error::$what: did not pass on $runner ($conclusion): $url"
       return 1
     elif [ "$status" = in_progress ]; then
       deadline=
@@ -81,6 +89,18 @@ try() { # runner, minutes to wait for one -> 0 passed, 1 failed, 2 no Mac
     sleep "$poll"
   done
 }
+
+# Asked for again and again: nothing else can build it, as the cask installs on
+# Apple silicon only. Still none after that is a failure, because the release
+# did not happen.
+if [ "$workflow" = release.yml ]; then
+  for _ in $(seq "$TRIES"); do
+    try macos-latest "$APPLE_WAIT_MINUTES"; result=$?
+    [ "$result" = 2 ] || exit "$result"
+  done
+  echo "::error::NOT RELEASED: GitHub had no free Mac. Re-run this job to try again."
+  exit 1
+fi
 
 # Apple silicon first: it is all the cask installs on, and its Terminal works,
 # which on the Intel machines hangs. A failure there is a failure, and is not
