@@ -4,6 +4,7 @@ import crypto from 'node:crypto'
 import sharp from 'sharp'
 import { createConcurrencyLimit } from './concurrencyLimit'
 import { writeCacheEntry } from './imageCache'
+import { isHeic } from '../src/formats'
 
 /**
  * Derived images: HEIC transcodes and display-sized downscales, cached on
@@ -63,8 +64,6 @@ export interface ImageDeriverOptions {
     /** Bytes written between LRU sweeps. */
     sweepIntervalBytes: number;
 }
-
-const isHeic = (p: string) => /\.(heic|heif)$/i.test(p);
 
 /** `Infinity` stands for the un-resized transcode, so it sorts as the largest. */
 const FULL = Infinity;

@@ -25,7 +25,7 @@ import { UNSUPPORTED_MEDIA_EXTENSIONS } from './libraryHealth';
 export type SpaceKind = 'photo' | 'video' | 'other';
 
 /** Video formats the slideshow does not play but which are still somebody's videos. */
-const OTHER_VIDEO_EXTENSIONS = new Set(['.3gp', '.avi', '.m2ts', '.m4v', '.mts', '.wmv', '.mpg', '.mpeg', '.flv']);
+const OTHER_VIDEO_EXTENSIONS = new Set(['.3gp', '.avi', '.m2ts', '.mts', '.wmv', '.mpg', '.mpeg', '.flv']);
 
 /**
  * Photo or video by extension, playable or not: a RAW file or an `.avi` is

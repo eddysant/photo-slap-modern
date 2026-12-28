@@ -19,10 +19,9 @@ describe('sanitizeUploadName', () => {
     it('refuses formats the slideshow cannot scan back', () => {
         // The rule, not the example: an accepted upload that a re-scan does
         // not recognise joins the running show and then disappears with
-        // nothing to explain it. (.mov was once the case in point; it is
-        // supported now, which is why the pair below are both still refused.)
+        // nothing to explain it.
         expect(sanitizeUploadName('clip.avi').ok).toBe(false);
-        expect(sanitizeUploadName('clip.m4v').ok).toBe(false);
+        expect(sanitizeUploadName('photo.jxl').ok).toBe(false);
     });
 
     it('accepts the phone video formats the slideshow now plays', () => {

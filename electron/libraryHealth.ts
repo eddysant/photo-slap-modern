@@ -10,6 +10,8 @@ import ExifReader from 'exifreader';
 import { loadLibraryMeta } from './libraryMeta';
 import { isWithin } from './pathAccess';
 import { moveFileInto, realIo } from './moveFile';
+import { inspectBmp } from './bmpStructure';
+import { isHeic } from '../src/formats';
 import { scanDirectory } from './fileScanner';
 import { type DeepVerifyCache, fileStamp } from './deepVerifyCache';
 import { availabilityOf } from './libraryAvailability';
@@ -126,13 +128,13 @@ const QUARANTINE_MANIFEST = '.manifest.json';
  * when they were shown to play, and a format can only ever be in one of them.
  */
 export const UNSUPPORTED_MEDIA_EXTENSIONS = new Set([
-    '.avif', '.jfif', '.jxl', '.svg', '.tif', '.tiff',
-    '.3gp', '.avi', '.m2ts', '.m4v', '.mts', '.wmv',
+    '.jxl', '.svg',
+    '.3gp', '.avi', '.m2ts', '.mts', '.wmv',
     '.cr2', '.cr3', '.dng', '.nef', '.orf', '.raf', '.raw', '.rw2',
 ]);
 
 /** Video containers that are ISO base media format, so the box tree can be read. */
-const ISO_BMFF_VIDEO = new Set(['.mp4', '.mov', '.gifv']);
+const ISO_BMFF_VIDEO = new Set(['.mp4', '.m4v', '.mov', '.gifv']);
 /** Matroska and WebM: a different container, read by `matroskaStructure.ts`. */
 const EBML_VIDEO = new Set(['.webm', '.mkv']);
 
@@ -177,7 +179,7 @@ function hasCaptureDate(buffer: Buffer): boolean {
 function validVideoHeader(ext: string, header: Buffer): boolean {
     // .mov is ISO base media format like .mp4 — iPhones and ffmpeg both write
     // an `ftyp` box with the brand `qt  `, so the same check covers it.
-    if (ext === '.mp4' || ext === '.gifv' || ext === '.mov') {
+    if (ISO_BMFF_VIDEO.has(ext)) {
         return header.length >= 12 && header.subarray(4, 12).includes(Buffer.from('ftyp'));
     }
     // Matroska and WebM share the EBML magic; .mkv is the general case of it.
@@ -187,6 +189,9 @@ function validVideoHeader(ext: string, header: Buffer): boolean {
     if (ext === '.ogg') return header.length >= 4 && header.subarray(0, 4).toString('ascii') === 'OggS';
     return false;
 }
+
+/** Every frame of what can move. Not the pages of a TIFF, which may differ in size and then fail to load as one. */
+const readAs = (filePath: string) => ({ animated: /\.(gif|webp)$/i.test(filePath) });
 
 /**
  * Forces a real decode of every byte of pixel data, which is the only thing
@@ -214,7 +219,7 @@ async function decodePixels(filePath: string, isHeif: boolean): Promise<boolean>
         if (isHeif) {
             await decodeHeicImage(await fs.readFile(filePath));
         } else {
-            await sharp(filePath, { animated: true }).resize({ width: 1 }).toBuffer();
+            await sharp(filePath, readAs(filePath)).resize({ width: 1 }).toBuffer();
         }
         return true;
     } catch {
@@ -264,9 +269,18 @@ async function inspectMediaFile(
         return issues;
     }
 
-    const isHeif = ext === '.heic' || ext === '.heif';
+    const isHeif = isHeic(file.path);
     let width = 0;
     let height = 0;
+
+    if (ext === '.bmp') {
+        const structure = await inspectBmp(file.path).catch(() => null);
+        if (structure?.kind !== 'intact') {
+            return [{ category: 'corrupt', path: file.path, detail: structure?.detail ?? 'The image could not be read.' }];
+        }
+        width = structure.width;
+        height = structure.height;
+    }
 
     if (isHeif) {
         // Reading the box tree beats decoding by ~60x a photo and still
@@ -291,7 +305,7 @@ async function inspectMediaFile(
                 width = decoded.width;
                 height = decoded.height;
             } else {
-                const metadata = await sharp(file.path, { animated: true }).metadata();
+                const metadata = await sharp(file.path, readAs(file.path)).metadata();
                 width = metadata.width ?? 0;
                 height = metadata.height ?? 0;
             }
@@ -306,7 +320,7 @@ async function inspectMediaFile(
     // did, has not actually been decoded yet. Only a deep scan pays for that
     // — and only once per file, so stopping a scan and restarting it does
     // not pay again (see deepVerifyCache.ts).
-    if (deep) {
+    if (deep && ext !== '.bmp') { // whose header has answered for all of it
         const stamp = fileStamp(stat.size, stat.mtimeMs);
         const remembered = verified?.get(file.path, stamp);
         const decoded = remembered ?? await decode(file.path, isHeif);

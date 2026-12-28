@@ -79,7 +79,6 @@ export function isAtLeast(version: string, wanted: string): boolean {
 export function unplayableFormat(config: string): string | null {
     const flags = config.split('\n').map(line => line.trim());
     if (flags.includes('--jpeg-xl')) return 'JPEG XL';
-    if (flags.some(flag => /^--output-format[\s=]+avif$/.test(flag))) return 'AVIF';
     return null;
 }
 

@@ -35,6 +35,8 @@ import { lookupDates, DATE_CACHE_VERSION } from './dateTaken'
 import { isFingerprint } from '../src/photoMatch'
 import { lookupHashes, storeHashes, HASH_CACHE_VERSION, HASH_CACHE_FLUSH_MS } from './perceptualHashCache'
 import { decodeHeicImage } from './lazyDeps'
+import { inspectBmp } from './bmpStructure'
+import { isHeic, isScalableImage, needsTranscode } from '../src/formats'
 import { inspectHeifStructure } from './heifStructure'
 import { fittedDim, parseBox, type PhotoShape } from './displayFit'
 import { createUpscaleStore } from './upscaled'
@@ -124,10 +126,11 @@ protocol.registerSchemesAsPrivileged([
 const MEDIA_CORS = { 'Access-Control-Allow-Origin': '*' };
 
 const MIME_TYPES: Record<string, string> = {
-  '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm',
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm',
   '.mkv': 'video/x-matroska', '.ogg': 'video/ogg', '.gifv': 'video/mp4',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
   '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp',
+  '.jfif': 'image/jpeg', '.avif': 'image/avif',
 };
 const mimeFor = (p: string) => MIME_TYPES[path.extname(p).toLowerCase()] ?? 'application/octet-stream';
 
@@ -144,10 +147,6 @@ const mimeFor = (p: string) => MIME_TYPES[path.extname(p).toLowerCase()] ?? 'app
 // milliseconds on a decode.
 sharp.cache(false);
 sharp.concurrency(1);
-
-const isHeic = (p: string) => /\.(heic|heif)$/i.test(p);
-// Formats safe to downscale server-side (GIFs would lose animation)
-const isScalableImage = (p: string) => /\.(jpe?g|png|webp|bmp|heic|heif)$/i.test(p);
 
 // Decoding originals is expensive (a 48MP JPEG is ~0.3s, HEIC more).
 // Scrolling a fresh grid can request hundreds of thumbnails at once, so
@@ -285,8 +284,8 @@ async function handleMediaRequest(request: Request): Promise<Response> {
     });
   }
 
-  // Derived variants: HEIC always needs transcoding (Chromium can't decode
-  // it); any scalable image can request a display-sized version via ?w=.
+  // Derived variants: HEIC and TIFF always need transcoding (Chromium can't
+  // decode them); any scalable image can request a display-sized version via ?w=.
   const requestedDim = Number(url.searchParams.get('w')) || null;
   let maxDim = requestedDim && isScalableImage(filePath) ? requestedDim : null;
 
@@ -308,7 +307,7 @@ async function handleMediaRequest(request: Request): Promise<Response> {
     if (shape && !shape.rotated && shape.longest <= maxDim) maxDim = null;
   }
 
-  if (maxDim || isHeic(filePath)) {
+  if (maxDim || needsTranscode(filePath)) {
     try {
       const { buffer, type } = await deriveImage(filePath, maxDim);
       // A view, not `new Uint8Array(buffer)`, which copies every byte.
@@ -1384,17 +1383,21 @@ ipcMain.handle('files:getInfo', async (_event, paths: string[]) => {
 // nothing about the original. A HEIC goes through the box reader, since the
 // prebuilt sharp cannot open one; a file neither can read is left out, and the
 // pick then falls through to file size.
-const DIMENSIONED_IMAGE = /\.(jpe?g|png|gif|webp|avif|tiff?)$/i;
 ipcMain.handle('files:getDimensions', async (_event, paths: string[]) => {
   const result: Record<string, { w: number; h: number }> = {};
   await Promise.all(filterAllowedPaths(paths).map(async (p) => {
     try {
-      if (/\.(heic|heif)$/i.test(p)) {
+      if (isHeic(p)) {
         const structure = await inspectHeifStructure(p, (await fs.stat(p)).size);
         if (structure.kind === 'intact') result[p] = { w: structure.width, h: structure.height };
         return;
       }
-      if (!DIMENSIONED_IMAGE.test(p)) return;
+      if (/\.bmp$/i.test(p)) {
+        const structure = await inspectBmp(p);
+        if (structure.kind === 'intact') result[p] = { w: structure.width, h: structure.height };
+        return;
+      }
+      if (!isScalableImage(p) && !/\.gif$/i.test(p)) return;
       const { width, height, orientation } = await sharp(p).metadata();
       if (!width || !height) return;
       // Orientations 5-8 turn the photo on its side: shown as it will look.
