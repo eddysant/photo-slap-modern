@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { getFileUrl } from '../utils';
 import type { Subject } from '../subject';
 import type { SubjectMessage, SubjectRequest } from '../workers/subjectWorker';
 
@@ -19,7 +20,8 @@ const startWorker = () => new Worker(new URL('../workers/subjectWorker.ts', impo
 export function useSubjects(files: MediaFile[], currentIndex: number, enabled: boolean, shown: ReadonlySet<string>): Subject | undefined {
     const [subjects, setSubjects] = useState(NONE);
     const workerRef = useRef<Worker | null>(null);
-    const askedRef = useRef(new Set<string>());
+    /** What has been asked about, by path, and as it was then: an edited photo is asked about again. */
+    const askedRef = useRef(new Map<string, string>());
 
     const shownRef = useRef(shown);
     useEffect(() => { shownRef.current = shown; }, [shown]);
@@ -46,7 +48,7 @@ export function useSubjects(files: MediaFile[], currentIndex: number, enabled: b
         // so nothing may go on waiting for it.
         worker.onerror = e => {
             console.error('The subject finder could not start:', e.message);
-            for (const path of asked) answer(path, 'none');
+            for (const path of asked.keys()) answer(path, 'none');
         };
         return () => {
             worker.terminate();
@@ -60,8 +62,9 @@ export function useSubjects(files: MediaFile[], currentIndex: number, enabled: b
         if (!enabled) return;
         for (let i = 0; i <= LOOK_AHEAD && i < files.length; i++) {
             const file = files[(currentIndex + i) % files.length];
-            if (file.type !== 'image' || askedRef.current.has(file.path)) continue;
-            askedRef.current.add(file.path);
+            const photo = getFileUrl(file.path);
+            if (file.type !== 'image' || askedRef.current.get(file.path) === photo) continue;
+            askedRef.current.set(file.path, photo);
             workerRef.current?.postMessage({ path: file.path } satisfies SubjectRequest);
         }
     }, [files, currentIndex, enabled]);

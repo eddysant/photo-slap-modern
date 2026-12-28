@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getUpscaledUrl, type SlideBox } from '../utils';
+import { getDisplayUrl, getFileUrl, getUpscaledUrl, type SlideBox } from '../utils';
 import type { UpscaleJob, UpscaleMessage } from '../workers/upscaleWorker';
 
 /** This slide and the next two, so a copy is there before the slide is. */
@@ -30,8 +30,11 @@ export function useUpscaled(files: MediaFile[], currentIndex: number, enabled: b
     const isOn = enabled && isAvailable;
 
     const workerRef = useRef<Worker | null>(null);
-    /** What main has been asked about, at this size and by this worker, and what is left to make. */
-    const askedRef = useRef(new Set<string>());
+    /**
+     * What main has been asked about, at this size and by this worker, as it
+     * was then (an edited photo is another question), and what is left to make.
+     */
+    const askedRef = useRef(new Map<string, string>());
     const toMakeRef = useRef(new Map<string, UpscaleJob>());
     /** The slides around the current one, nearest first. */
     const nearRef = useRef<string[]>([]);
@@ -72,12 +75,13 @@ export function useUpscaled(files: MediaFile[], currentIndex: number, enabled: b
                 return;
             }
             const { job, jpeg } = message;
+            if (job.photo !== getFileUrl(job.path)) return; // edited since
             if (toMake.get(job.path)?.dim === job.dim) toMake.delete(job.path);
             if (!jpeg) return;
             failuresRef.current = 0;
             const saved = await window.api.saveUpscaled(job.path, job.key, job.dim, new Uint8Array(jpeg)).catch(() => false);
             // Kept only if it is still one of the slides around: `asked` says so.
-            if (saved && workerRef.current === worker && asked.has(job.path)) ready(job.path, job.dim);
+            if (saved && workerRef.current === worker && asked.get(job.path) === job.photo) ready(job.path, job.dim);
         };
         worker.onerror = e => {
             console.error('The upscaler could not start:', e.message);
@@ -114,18 +118,25 @@ export function useUpscaled(files: MediaFile[], currentIndex: number, enabled: b
 
         // The slide just left is kept, so that going back finds it as it was.
         const keep = new Set([at(-1).path, ...near]);
-        for (const path of askedRef.current) if (!keep.has(path)) askedRef.current.delete(path);
+        for (const [path, photo] of askedRef.current) {
+            if (!keep.has(path) || photo !== getFileUrl(path)) {
+                askedRef.current.delete(path);
+                toMakeRef.current.delete(path);
+            }
+        }
+        const isWanted = (path: string, url: string) => keep.has(path) && url.startsWith(`${getDisplayUrl(path)}&`);
         for (const path of toMakeRef.current.keys()) if (!keep.has(path)) toMakeRef.current.delete(path);
-        setUrls(prev => ([...prev.keys()].every(p => keep.has(p)) ? prev : new Map([...prev].filter(([p]) => keep.has(p)))));
+        setUrls(prev => ([...prev].every(([p, url]) => isWanted(p, url)) ? prev : new Map([...prev].filter(([p, url]) => isWanted(p, url)))));
 
         const unasked = near.filter(p => !askedRef.current.has(p));
-        for (const path of unasked) askedRef.current.add(path);
+        for (const path of unasked) askedRef.current.set(path, getFileUrl(path));
         void Promise.all(unasked.map(async path => {
+            const photo = getFileUrl(path);
             const plan = await window.api.planUpscale(path, box).catch(() => null);
-            if (workerRef.current !== worker || boxRef.current !== box || !askedRef.current.has(path)) return;
+            if (workerRef.current !== worker || boxRef.current !== box || askedRef.current.get(path) !== photo) return;
             if (!plan) askedRef.current.delete(path); // its drive may be away; ask next time
             else if (plan.state === 'ready') ready(path, plan.dim);
-            else if (plan.state === 'make') toMakeRef.current.set(path, { path, key: plan.key, dim: plan.dim });
+            else if (plan.state === 'make') toMakeRef.current.set(path, { path, photo, key: plan.key, dim: plan.dim });
         })).then(() => {
             // The show may have moved on since: what is wanted is around where it is now.
             if (workerRef.current !== worker) return;

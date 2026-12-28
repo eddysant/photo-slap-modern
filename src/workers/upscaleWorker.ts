@@ -7,8 +7,11 @@ import { getDisplayUrl } from '../utils';
 // Enlarges small photos on the GPU, a tile at a time. On the processor it
 // would be half a minute a photo, so without a GPU it says so and stops.
 
-/** `dim` is the longest side wanted; `key` is main's, and is handed back. */
-export interface UpscaleJob { path: string; key: string; dim: number }
+/**
+ * `dim` is the longest side wanted; `key` is main's, and is handed back.
+ * `photo` is the page's, and names the photo as it was when it was asked for.
+ */
+export interface UpscaleJob { path: string; photo: string; key: string; dim: number }
 export type UpscaleMessage =
     | { type: 'no-gpu' }
     /** The GPU stopped answering: this worker is no more use. */

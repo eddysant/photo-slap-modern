@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { mediaVersion } from '../mediaVersions';
 
 /** The CSS classes in `App.css` that pan or zoom a still photo. */
 export const KEN_BURNS_ANIMATIONS = [
@@ -49,6 +50,8 @@ export function useSlideDecorations({
 
     const path = currentFile?.path ?? null;
     const isImage = currentFile?.type === 'image';
+    // An edit can change what a photo says about itself, but not its pan.
+    const version = path === null ? '' : mediaVersion(path);
 
     // Captured once rather than listed as a dependency: an inline arrow from
     // a caller would otherwise re-roll the pan on every render.
@@ -62,7 +65,7 @@ export function useSlideDecorations({
             .then(data => { if (live) setExifData(data); })
             .catch(e => console.error('Could not read EXIF:', e));
         return () => { live = false; };
-    }, [path, isImage, isExifEnabled]);
+    }, [path, version, isImage, isExifEnabled]);
 
     useEffect(() => {
         // A video has nothing to pan, and the class has to be cleared rather

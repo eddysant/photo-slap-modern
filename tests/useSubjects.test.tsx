@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSubjects } from '../src/hooks/useSubjects';
+import { setMediaVersion } from '../src/mediaVersions';
 
 class FakeWorker {
     static all: FakeWorker[] = [];
@@ -41,6 +42,16 @@ describe('looking for subjects', () => {
         rerender({ index: 2 });
         rerender({ index: 1 });
         expect(FakeWorker.all[0].asked).toEqual(['/a.jpg', '/b.jpg', '/c.jpg', '/d.jpg']);
+    });
+
+    it('asks again about a photo that was edited', () => {
+        const list = ['e1', 'e2', 'e3'].map(name => ({ path: `/${name}.jpg`, name, type: 'image' }) as MediaFile);
+        const shown = new Set<string>();
+        const { rerender } = renderHook(({ files: f }) => useSubjects(f, 0, true, shown), { initialProps: { files: list } });
+        expect(FakeWorker.all[0].asked).toEqual(['/e1.jpg', '/e2.jpg', '/e3.jpg']);
+        setMediaVersion('/e2.jpg', '2:2');
+        rerender({ files: [...list] });
+        expect(FakeWorker.all[0].asked.slice(3)).toEqual(['/e2.jpg']);
     });
 
     it('answers for the slide on show', () => {

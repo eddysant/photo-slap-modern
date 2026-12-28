@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FiAlertTriangle, FiFilm, FiHeart, FiSearch, FiCheckSquare, FiTrash2, FiX } from 'react-icons/fi';
-import { getDisplayUrl, thumbDisplayDim } from '../utils';
+import { getDisplayUrl, getFileUrl, thumbDisplayDim } from '../utils';
 import { filterGridFiles, type GridCullingFilter, type GridHealthFilter, type GridRatingFilter } from '../gridFilters';
 import { moveSelection, GRID_SIZES, type GridSize } from '../gridNav';
 import { usePersistedState } from '../hooks/usePersistedState';
@@ -388,13 +388,13 @@ export function GridView({
                             else onSelect(index);
                         }}
                     >
-                        {file.type === 'image' && !failedThumbs.has(file.path) ? (
+                        {file.type === 'image' && !failedThumbs.has(getFileUrl(file.path)) ? (
                             <img
                                 src={getDisplayUrl(file.path, thumbDim)}
                                 loading="lazy"
                                 decoding="async"
                                 alt={file.name}
-                                onError={() => noteThumbFailed(file.path)}
+                                onError={() => noteThumbFailed(getFileUrl(file.path))}
                             />
                         ) : (
                             <div className="grid-video-tile">

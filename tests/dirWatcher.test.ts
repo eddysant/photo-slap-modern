@@ -6,6 +6,8 @@ import {
     DirectoryWatcher, MAX_WAIT_MS, RecentAdmissions, diffScan, findGrownFiles, isIgnoredWatchPath,
     scanForChanges, settleFiles, type WatchChange,
 } from '../electron/dirWatcher';
+import { ServedMedia } from '../electron/servedMedia';
+import { fileStamp } from '../electron/stampedCache';
 
 const file = (p: string) => ({ name: path.basename(p), path: p, type: 'image' as const });
 
@@ -363,6 +365,74 @@ describe('DirectoryWatcher', () => {
         // Once it is the whole file, it goes quiet again.
         await watcher.rescan(dir);
         expect(changes).toHaveLength(2);
+    });
+
+    describe('a file on show that is edited', () => {
+        let served: ServedMedia;
+        let photo: string;
+        const stamp = async () => { const s = await fs.stat(photo); return fileStamp(s.size, s.mtimeMs); };
+
+        beforeEach(async () => {
+            photo = path.join(dir, 'existing.jpg');
+            served = new ServedMedia();
+            watcher.close();
+            watcher = new DirectoryWatcher(change => changes.push(change), served);
+            await watcher.watch([dir]);
+        });
+
+        it('is reported once, with what it is now', async () => {
+            served.note(photo, await stamp());
+            await watcher.rescan(dir);
+            expect(changes).toEqual([]);
+
+            await fs.writeFile(photo, 'another photo');
+            await watcher.rescan(dir);
+            expect(changes).toEqual([{ added: [], removed: [], edited: [{ path: photo, stamp: await stamp() }] }]);
+
+            await watcher.rescan(dir);
+            expect(changes).toHaveLength(1);
+        });
+
+        it('is not reported when it was never shown', async () => {
+            await fs.writeFile(photo, 'another photo');
+            await watcher.rescan(dir);
+            expect(changes).toEqual([]);
+        });
+
+        it('is reported only once it has been written to the end', async () => {
+            served.note(photo, await stamp());
+            await fs.writeFile(photo, 'half');
+            const pass = watcher.rescan(dir);
+            await new Promise(r => setTimeout(r, 350));
+            await fs.writeFile(photo, 'half and the rest');
+            await pass;
+            expect(changes).toEqual([]);
+
+            await watcher.rescan(dir);
+            expect(changes.map(c => c.edited)).toEqual([[{ path: photo, stamp: await stamp() }]]);
+        });
+
+        it('is reported when it was edited while its folder was closed', async () => {
+            served.note(photo, await stamp());
+            await watcher.watch([]);
+            await fs.writeFile(photo, 'another photo');
+            await watcher.watch([dir]);
+            await vi.waitFor(() => expect(changes).toHaveLength(1), { timeout: 4000, interval: 50 });
+            expect(changes[0].edited).toEqual([{ path: photo, stamp: await stamp() }]);
+        });
+
+        /** Saving through a temporary file and a rename is what most editors do. */
+        it('is noticed by itself, long after others were shown', async () => {
+            served = new ServedMedia(1000, 0); // only what an event names
+            watcher.close();
+            watcher = new DirectoryWatcher(change => changes.push(change), served);
+            await watcher.watch([dir]);
+            served.note(photo, await stamp());
+            await fs.writeFile(path.join(dir, '.tmp-edit'), 'another photo');
+            await fs.rename(path.join(dir, '.tmp-edit'), photo);
+            await vi.waitFor(() => expect(changes).toHaveLength(1), { timeout: 8000, interval: 100 });
+            expect(changes[0].edited.map(f => f.path)).toEqual([photo]);
+        }, 10_000);
     });
 
     it('says nothing for a root it is no longer watching', async () => {

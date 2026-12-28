@@ -10,6 +10,7 @@ import sharp from 'sharp'
 import { scanDirectory } from './fileScanner'
 import { EXIF_HEAD_BYTES, shouldReadWholeFile } from './exifRead'
 import { DirectoryWatcher } from './dirWatcher'
+import { ServedMedia } from './servedMedia'
 import { createCoalescedStore } from './settingsStore'
 import { findExactDuplicates, scanFiles } from './dedupe'
 import { scanSpace } from './spaceReport'
@@ -29,7 +30,7 @@ import { sanitizeUploadName, receiveUpload } from './guestUpload'
 import { createImageDeriver } from './imageDeriver'
 import { writeCacheEntry } from './imageCache'
 import { createExitWork, createSerialQueue } from './exitWork'
-import { openStampedCacheFile, LIBRARY_SIZED_MAX_ENTRIES } from './stampedCache'
+import { fileStamp, openStampedCacheFile, LIBRARY_SIZED_MAX_ENTRIES } from './stampedCache'
 import { lookupDates, DATE_CACHE_VERSION } from './dateTaken'
 import { isFingerprint } from '../src/photoMatch'
 import { lookupHashes, storeHashes, HASH_CACHE_VERSION, HASH_CACHE_FLUSH_MS } from './perceptualHashCache'
@@ -257,6 +258,9 @@ const upscaled = createUpscaleStore({
   writeEntry: imageDeriver.writeEntry,
 });
 
+/** What the window was last given of each file, so the watcher can tell it of an edit. */
+const servedMedia = new ServedMedia();
+
 async function handleMediaRequest(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const filePath = mediaUrlToPath(url);
@@ -264,6 +268,12 @@ async function handleMediaRequest(request: Request): Promise<Response> {
   if (!isAllowedPath(filePath)) {
     return new Response('Forbidden', { status: 403, headers: MEDIA_CORS });
   }
+
+  // Before the file is read: an edit landing in between is then noticed once
+  // too often, rather than never.
+  await fs.stat(filePath)
+    .then(stat => servedMedia.note(filePath, fileStamp(stat.size, stat.mtimeMs)))
+    .catch(() => { /* answered below, as a missing file */ });
 
   // A small photo's enlarged copy. One that is gone (evicted, or the photo
   // edited) falls through to the photo itself rather than failing the slide.
@@ -303,9 +313,10 @@ async function handleMediaRequest(request: Request): Promise<Response> {
       const { buffer, type } = await deriveImage(filePath, maxDim);
       // A view, not `new Uint8Array(buffer)`, which copies every byte.
       return new Response(new Uint8Array(buffer.buffer as ArrayBuffer, buffer.byteOffset, buffer.byteLength), {
-        // The URL is only path + ?w=, so a time-based cache would keep
-        // serving a stale render after the file is edited in place. The disk
-        // cache already keys on mtime+size, so re-deriving a hit is cheap.
+        // Chromium keeps no HTTP cache for a custom scheme, and never sends a
+        // conditional request on one, so an ETag would go unused. What it does
+        // keep is the picture in memory, which it repaints without asking: an
+        // edited photo is shown because its URL changes (mediaVersions.ts).
         headers: { 'Content-Type': type, 'Cache-Control': 'no-cache', ...MEDIA_CORS },
       });
     } catch (e) {
@@ -429,7 +440,7 @@ const exitWork = createExitWork();
 // app runs. The renderer registers the roots over `dir:watch`.
 const mediaWatcher = new DirectoryWatcher(change => {
   win?.webContents.send('app:filesChanged', change);
-});
+}, servedMedia);
 
 // --------- Update check ---------
 // Unsigned macOS builds can't self-install updates (Squirrel requires a

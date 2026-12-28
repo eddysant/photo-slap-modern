@@ -17,10 +17,12 @@ interface ExifData {
     date: string;
 }
 
-/** Files that appeared in, or vanished from, the watched folders. */
+/** Files that appeared in, vanished from, or were edited in the watched folders. */
 interface WatchChange {
     added: MediaFile[];
     removed: string[];
+    /** Shown already, and different now; `stamp` is its `size:mtime`. */
+    edited: { path: string; stamp: string }[];
 }
 
 interface ScanResult {

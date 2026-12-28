@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { scanDirectory, type MediaFile } from './fileScanner';
 import { isWithin } from './pathAccess';
+import { ServedMedia, type EditedFile } from './servedMedia';
 
 /**
  * Watches the folders currently on show, so media that appears (or vanishes)
@@ -42,9 +43,13 @@ const RECENT_ADMISSIONS = 64;
 export interface WatchChange {
     added: MediaFile[];
     removed: string[];
+    /** On show, and not what the window was last given (servedMedia.ts). */
+    edited: EditedFile[];
 }
 
-export function diffScan(known: Set<string>, scanned: MediaFile[]): WatchChange {
+type ScanDiff = Omit<WatchChange, 'edited'>;
+
+export function diffScan(known: Set<string>, scanned: MediaFile[]): ScanDiff {
     const present = new Set(scanned.map(file => file.path));
     return {
         added: scanned.filter(file => !known.has(file.path)),
@@ -189,7 +194,7 @@ export async function scanForChanges(
     root: string,
     known: Set<string>,
     options: ScanForChangesOptions = {},
-): Promise<WatchChange & { writing: number; sizes: Map<string, number> }> {
+): Promise<ScanDiff & { writing: number; sizes: Map<string, number> }> {
     const settle = options.settle ?? settleFiles;
     const { files, errors } = await scanDirectory(root);
     // A root we could not read through is no evidence that anything is gone.
@@ -226,10 +231,16 @@ export class DirectoryWatcher {
     private scanning = new Set<string>();
     /** Roots that changed again mid-scan, or that still hold a growing file. */
     private dirty = new Set<string>();
+    /** Per root, files the window was given that an event has named since the last pass. */
+    private touched = new Map<string, Set<string>>();
     /** `watch()` calls are serialized; two overlapping ones would double-watch. */
     private queue: Promise<void> = Promise.resolve();
 
-    constructor(private readonly onChange: (change: WatchChange) => void) {}
+    constructor(
+        private readonly onChange: (change: WatchChange) => void,
+        /** What the window has been given, so that an edit to it can be told. */
+        private readonly served: ServedMedia = new ServedMedia(),
+    ) {}
 
     /** Watch exactly these roots, dropping any that are no longer on show. */
     watch(roots: string[]): Promise<void> {
@@ -284,7 +295,9 @@ export class DirectoryWatcher {
 
             try {
                 const watcher = fs.watch(root, { recursive: true }, (_event, filename) => {
-                    if (isIgnoredWatchPath(filename ? filename.toString() : null)) return;
+                    const name = filename ? filename.toString() : null;
+                    if (isIgnoredWatchPath(name)) return;
+                    if (name) this.touch(root, path.join(root, name));
                     this.schedule(root);
                 });
                 watcher.on('error', error => {
@@ -294,6 +307,10 @@ export class DirectoryWatcher {
                 this.watchers.set(root, watcher);
                 this.known.set(root, seeded);
                 this.recent.set(root, new RecentAdmissions());
+                // Shown before, closed, edited, and opened again: nothing was
+                // watching then, so no event will say so.
+                for (const p of this.served.paths()) if (isWithin(root, p)) this.touch(root, p);
+                if (await this.hasEdited(root)) this.schedule(root, 0);
             } catch (error) {
                 // Recursive watching is not available on every platform or
                 // filesystem. Without it the app behaves exactly as it did
@@ -313,6 +330,32 @@ export class DirectoryWatcher {
         this.known.delete(root);
         this.recent.delete(root);
         this.dirty.delete(root);
+        this.touched.delete(root);
+    }
+
+    private async hasEdited(root: string): Promise<boolean> {
+        const named = this.touched.get(root) ?? [];
+        return (await this.served.findEdited(named, p => isWithin(root, p))).length > 0;
+    }
+
+    private touch(root: string, filePath: string) {
+        if (!this.served.has(filePath)) return;
+        const touched = this.touched.get(root) ?? new Set();
+        this.touched.set(root, touched.add(filePath));
+    }
+
+    /**
+     * Files on show that were edited, once they are finished being written.
+     * The ones that are not are kept for the next pass.
+     */
+    private async findEdited(root: string): Promise<{ settled: string[]; writing: number }> {
+        const named = this.touched.get(root) ?? new Set<string>();
+        this.touched.delete(root);
+        const paths = await this.served.findEdited(named, p => isWithin(root, p));
+        const settled = await settleFiles(paths);
+        const writing = paths.filter(p => !settled.has(p));
+        for (const p of writing) this.touch(root, p);
+        return { settled: [...settled.keys()], writing: writing.length };
     }
 
     /** Exposed for tests: an event under `root`, as the platform watcher reports one. */
@@ -343,8 +386,12 @@ export class DirectoryWatcher {
             const { added, removed, writing, sizes } = await scanForChanges(root, known, { recent });
             if (this.known.get(root) !== known) return; // stopped mid-scan
 
-            if (writing > 0) this.dirty.add(root); // come back once they land
-            if (added.length === 0 && removed.length === 0) return;
+            const { settled, writing: beingEdited } = await this.findEdited(root);
+            if (this.known.get(root) !== known) return;
+            const edited = await this.served.announce(settled);
+
+            if (writing + beingEdited > 0) this.dirty.add(root); // come back once they land
+            if (added.length === 0 && removed.length === 0 && edited.length === 0) return;
 
             for (const file of added) {
                 known.add(file.path);
@@ -358,7 +405,7 @@ export class DirectoryWatcher {
                 known.delete(p);
                 recent.forget(p);
             }
-            this.onChange({ added, removed });
+            this.onChange({ added, removed, edited });
         } catch (error) {
             console.error(`Watch rescan failed for ${root}:`, error);
         } finally {
