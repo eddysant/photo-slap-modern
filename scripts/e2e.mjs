@@ -2475,6 +2475,61 @@ try {
     check('and the old photo never shows inside the wipe', covered.length > 0 && green.length === 0,
         JSON.stringify(wipeFrames.map(f => `${f.both ? 'both' : 'one'}/${f.inside ? 'in' : 'out'}:${f.rgb.join(',')}`)));
 
+    console.log('photos edited while they are on show');
+    /*
+     * Chromium paints a picture it still has in memory without asking for it
+     * again, so an edited photo could stay the old one for as long as the app
+     * ran. Both photos are replaced here, the one
+     * on screen and the one before it, the way an editor saves: written beside
+     * the photo and renamed over it. Read from real screen pixels.
+     */
+    const colourAt = async (x, y) => {
+        const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+        const { data, info } = await sharp(Buffer.from(shot.data, 'base64')).raw().toBuffer({ resolveWithObject: true });
+        const px = (Math.round(y * geo.dpr) * info.width + Math.round(x * geo.dpr)) * info.channels;
+        const [r, g, b] = [data[px], data[px + 1], data[px + 2]];
+        if (b > 150 && r < 90 && g < 110) return 'blue';
+        if (r > 180 && g > 140 && b < 90) return 'yellow';
+        if (r > 150 && g < 90) return 'red';
+        return g > 140 && r < 90 ? 'green' : `${r},${g},${b}`;
+    };
+    const onSlide = () => colourAt(geo.w / 2, geo.h / 2);
+    const inGrid = async () => {
+        await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g' }))`);
+        await new Promise(r => setTimeout(r, 2000));
+        const cells = await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('.grid-cell img')].map(el => {
+            const box = el.getBoundingClientRect();
+            return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        }))`).then(JSON.parse);
+        const colours = [];
+        for (const { x, y } of cells) colours.push(await colourAt(x, y));
+        await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g' }))`);
+        await new Promise(r => setTimeout(r, 800));
+        return colours.join(' ');
+    };
+    const beforeEdit = `${await onSlide()} | ${await inGrid()}`;
+    check('both photos have been seen as they were', beforeEdit === 'red | green red', beforeEdit);
+    for (const [name, width, background] of [['a-wide.jpg', 1600, '#f0c020'], ['b-tall.jpg', 500, '#2040d0']]) {
+        const beside = path.join(wipeFixture, `.${name}.tmp`);
+        await sharp({ create: { width, height: 900, channels: 3, background } }).jpeg().toFile(beside);
+        await fs.rename(beside, path.join(wipeFixture, name));
+    }
+    const editedAt = Date.now();
+    let editedSlide = await onSlide();
+    while (editedSlide !== 'blue' && Date.now() - editedAt < 25_000) {
+        await new Promise(r => setTimeout(r, 300));
+        editedSlide = await onSlide();
+    }
+    check('the photo on screen becomes the edited one', editedSlide === 'blue', `${editedSlide} after ${Date.now() - editedAt}ms`);
+    const stillOn = await cdp.evaluate(`document.querySelector('.title-bar')?.textContent`);
+    check('without the show moving', stillOn === 'b-tall.jpg', stillOn);
+    await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))`);
+    await new Promise(r => setTimeout(r, 1500));
+    const goneBack = await onSlide();
+    check('and so is one gone back to', goneBack === 'yellow', goneBack);
+    const gridAfter = await inGrid();
+    check('and both in the grid', gridAfter === 'yellow blue', gridAfter);
+
     console.log('similar photos, a page of groups at a time');
     cdp.close();
     cdp = null;

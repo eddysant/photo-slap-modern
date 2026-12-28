@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUpscaled } from '../src/hooks/useUpscaled';
+import { setMediaVersion } from '../src/mediaVersions';
 import { getUpscaledUrl } from '../src/utils';
 import type { UpscaleJob, UpscaleMessage } from '../src/workers/upscaleWorker';
 
@@ -64,6 +65,27 @@ describe('enlarging the photos around the show', () => {
         await go({ index: 0, enabled: false });
         expect(FakeWorker.last.terminated).toBe(true);
         expect(result.current.urlFor('/a.jpg')).toBeNull();
+    });
+
+    it('makes another copy of a photo that was edited, and drops the one of the old photo', async () => {
+        const list = [{ path: '/edit.jpg', name: 'edit.jpg', type: 'image' } as MediaFile];
+        const { result, rerender } = renderHook(({ files: f }) => useUpscaled(f, 0, true, box, onUnavailable), { initialProps: { files: list } });
+        await settle();
+        const old = FakeWorker.last.jobs.get('/edit.jpg')!;
+        await FakeWorker.last.finish('/edit.jpg');
+        const before = result.current.urlFor('/edit.jpg');
+        expect(before).not.toBeNull();
+
+        setMediaVersion('/edit.jpg', '2:2');
+        rerender({ files: [...list] });
+        await settle();
+        expect(result.current.urlFor('/edit.jpg')).toBeNull();
+        expect(planUpscale).toHaveBeenCalledTimes(2);
+        await FakeWorker.last.say({ type: 'done', job: old, jpeg: new ArrayBuffer(4) }); // one made of the old photo
+        expect(result.current.urlFor('/edit.jpg')).toBeNull();
+        await FakeWorker.last.finish('/edit.jpg');
+        expect(result.current.urlFor('/edit.jpg')).toBe(getUpscaledUrl('/edit.jpg', 2560));
+        expect(result.current.urlFor('/edit.jpg')).not.toBe(before);
     });
 
     it('asks for this slide first, then the ones ahead, and never for a video', async () => {

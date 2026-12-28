@@ -1,11 +1,20 @@
+import { mediaVersion } from './mediaVersions';
+
 /**
  * Build a media:// URL for a local file. The main process serves these via a
  * custom protocol that only allows files inside user-opened directories
  * (and transcodes HEIC to JPEG). The "local" host is a required placeholder —
  * standard-scheme URLs must have a host or the first path segment would be
  * swallowed (and lowercased) as one.
+ *
+ * A file edited while the app has it open gets its version in the URL
+ * (mediaVersions.ts); main ignores it.
  */
-export function getFileUrl(filePath: string): string {
+export function getFileUrl(filePath: string, version = mediaVersion(filePath)): string {
+    return version ? `${plainUrl(filePath)}?v=${encodeURIComponent(version)}` : plainUrl(filePath);
+}
+
+function plainUrl(filePath: string): string {
     const normalized = filePath.replace(/\\/g, '/');
     const encoded = normalized.split('/').map(encodeURIComponent).join('/');
     return `media://local${encoded.startsWith('/') ? '' : '/'}${encoded}`;
@@ -21,12 +30,14 @@ const SCALABLE_IMAGE = /\.(jpe?g|png|webp|bmp|heic|heif)$/i;
  * slideshow never paints originals. Non-scalable files (videos, GIFs) get
  * their plain URL.
  */
-export function getDisplayUrl(filePath: string, size: number | SlideBox = MAX_SLIDE_DIM): string {
-    const base = getFileUrl(filePath);
-    if (!SCALABLE_IMAGE.test(filePath)) return base;
-    return typeof size === 'number'
-        ? `${base}?w=${size}`
-        : `${base}?w=${Math.max(size.w, size.h)}&box=${size.w}x${size.h}`;
+export function getDisplayUrl(
+    filePath: string, size: number | SlideBox = MAX_SLIDE_DIM, version = mediaVersion(filePath),
+): string {
+    if (!SCALABLE_IMAGE.test(filePath)) return getFileUrl(filePath, version);
+    const sized = typeof size === 'number'
+        ? `${plainUrl(filePath)}?w=${size}`
+        : `${plainUrl(filePath)}?w=${Math.max(size.w, size.h)}&box=${size.w}x${size.h}`;
+    return version ? `${sized}&v=${encodeURIComponent(version)}` : sized;
 }
 
 /**

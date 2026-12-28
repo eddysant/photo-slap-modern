@@ -48,6 +48,7 @@ import {
   type ConcreteTransitionStyle, type TransitionStyle, type TransitionSpeed,
 } from './transitions'
 import { getFileUrl, getDisplayUrl } from './utils'
+import { setMediaVersion } from './mediaVersions'
 import { folderLabel, moveFailure, moveReport } from './quickMove'
 import { canUndoMove, undoMoves, undoMoveReport, type HeldMove } from './moveUndo'
 import { cullingActionForKey } from './culling'
@@ -478,19 +479,24 @@ function App() {
   }, [pinPath, hold]);
 
   /**
-   * Media that appeared in, or vanished from, the folders on show while the
-   * app was running — the main process watches them and reports the diff.
+   * Media that appeared in, vanished from, or was edited in the folders on
+   * show while the app was running — the main process watches them and reports the diff.
    *
    * Removals take files out of the view only, exactly like a photo that
    * fails to load: the sidecar metadata is NOT pruned, because a file can go
    * missing from a scan for reasons that have nothing to do with it being
    * gone for good (an unmounted volume, a sync in progress).
+   *
+   * An edited file gets another URL (mediaVersions.ts) and is otherwise the
+   * same file: a new object for it is what has everything on show ask again.
    */
-  const applyWatchChange = useCallback(({ added, removed }: WatchChange) => {
+  const applyWatchChange = useCallback(({ added, removed, edited }: WatchChange) => {
+    for (const { path, stamp } of edited) setMediaVersion(path, stamp);
     const known = new Set(allFilesRef.current.map(f => f.path));
     const fresh = added.filter(f => !known.has(f.path));
     const gone = new Set(removed.filter(p => known.has(p)));
-    if (fresh.length === 0 && gone.size === 0) return;
+    const changed = new Set(edited.map(f => f.path).filter(p => known.has(p)));
+    if (fresh.length === 0 && gone.size === 0 && changed.size === 0) return;
 
     // Keep the viewer where it is; the re-derive would otherwise start over.
     if (gone.size > 0) pinSurvivorOf(gone); else hold();
@@ -499,8 +505,8 @@ function App() {
       const seen = new Set(prev.map(f => f.path));
       const additions = fresh.filter(f => !seen.has(f.path));
       const kept = gone.size > 0 ? prev.filter(f => !gone.has(f.path)) : prev;
-      if (additions.length === 0 && kept.length === prev.length) return prev;
-      return [...kept, ...additions];
+      if (additions.length === 0 && kept.length === prev.length && changed.size === 0) return prev;
+      return [...kept.map(f => (changed.has(f.path) ? { ...f } : f)), ...additions];
     });
 
     if (fresh.length === 1) showToast(`\u{1F4C2} ${fresh[0].name} joined the show`);

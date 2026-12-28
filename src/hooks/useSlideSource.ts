@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { mediaVersion } from '../mediaVersions';
 import { MAX_SLIDE_DIM, getDisplayUrl, sameBox, slideDisplayBox, type SlideBox } from '../utils';
 
 /**
@@ -26,6 +27,9 @@ export function useSlideBox(): SlideBox {
     return box;
 }
 
+/** Something better than the window-sized variant, and which version of which photo it is of. */
+interface Better { path: string; version: string; url: string }
+
 /**
  * The URL to paint for the slide on screen: the variant that fits the window,
  * or something better once there is something better. Zooming is the one
@@ -37,7 +41,8 @@ export function useSlideBox(): SlideBox {
  *
  * `enlarged` is a small photo's enlarged copy once there is one
  * (`useUpscaled`). One that is there when the slide lands is shown from the
- * start; one that arrives later is swapped in the same way as the zoom's.
+ * start; one that arrives later is swapped in the same way as the zoom's. So
+ * is the photo itself when it is edited while it is up.
  */
 export function useSlideSource(
     path: string | null, type: string | undefined, isZoomed: boolean, dim: SlideBox, enlarged: string | null = null,
@@ -45,12 +50,37 @@ export function useSlideSource(
     // Remembered with the photo it is of. Cleared by an effect on the next
     // slide, it was still in place for that slide's first render, which then
     // asked for the previous photo's full-size variant.
-    const [upgraded, setUpgraded] = useState<{ path: string; url: string } | null>(null);
+    const [upgraded, setUpgraded] = useState<Better | null>(null);
 
     // The enlarged copy it landed with, and the one swapped in since.
-    const [swapped, setSwapped] = useState<{ path: string; url: string } | null>(null);
+    const [swapped, setSwapped] = useState<Better | null>(null);
     const [atStart, setAtStart] = useState({ path, enlarged });
     if (atStart.path !== path) setAtStart({ path, enlarged });
+
+    // The version of the photo being painted, which an edit leaves behind
+    // until the new one is decoded.
+    const version = path === null ? '' : mediaVersion(path);
+    const [painted, setPainted] = useState({ path, version });
+    if (painted.path !== path) setPainted({ path, version });
+    const paintedVersion = painted.path === path ? painted.version : version;
+
+    useEffect(() => {
+        if (path === null || paintedVersion === version) return;
+        let cancelled = false;
+        const img = new Image();
+        img.src = getDisplayUrl(path, dim, version);
+        img.decode()
+            .then(() => {
+                if (cancelled) return;
+                const ofThis = (prev: Better | null) => (prev?.version === version ? prev : null);
+                setPainted({ path, version });
+                setUpgraded(ofThis);
+                setSwapped(ofThis);
+                setAtStart({ path, enlarged: null });
+            })
+            .catch(() => { /* what is up is better than nothing */ });
+        return () => { cancelled = true; };
+    }, [path, version, paintedVersion, dim]);
 
     useEffect(() => {
         if (!enlarged || !path) return;
@@ -58,32 +88,34 @@ export function useSlideSource(
         const img = new Image();
         img.src = enlarged;
         img.decode()
-            .then(() => { if (!cancelled) setSwapped({ path, url: enlarged }); })
+            .then(() => { if (!cancelled) setSwapped({ path, version, url: enlarged }); })
             .catch(() => { /* leave the photo as it is */ });
         return () => { cancelled = true; };
-    }, [enlarged, path]);
+    }, [enlarged, path, version]);
 
     useEffect(() => {
         if (enlarged) return; // it is as good as this photo gets
         if (!isZoomed || !path || type !== 'image' || Math.max(dim.w, dim.h) >= MAX_SLIDE_DIM) return;
-        const url = getDisplayUrl(path, MAX_SLIDE_DIM);
-        if (url === getDisplayUrl(path, dim)) return; // not a scalable image
+        const url = getDisplayUrl(path, MAX_SLIDE_DIM, version);
+        if (url === getDisplayUrl(path, dim, version)) return; // not a scalable image
         let cancelled = false;
         const img = new Image();
         img.src = url;
         img.decode()
-            .then(() => { if (!cancelled) setUpgraded({ path, url }); })
+            .then(() => { if (!cancelled) setUpgraded({ path, version, url }); })
             .catch(() => { /* leave the window-sized variant in place */ });
         return () => { cancelled = true; };
-    }, [isZoomed, path, type, dim, enlarged]);
+    }, [isZoomed, path, version, type, dim, enlarged]);
 
     // A new slide starts from the window-sized variant again, which is also
     // what releases the larger texture.
     useEffect(() => { setUpgraded(null); setSwapped(null); }, [path]);
 
     if (path === null) return null;
-    const copy = enlarged === null ? null
+    // An edit takes the enlarged copy away at once; it stays up until the
+    // photo it was made from can be replaced as well.
+    const copy = enlarged === null && paintedVersion === version ? null
         : swapped?.path === path ? swapped.url
         : atStart.path === path ? atStart.enlarged : enlarged;
-    return copy ?? (upgraded?.path === path ? upgraded.url : getDisplayUrl(path, dim));
+    return copy ?? (upgraded?.path === path ? upgraded.url : getDisplayUrl(path, dim, paintedVersion));
 }

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { setMediaVersion } from '../src/mediaVersions';
 import {
-    MAX_SLIDE_DIM, formatBytes, getDisplayUrl, getFileUrl,
+    MAX_SLIDE_DIM, formatBytes, getDisplayUrl, getFileUrl, getUpscaledUrl,
     slideDisplayBox, slideDisplayDim, thumbDisplayDim,
 } from '../src/utils';
 
@@ -32,6 +33,23 @@ describe('getFileUrl', () => {
         const url = new URL(getFileUrl('/Users/me/pic.jpg'));
         expect(url.host).toBe('local');
         expect(decodeURIComponent(url.pathname)).toBe('/Users/me/pic.jpg');
+    });
+});
+
+describe('a file edited while the app is open', () => {
+    it('gets another address, and main still finds the same file and size in it', () => {
+        const before = [getFileUrl('/v/a.jpg'), getDisplayUrl('/v/a.jpg', 256), getUpscaledUrl('/v/a.jpg', 2560), getDisplayUrl('/v/a.gif', 256)];
+        setMediaVersion('/v/a.jpg', '10:20');
+        setMediaVersion('/v/a.gif', '10:20');
+        const after = [getFileUrl('/v/a.jpg'), getDisplayUrl('/v/a.jpg', 256), getUpscaledUrl('/v/a.jpg', 2560), getDisplayUrl('/v/a.gif', 256)];
+        after.forEach((url, i) => {
+            const [was, is] = [new URL(before[i]), new URL(url)];
+            expect(is.searchParams.get('v')).toBe('10:20');
+            is.searchParams.delete('v');
+            expect(is.pathname).toBe(was.pathname);
+            expect([...is.searchParams]).toEqual([...was.searchParams]);
+        });
+        expect(getFileUrl('/v/b.jpg')).toBe('media://local/v/b.jpg');
     });
 });
 
