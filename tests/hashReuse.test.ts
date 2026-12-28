@@ -2,15 +2,15 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { splitKnown, inScanOrder, withStamps, scanStatus } from '../src/hashReuse';
-import { groupsFrom } from '../src/similarity';
+import { groupsAt, matchesFrom, type Link } from '../src/similarity';
 
 const paths = ['/a.jpg', '/b.jpg', '/c.jpg', '/d.jpg'];
 const hashOf: Record<string, string> = {
     '/a.jpg': 'one', '/b.jpg': 'one', '/c.jpg': 'two', '/d.jpg': 'one',
 };
 /** Every pair with the same hash, as the workers would report them. */
-const grouped = (hashes: { path: string; hash: string }[]) => groupsFrom(hashes,
-    hashes.flatMap((a, i) => hashes.flatMap((b, j) => (j > i && a.hash === b.hash ? [[i, j] as [number, number]] : []))));
+const grouped = (hashes: { path: string; hash: string }[]) => groupsAt(matchesFrom(hashes,
+    hashes.flatMap((a, i) => hashes.flatMap((b, j): Link[] => (j > i && a.hash === b.hash ? [[i, j, 10]] : []))), 1), 1);
 
 describe('splitting a scan into remembered and still-to-do', () => {
     it('keeps the scan order in both halves', () => {
@@ -110,7 +110,8 @@ describe('the duplicate scan uses the hash cache', () => {
     });
 
     it('groups from the scan-ordered list', () => {
-        expect(modal).toMatch(/findSimilar\(\s*inScanOrder\(all,/);
+        expect(modal).toMatch(/const hashes = inScanOrder\(all,/);
+        expect(modal).toMatch(/findSimilar\(\s*hashes,/);
     });
 
     it('and the worker hands hashes over as it goes, not only at the end', () => {

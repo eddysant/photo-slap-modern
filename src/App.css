@@ -1064,6 +1064,32 @@
   flex: 1;
 }
 
+/* The match slider, on the page it makes */
+.bulk-level {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: min(720px, 100%);
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  color: #ccc;
+}
+
+.bulk-level > span,
+.bulk-level > button {
+  flex: none;
+}
+
+.bulk-level > span:first-child {
+  min-width: 270px;
+}
+
+.bulk-none {
+  color: #999;
+  text-align: center;
+  margin: 40px 0;
+}
+
 .bulk-rows {
   flex: 1;
   min-height: 0;

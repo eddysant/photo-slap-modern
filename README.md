@@ -40,9 +40,10 @@ Open a folder from the start screen, drag one onto the window, or run `photo-sla
 
 - **Identical copies** are cleared in one step: keep one of each, trash the rest. Choose which folder's copies win.
 - **Similar photos** come a page of groups at a time, with the best one in each group already kept — most pixels, then largest file. Click only where you disagree, then press Enter.
+- **Choose how close a match has to be** with a slider, from identical files to shots of the same scene. Move it on the results and the groups change as you go, without another scan.
 - **Undo for seven seconds** after every page, and a re-scan never asks about something you have already answered.
 - **Stop whenever you like.** Close the window or quit, and **Continue Last Review** takes you back to the same page, with your picks, without scanning again.
-- **Built for big libraries.** Photos already checked are remembered, so scanning 50,000 photos again takes a minute or less.
+- **Built for big libraries.** Photos already checked are remembered, so scanning 50,000 photos again takes about a minute, or a few on the loosest setting.
 - Everything goes to the **Trash**, never deleted outright.
 
 ![Reviewing similar photos a page at a time](docs/screenshots/duplicates.jpg)

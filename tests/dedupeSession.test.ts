@@ -45,6 +45,15 @@ describe('a review put down half-way', () => {
         expect(resumeSession(session, {}, {})).toEqual({ groups: [], rows: [] });
     });
 
+    it('brings back what the slider works from, and an older one without it', () => {
+        const matches = { files: ['/a1', '/a2', '/b1'], links: [[0, 1, 10], [1, 2, 33]] as [number, number, number][], loosest: 4 };
+        expect(back({ ...session, strictness: 2.4, matches, includeVideos: false })).toEqual({ ...session, strictness: 2.4, matches, includeVideos: false });
+        expect(back(session)).not.toHaveProperty('matches');
+        for (const bad of [{ ...matches, links: [[0, 9, 10]] }, { ...matches, links: [[0, 1]] }, { ...matches, files: [1] }, { ...matches, loosest: null }, 7]) {
+            expect(back({ ...session, matches: bad })).toEqual(session); // the review is still good
+        }
+    });
+
     it('says how much is left', () => {
         expect(describeSession(session)).toBe('3 of 40 groups left');
         expect(describeSession({ ...session, total: 3 })).toBe('3 groups to go through');

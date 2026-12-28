@@ -342,7 +342,13 @@ export function fit(a: Picture, b: Picture, atLeast = 0.7, from: Placement = [1,
 // ---------- what a picture may have been cropped to ----------
 
 /** Part of a picture: where it is, and its own shape. */
-interface Look { at: Placement; ratio: number; o: number }
+interface Look {
+    at: Placement;
+    ratio: number;
+    o: number;
+    /** All of it, as it is. */
+    whole?: boolean;
+}
 
 const CROPS = [0.9, 0.8, 0.7];
 const SHAPES = [1, 5 / 4, 4 / 5, 4 / 3, 3 / 4, 3 / 2, 2 / 3, 16 / 9, 9 / 16];
@@ -352,8 +358,8 @@ const TILT = (5 * Math.PI) / 180;
 
 function looksOf(ratio: number, whole: boolean): Look[] {
     const looks: Look[] = [];
-    if (whole) return [{ at: [1, 0, 0, 0], ratio, o: 0 }];
-    for (const o of ORIENTATIONS) looks.push({ at: [1, 0, 0, 0], ratio: isTurned(o) ? 1 / ratio : ratio, o });
+    if (whole) return [{ at: [1, 0, 0, 0], ratio, o: 0, whole }];
+    for (const o of ORIENTATIONS) looks.push({ at: [1, 0, 0, 0], ratio: isTurned(o) ? 1 / ratio : ratio, o, whole: o === 0 });
     for (const size of CROPS) {
         for (const y of [-1, 0, 1]) {
             for (const x of [-1, 0, 1]) looks.push({ at: [size, 0, x * (1 - size) * ratio, y * (1 - size)], ratio, o: 0 });
@@ -407,6 +413,9 @@ export interface Closeness {
     whole: boolean;
 }
 
+/** How alike two pictures turned out to be, in the terms a `Closeness` asks for. */
+export type Alikeness = Closeness;
+
 /** Comparisons under which it is quicker to make them all than to build the tables: about a thousand photos. */
 const FEW = 50_000_000;
 
@@ -450,12 +459,13 @@ export interface Finding {
 /**
  * The pairs that are the same picture, as places in `prints`: every picture
  * as a whole, against every look of every other. A `null` is left out. `alike`
- * is called for each as it is found, and may be twice for the same pair.
+ * is called for each as it is found, and may be more than once for the same
+ * pair, with how alike they are seen that way.
  */
 export function findPairs(
     prints: readonly (string | null)[],
     closeness: Closeness,
-    alike: (a: number, b: number) => void,
+    alike: (a: number, b: number, how: Alikeness) => void,
     { share = { of: 1, mine: 0 }, alreadyTogether = () => false, onProgress = () => {} }: Finding = {},
 ) {
     const { code: most, whole } = closeness;
@@ -540,13 +550,19 @@ export function findPairs(
             }
         });
         if (closest.size === 0) continue;
-        for (const [other, { n }] of [...closest].sort((a, b) => a[1].d - b[1].d || a[0] - b[0])) {
+        for (const [other, { d, n }] of [...closest].sort((a, b) => a[1].d - b[1].d || a[0] - b[0])) {
             if (alreadyTogether(i, other)) continue;
-            const { o, at } = looks[n];
+            const { o, at, whole: all = false } = looks[n];
             // `o` is how the other was turned to look like this one, so it is the one turned.
             const theirs = o === 0 ? pictureAt(other) : pictureOf(orient(readFingerprint(prints[other]!), o));
-            const found = fit(pictureAt(i), theirs, Math.min(0.7, closeness.likeness), at);
-            if (found.likeness >= closeness.likeness && found.overlap >= closeness.overlap) alike(i, other);
+            const { likeness, overlap } = fit(pictureAt(i), theirs, Math.min(0.7, closeness.likeness), at);
+            if (likeness < closeness.likeness || overlap < closeness.overlap) continue;
+            alike(i, other, { code: d, likeness, overlap, whole: all });
+            // Part of the other was closer still, but they came out lined up
+            // much the same: that must not hide that they are alike as they are.
+            if (all || o !== 0 || Math.abs(shapes[i] - shapes[other]) > SAME_SHAPE) continue;
+            const code = bitsSet(low ^ wholes[other * 2]) + bitsSet(high ^ wholes[other * 2 + 1]);
+            if (code <= most) alike(i, other, { code, likeness, overlap, whole: true });
         }
     }
     onProgress(1);
