@@ -4,6 +4,7 @@ import {
     getShuffleProgress, makeShuffleHistoryKey, orderForNoRepeatShuffle,
     reconcileShuffleOrder, retainShuffleOrder,
 } from '../shuffleHistory';
+import { fromThisDay } from '../onThisDay';
 import { useSlidePosition } from './useSlidePosition';
 import type { useShuffleCycle } from './useShuffleCycle';
 
@@ -18,6 +19,8 @@ export interface PlayableListInputs {
     isShuffle: boolean;
     favoritesOnly: boolean;
     tagFilter: string;
+    /** Today, while only photos from around this day in earlier years are wanted (`useToday`). */
+    today: string | null;
     favorites: ReadonlySet<string>;
     fileTags: Readonly<Record<string, string[]>>;
     shuffle: ShuffleCycle;
@@ -38,10 +41,12 @@ export interface PlayableListInputs {
  */
 export function usePlayableList({
     allFiles, currentDirs, mediaFilter, sortOrder, isShuffle,
-    favoritesOnly, tagFilter, favorites, fileTags,
+    favoritesOnly, tagFilter, today, favorites, fileTags,
     shuffle, showToast,
 }: PlayableListInputs) {
     const [files, setFiles] = useState<MediaFile[]>([]);
+    /** The dates the list was narrowed by, for the caption; null when it was not. */
+    const [dayDates, setDayDates] = useState<Record<string, number> | null>(null);
 
     // Where the viewer is, and where it should land once the list below is
     // rebuilt. It lives in here because the derive has to resolve the
@@ -170,7 +175,7 @@ export function usePlayableList({
         if (isShuffle && !shuffleReady) return;
         let cancelled = false;
         (async () => {
-            const source = applyLibraryFilters<MediaFile>(allFiles, {
+            let source = applyLibraryFilters<MediaFile>(allFiles, {
                 favoritesOnly,
                 favorites: favoritesRef.current,
                 tagFilter,
@@ -179,17 +184,29 @@ export function usePlayableList({
             if (source.length === 0) {
                 showToast(favoritesOnly || tagFilter ? 'No files match the filters' : 'No media files');
             }
-            const dates = needsDateLookup(sortOrder, isShuffle) ? await ensureDates(allFiles) : null;
-            const shuffleKey = makeShuffleHistoryKey(currentDirs, mediaFilter);
+            const dates = today || needsDateLookup(sortOrder, isShuffle) ? await ensureDates(allFiles) : null;
+            const shuffleKey = makeShuffleHistoryKey(currentDirs, mediaFilter, today !== null);
             if (cancelled) return;
-            const settings = JSON.stringify([currentDirs, mediaFilter, isShuffle, sortOrder, favoritesOnly, tagFilter]);
+            const settings = JSON.stringify([currentDirs, mediaFilter, isShuffle, sortOrder, favoritesOnly, tagFilter, today]);
             const unasked = derivedUnderRef.current === settings ? 'stay' : 'start';
             derivedUnderRef.current = settings;
+            let narrowedBy: typeof dates = null;
+            if (today && dates && source.length > 0) {
+                const fromDay = fromThisDay(filterByMediaType(source, mediaFilter), dates, new Date());
+                if (fromDay.length > 0) {
+                    source = fromDay;
+                    narrowedBy = dates;
+                } else if (unasked === 'start') {
+                    // A frame on the wall goes on playing rather than going blank.
+                    showToast('No photos from around this day in past years, so playing everything');
+                }
+            }
+            setDayDates(narrowedBy);
             applyFiltersAndSort(source, mediaFilter, isShuffle, sortOrder, dates, shuffleKey, unasked);
         })();
         return () => { cancelled = true; };
     }, [
-        allFiles, mediaFilter, isShuffle, sortOrder, favoritesOnly, tagFilter,
+        allFiles, mediaFilter, isShuffle, sortOrder, favoritesOnly, tagFilter, today,
         currentDirs, shuffleReady, ensureDates, applyFiltersAndSort, goTo, showToast,
     ]);
 
@@ -201,7 +218,7 @@ export function usePlayableList({
     const replaceFiles = useCallback((next: MediaFile[]) => setFiles(next), []);
 
     return useMemo(
-        () => ({ files, position, replaceFiles, resetDateCache }),
-        [files, position, replaceFiles, resetDateCache],
+        () => ({ files, position, dayDates, replaceFiles, resetDateCache }),
+        [files, position, dayDates, replaceFiles, resetDateCache],
     );
 }

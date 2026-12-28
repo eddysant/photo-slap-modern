@@ -7,13 +7,15 @@ interface FrameOverlayProps {
     dateTaken?: number | null;
     tags: string[];
     favorite: boolean;
+    /** "5 years ago today", while On This Day is on. */
+    anniversary?: string | null;
 }
 
 /**
  * Ambient "photo frame" overlay: a clock and date for wall-screen use,
  * plus the current photo's capture date and tags.
  */
-export function FrameOverlay({ fileName, dateTaken, tags, favorite }: FrameOverlayProps) {
+export function FrameOverlay({ fileName, dateTaken, tags, favorite, anniversary }: FrameOverlayProps) {
     const [now, setNow] = useState(() => new Date());
 
     useEffect(() => {
@@ -31,6 +33,7 @@ export function FrameOverlay({ fileName, dateTaken, tags, favorite }: FrameOverl
         <div className="frame-overlay">
             <div className="frame-clock">{time}</div>
             <div className="frame-date">{date}</div>
+            {anniversary && <div className="frame-date">{anniversary}</div>}
             <div className="frame-photo-info">
                 {favorite && <FiHeart className="frame-heart" />}
                 <span title={fileName}>{taken ?? fileName}</span>

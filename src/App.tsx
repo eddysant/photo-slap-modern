@@ -36,12 +36,14 @@ import { useUpscaled } from './hooks/useUpscaled'
 import { useVideoUpscaling } from './hooks/useVideoUpscaling'
 import { useSlideZoom } from './hooks/useSlideZoom'
 import { createSlideTrace, type TraceCause } from './slideTrace'
+import { useToday } from './hooks/useToday'
 import { useToast } from './hooks/useToast'
 import { useSlideshowPlayback } from './hooks/useSlideshowPlayback'
 import { useLibraryOutage } from './hooks/useLibraryOutage'
 import { folderWaitMessage, useFolderWait } from './hooks/useFolderWait'
 import { usePersistedState } from './hooks/usePersistedState'
 import { useResumePositions } from './hooks/useResumePositions'
+import { anniversaryLabel } from './onThisDay'
 import { clampIndex } from './playlist'
 import {
   slideTransitions, presenceModeFor, resolveTransition, scaleSlideTransition,
@@ -118,6 +120,8 @@ function App() {
   const [sortOrder, setSortOrder] = usePersistedState<SortOrder>('sortOrder', 'name')
   const [quickMoveFolders, setQuickMoveFolders] = usePersistedState<(string | null)[]>('quickMoveFolders', [null, null, null])
   const [showSlideTimer, setShowSlideTimer] = usePersistedState('showSlideTimer', true)
+  const [onThisDay, setOnThisDay] = usePersistedState('onThisDay', false)
+  const today = useToday(onThisDay)
   const [frameMode, setFrameMode] = usePersistedState('frameMode', false)
   const [autoPlayOnOpen, setAutoPlayOnOpen] = usePersistedState('autoPlayOnOpen', false)
   const [reopenOnLaunch, setReopenOnLaunch] = usePersistedState('reopenOnLaunch', false)
@@ -183,9 +187,9 @@ function App() {
   // The playable list: everything the open folders hold, narrowed by the
   // filters and put in order, with the viewer's position resolved against it
   // in the same batch. It owns the date-taken cache the date sorts need.
-  const { files, position, replaceFiles, resetDateCache } = usePlayableList({
+  const { files, position, dayDates, replaceFiles, resetDateCache } = usePlayableList({
     allFiles, currentDirs, mediaFilter, sortOrder, isShuffle,
-    favoritesOnly, tagFilter, favorites, fileTags, shuffle, showToast,
+    favoritesOnly, tagFilter, today, favorites, fileTags, shuffle, showToast,
   });
   const {
     index: currentIndex, goTo, pinPath, pinIndex, hold, pinSurvivorOf,
@@ -197,7 +201,7 @@ function App() {
    * The key is null with no folders open, which is what makes a history
    * reset a no-op rather than a reset of nothing.
    */
-  const shuffleKey = currentDirs.length > 0 ? makeShuffleHistoryKey(currentDirs, mediaFilter) : null;
+  const shuffleKey = currentDirs.length > 0 ? makeShuffleHistoryKey(currentDirs, mediaFilter, onThisDay) : null;
   const nav = useSlideNavigation({
     files, goTo, replaceFiles, isShuffle, shuffleKey, shuffle: shuffleOps, cullingMode,
     onQueued: file => showToast(`\u{1F4FA} ${file.name} — queued by a guest`),
@@ -265,9 +269,9 @@ function App() {
   // the next launch start repeating already-seen media.
   useEffect(() => {
     const file = files[currentIndex];
-    if (!isShuffle || !shuffleReady || !file || currentDirs.length === 0) return;
-    recordView(makeShuffleHistoryKey(currentDirs, mediaFilter), file.path, files);
-  }, [files, currentIndex, isShuffle, currentDirs, mediaFilter, shuffleReady, recordView]);
+    if (!isShuffle || !shuffleReady || !file || !shuffleKey) return;
+    recordView(shuffleKey, file.path, files);
+  }, [files, currentIndex, isShuffle, shuffleKey, shuffleReady, recordView]);
 
   const toggleFavorite = useCallback(() => {
     const file = files[currentIndex];
@@ -843,6 +847,7 @@ function App() {
   }, [hold, showToast]);
 
   const currentFile: MediaFile | null = files[currentIndex] ?? null;
+  const anniversary = currentFile && dayDates ? anniversaryLabel(dayDates[currentFile.path], new Date()) : null;
 
   // The once-ever pointer to `?` (firstRunHint.ts). Read from the store, not
   // a persisted state: a launch-time auto-open has a show running before
@@ -1280,6 +1285,8 @@ function App() {
         remoteQr={remoteQr}
         favoritesOnly={favoritesOnly}
         onToggleFavoritesOnly={() => setFavoritesOnly(prev => !prev)}
+        onThisDay={onThisDay}
+        onToggleOnThisDay={() => setOnThisDay(!onThisDay)}
         tagFilter={tagFilter}
         onTagFilterChange={setTagFilter}
         tagNames={tagNames}
@@ -1381,8 +1388,10 @@ function App() {
           dateTaken={frameDates[currentFile.path]}
           tags={fileTags[currentFile.path] ?? []}
           favorite={favorites.has(currentFile.path)}
+          anniversary={anniversary}
         />
       )}
+      {anniversary && !frameMode && <div className="frame-overlay frame-date">{anniversary}</div>}
 
       {isExifEnabled && exifData && (
         <div className={`exif-overlay ${controlsPosition === 'left' ? 'position-left' : ''} ${toast.message ? 'toast-visible' : ''}`}>

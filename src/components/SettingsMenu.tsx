@@ -69,6 +69,8 @@ interface SettingsMenuProps {
     remoteQr: string | null;
     favoritesOnly: boolean;
     onToggleFavoritesOnly: () => void;
+    onThisDay: boolean;
+    onToggleOnThisDay: () => void;
     tagFilter: string;
     onTagFilterChange: (tag: string) => void;
     tagNames: string[];
@@ -140,6 +142,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
                         <div className="toggle-grid">
                             <Toggle checked={props.isShuffle} onChange={props.onToggleShuffle}>No-repeat shuffle</Toggle>
                             <Toggle checked={props.favoritesOnly} onChange={props.onToggleFavoritesOnly}>Favorites only</Toggle>
+                            <Toggle checked={props.onThisDay} onChange={props.onToggleOnThisDay}>On this day</Toggle>
                         </div>
                         {props.isShuffle && (
                             <div className="shuffle-setting-progress">
