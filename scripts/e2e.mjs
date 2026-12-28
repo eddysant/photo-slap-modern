@@ -2777,15 +2777,31 @@ try {
         btnByText('START SCAN').click();
         await pageReady();
         const normal = read();
+        // The same slider on the page itself: tighter and back, with no scan.
+        let scanned = false;
+        const slideTo = async level => {
+            const onPage = document.querySelector('.bulk-level .strictness-slider');
+            if (!onPage) return ['no slider'];
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(onPage, level);
+            onPage.dispatchEvent(new Event('input', { bubbles: true }));
+            for (let i = 0; i < 20; i++) { await sleep(50); scanned ||= !!document.querySelector('.step-scanning'); }
+            await pageReady();
+            return read();
+        };
+        const strict = await slideTo('1');
+        const back = await slideTo('2');
         document.querySelector('.dedupe-modal .close-btn').click();
         await sleep(400);
-        return JSON.stringify({ offered, resumed, normal });
+        return JSON.stringify({ offered, resumed, normal, strict, back, scanned });
     })()`).then(JSON.parse);
     check('a review cut short by quitting is offered again, and comes back as it was left',
         /1 group to go through/.test(again.offered) && JSON.stringify(again.resumed.rows) === '[["g1-orig.jpg","g1-q30.jpg"]]'
             && /bulk-mode-keepAll/.test(again.resumed.mode) && /Groups 1–1 of 1/.test(again.resumed.header), JSON.stringify(again));
     check('Normal finds the copies that were cropped, turned and mirrored',
         again.normal.some(g => JSON.stringify(g) === '["s-crop.jpg","s-mirror.jpg","s-orig.jpg","s-turned.jpg"]'), JSON.stringify(again.normal));
+    check('the match slider on the page parts them, and finds them again, without a scan',
+        !again.scanned && JSON.stringify(again.strict) === '[["g1-orig.jpg","g1-q30.jpg"]]' && JSON.stringify(again.back) === JSON.stringify(again.normal),
+        JSON.stringify([again.strict, again.back, again.scanned]));
 
     console.log('clearing exact duplicates in one step');
     cdp.close();

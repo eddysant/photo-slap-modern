@@ -292,7 +292,7 @@ describe('the review actually consults and feeds the history', () => {
 
     /** A scan that found sixteen groups and shows four has to say so. */
     it('tells the user how many groups it did not ask about', () => {
-        expect(source).toMatch(/setSuppressed\(found\.length - open\.length\)/);
+        expect(source).toMatch(/setSuppressed\(here\.length - open\.length\)/);
         expect(source).toMatch(/suppressed > 0/);
     });
 

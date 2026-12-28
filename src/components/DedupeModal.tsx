@@ -10,8 +10,8 @@ import {
 } from '../bulkReview';
 import { scanEta } from '../scanEta';
 import { samplePoints, isFlatFrame } from '../videoSample';
-import { fingerprintOf, SIDE, type Closeness } from '../photoMatch';
-import { CLOSENESS } from '../similarity';
+import { fingerprintOf, SIDE } from '../photoMatch';
+import { closenessAt, groupsAt, settleLevel, lookAsFarAs, LEVEL_STEP, LOOSEST, type Matches } from '../similarity';
 import { findSimilar } from '../findSimilar';
 import { createHold, type HeldAction } from '../heldAction';
 import { UNDO_WINDOW_MS } from '../hooks/usePendingDeletes';
@@ -47,30 +47,59 @@ interface DuplicateGroup {
 interface Dimensions { w: number; h: number }
 interface FileInfo { size: number; mtimeMs: number }
 
-// One knob instead of "Exact vs Similar": level 0 is byte-identical, the
-// rest compare what the photos look like, more and more loosely.
-const STRICTNESS_LEVELS = [
-    {
-        label: 'Exact',
-        desc: 'Byte-for-byte identical files only. The safest level — a match is always a true duplicate.',
-        closeness: null as Closeness | null,
-    },
-    {
-        label: 'Strict',
-        desc: 'The same photo saved another way — resized, re-saved, converted or recoloured.',
-        closeness: CLOSENESS.strict,
-    },
-    {
-        label: 'Normal',
-        desc: 'Also copies that were cropped, straightened, turned or mirrored.',
-        closeness: CLOSENESS.normal,
-    },
-    {
-        label: 'Loose',
-        desc: 'Also similar shots — bursts, and the same scene a moment later. Expect some false matches; review carefully.',
-        closeness: CLOSENESS.loose,
-    },
+// One knob instead of "Exact vs Similar": 0 is byte-identical, the rest
+// compare what the photos look like, more and more loosely. These are the
+// marks along it; it can be left anywhere between two of them.
+const MATCH_MARKS = [
+    { label: 'Exact', desc: 'Byte-for-byte identical files only. The safest level — a match is always a true duplicate.' },
+    { label: 'Strict', desc: 'The same photo saved another way — resized, re-saved, converted or recoloured.' },
+    { label: 'Normal', desc: 'Also copies that were cropped, straightened, turned or mirrored.' },
+    { label: 'Loose', desc: 'Also similar shots — bursts, and the same scene a moment later. Expect some false matches; review carefully.' },
+    { label: 'Loosest', desc: 'Also heavy crops, and scenes that have moved on. Expect plenty of false matches; review every one.' },
 ];
+
+const matchLabel = (level: number) => (Number.isInteger(level)
+    ? MATCH_MARKS[level].label
+    : `Between ${MATCH_MARKS[Math.floor(level)].label} and ${MATCH_MARKS[Math.ceil(level)].label}`);
+
+/** What a level asks for, in numbers: what changes between two marks. */
+function matchNumbers(level: number): string {
+    const { likeness, overlap } = closenessAt(level);
+    return `At least ${(likeness * 100).toFixed(1).replace('.0', '')}% alike where they overlap, sharing ${Math.round(overlap * 100)}% of the picture or more.`;
+}
+
+function MatchSlider({ level, onChange, marks = true }: { level: number; onChange: (level: number) => void; marks?: boolean }) {
+    return (
+        <>
+            <input
+                type="range"
+                min={0}
+                max={LOOSEST}
+                step={LEVEL_STEP}
+                value={level}
+                aria-label="How alike photos have to be"
+                aria-valuetext={matchLabel(level)}
+                onChange={e => onChange(settleLevel(parseFloat(e.target.value)))}
+                // Let go of, it gives the keys back to the page.
+                onPointerUp={e => e.currentTarget.blur()}
+                className="scrubber strictness-slider"
+            />
+            {marks && (
+                <div className="strictness-labels">
+                    {MATCH_MARKS.map((mark, i) => (
+                        <button
+                            key={mark.label}
+                            className={`text-btn ${i === level ? 'strictness-active' : ''}`}
+                            onClick={() => onChange(i)}
+                        >
+                            {mark.label}
+                        </button>
+                    ))}
+                </div>
+            )}
+        </>
+    );
+}
 
 /**
  * Tiles show a display-sized variant, never the original: a group can be a
@@ -111,6 +140,8 @@ interface GridPlace { index: number; keep: Set<string> }
 
 /** How long a change to the review may go unsaved. */
 const SESSION_SAVE_MS = 1000;
+/** How long the slider has to rest before the page under it is made again. */
+const REGROUP_MS = 250;
 
 type Held = { step: 'bulk'; at: BulkPlace } | { step: 'review'; at: GridPlace };
 
@@ -126,10 +157,12 @@ interface ReviewState {
     measured: boolean;
     reviewedBefore: number;
     scanRoots: string[];
-    strictness: number;
     preferFolder: string | null;
     freedBytes: number;
     trashedCount: number;
+    matches: Matches | null;
+    shownLevel: number;
+    includeVideos: boolean;
 }
 
 /**
@@ -137,7 +170,8 @@ interface ReviewState {
  * are not on screen: one still waiting to be trashed, which a quit during its
  * undo window would lose, or one about to be put back.
  * Null once it has all been gone through; undefined while copies are being
- * cleared, when there is nothing new to say.
+ * cleared or the slider is where nothing matches, when there is nothing new to
+ * say.
  */
 function sessionOf(now: ReviewState, held: Held | null, stats: Record<string, FileStat>): DedupeSession | null | undefined {
     const step = held?.step ?? now.step;
@@ -158,21 +192,23 @@ function sessionOf(now: ReviewState, held: Held | null, stats: Record<string, Fi
         else if (now.measured && now.groupFiles === files) rows = [{ files, keep: now.keep, mode: 'pick' }];
     }
     const left = now.groups.slice(from);
-    if (left.length === 0) return null;
+    const inUse = left.flatMap(g => g.files).concat(now.matches?.files ?? []);
+    if (left.length === 0) return now.matches ? undefined : null;
     return {
         version: SESSION_VERSION,
         savedAt: Date.now(),
         roots: now.scanRoots,
-        strictness: now.strictness,
+        strictness: now.shownLevel,
         step: step satisfies SessionStep,
         type: left[0].type,
         total: now.reviewedBefore + now.groups.length,
         groups: left.map(g => g.files),
-        stats: Object.fromEntries(left.flatMap(g => g.files).filter(f => stats[f]).map(f => [f, stats[f]])),
+        stats: Object.fromEntries(inUse.filter(f => stats[f]).map(f => [f, stats[f]])),
         rows: rows.flatMap(row => (row ? [saveRow(row)] : [])),
         preferFolder: now.preferFolder,
         freedBytes: now.freedBytes,
         trashedCount: now.trashedCount,
+        ...(now.matches ? { matches: now.matches, includeVideos: now.includeVideos } : {}),
     };
 }
 
@@ -222,7 +258,11 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     /** Files the clear left alone because they changed after the scan compared them. */
     const [clearSkipped, setClearSkipped] = useState(0);
     const cancelClearRef = useRef(false);
+    /** Where the slider is, and the level the groups on screen were made at. */
     const [strictness, setStrictness] = useState(0);
+    const [shownLevel, setShownLevel] = useState(0);
+    /** What a similar scan found, from which the slider makes groups of any level. Null in an exact review. */
+    const [matches, setMatches] = useState<Matches | null>(null);
     const [includeVideos, setIncludeVideos] = useState(true);
     const [progress, setProgress] = useState(0);
     /** "1,204 / 48,000 · 38 files/s · about 21 min left", under the bar. */
@@ -293,7 +333,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
 
     const reviewState = {
         step, groups, bulkPage, bulkRows, bulkMeasured, currentGroupIndex, groupFiles, keep, measured,
-        reviewedBefore, scanRoots, strictness, preferFolder, freedBytes, trashedCount,
+        reviewedBefore, scanRoots, preferFolder, freedBytes, trashedCount, matches, shownLevel, includeVideos,
     };
     const reviewRef = useRef(reviewState);
     const saverRef = useRef<DelayedWrite | null>(null);
@@ -324,6 +364,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             liveRef.current = false;
             bulkRestoreRef.current = null;
             gridRestoreRef.current = null;
+            setMatches(null);
             setSession(null);
             setResumeNote('');
             setReviewedBefore(0);
@@ -425,14 +466,16 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         setDimensions(prev => (prev[path]?.w === dims.w && prev[path]?.h === dims.h ? prev : { ...prev, [path]: dims }));
     };
 
-    const nothingFoundMessage = () =>
-        strictness === 0 ? 'No exact duplicates found!' : 'No similar files found!';
-
-    const enterReview = async (found: DuplicateGroup[], scanId: number) => {
+    /** `found`: identical files, or what a similar scan made of them and the level to start at. */
+    const enterReview = async (found: DuplicateGroup[] | { matches: Matches; level: number }, scanId: number) => {
         if (scanId !== scanIdRef.current) return;
-        if (found.length === 0) {
+        const similar = Array.isArray(found) ? null : found;
+        const atLevel = (level: number): DuplicateGroup[] =>
+            groupsAt(similar!.matches, level).map(files => ({ hash: '', files, type: 'similar' as const }));
+        const all = Array.isArray(found) ? found : atLevel(found.matches.loosest);
+        if (all.length === 0) {
             setSuppressed(0);
-            setStatusMsg(nothingFoundMessage());
+            setStatusMsg(similar ? 'No similar files found!' : 'No exact duplicates found!');
             setStep('done');
             return;
         }
@@ -440,26 +483,32 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         // One batch over the files of the found groups — bounded by what
         // matched, not by the library — so a decision can be checked against
         // the file as it is now. It also pre-fills the compare cards' sizes.
-        const paths = [...new Set(found.flatMap(g => g.files))];
+        const paths = [...new Set(all.flatMap(g => g.files))];
         const stats = await window.api.getFileInfo(paths).catch(() => ({}));
         if (scanId !== scanIdRef.current) return;
         statsRef.current = stats;
         setFileInfos(stats);
 
-        const open: DuplicateGroup[] = [];
-        for (const group of found) {
+        const undecided = (groupList: DuplicateGroup[]) => groupList.flatMap(group => {
             const files = undecidedFrom(group.files, historyRef.current, statsRef.current);
-            if (files) open.push({ ...group, files });
-        }
-        setSuppressed(found.length - open.length);
+            return files ? [{ ...group, files }] : [];
+        });
+        const here = similar ? atLevel(similar.level) : all;
+        const open = undecided(here);
+        setSuppressed(here.length - open.length);
 
-        if (open.length === 0) {
-            setStatusMsg(`Nothing new to review — you've already answered all ${found.length} group${found.length > 1 ? 's' : ''} this found.`);
+        // Nothing at this level is only the end of it if a looser one has nothing either.
+        if (open.length === 0 && (!similar || undecided(all).length === 0)) {
+            const n = here.length || all.length;
+            setSuppressed(n);
+            setStatusMsg(`Nothing new to review — you've already answered all ${n} group${n > 1 ? 's' : ''} this found.`);
             setStep('done');
             return;
         }
 
         setGroups(open);
+        setMatches(similar?.matches ?? null);
+        setShownLevel(similar?.level ?? 0);
         setReviewedBefore(0);
         liveRef.current = true;
         setCurrentGroupIndex(0);
@@ -469,8 +518,49 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         // kept: a library-sized scan is thousands of groups, and nearly all of
         // them are a burst or a resave where the pre-pick is the answer.
         setBulkPage(0);
-        setStep(open[0].type === 'exact' ? 'exactSummary' : 'bulk');
+        setStep(similar ? 'bulk' : 'exactSummary');
     };
+
+    /**
+     * Make the groups of another level, from what the scan already found. The
+     * files are checked against the disk as a review taken up again is, which
+     * is also what leaves out everything trashed so far; answers count as they
+     * do after a new scan; and picks stay on any group that is still the same.
+     */
+    const regroup = async (level: number) => {
+        if (!matches) return;
+        const scanId = scanIdRef.current;
+        const wanted = groupsAt(matches, level);
+        setBusy(true); // an Apply now would be of a page about to go
+        // The page waiting out its undo is about groups that will not be there.
+        await holdRef.current.flush();
+        const now = await window.api.getFileInfo([...new Set(wanted.flat())]).catch(() => ({}));
+        setBusy(false);
+        if (scanId !== scanIdRef.current || levelRef.current !== level) return;
+        // Not one of them there is a drive that has gone, not an answer.
+        if (wanted.length > 0 && Object.keys(now).length === 0) {
+            setStrictness(shownLevel);
+            return;
+        }
+        const { bulkMeasured: picked, bulkRows: picks } = reviewRef.current;
+        const { groups: open, rows } = resumeSession(
+            { groups: wanted, stats: statsRef.current, rows: picked ? picks.map(saveRow) : [] }, now, historyRef.current);
+        setSuppressed(0);
+        setReviewedBefore(0);
+        setBulkRows([]);
+        bulkRestoreRef.current = { page: 0, rows };
+        setBulkPage(0);
+        setGroups(open.map(files => ({ hash: '', files, type: 'similar' as const })));
+        setShownLevel(level);
+    };
+    const levelRef = useRef(strictness);
+    const regroupRef = useRef(regroup);
+    useEffect(() => { levelRef.current = strictness; regroupRef.current = regroup; });
+    useEffect(() => {
+        if (step !== 'bulk' || !matches || strictness === shownLevel || strictness === 0 || strictness > matches.loosest) return;
+        const timer = setTimeout(() => void regroupRef.current(strictness), REGROUP_MS);
+        return () => clearTimeout(timer);
+    }, [step, matches, strictness, shownLevel]);
 
     /**
      * Carry on with the saved review: the photos are checked against the disk
@@ -489,7 +579,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             return;
         }
         await window.api.openDedupeSession();
-        const now = await window.api.getFileInfo([...new Set(session.groups.flat())]).catch(() => null);
+        const now = await window.api.getFileInfo([...new Set(session.groups.flat().concat(session.matches?.files ?? []))]).catch(() => null);
         if (stale()) return;
         if (!now) {
             setResumeNote('The photos could not be read. Try again.');
@@ -497,7 +587,11 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         }
         const { groups: open, rows } = resumeSession(session, now, historyRef.current);
         setScanRoots(session.roots);
-        setStrictness(session.strictness);
+        const level = settleLevel(session.strictness);
+        setStrictness(level);
+        setShownLevel(level);
+        setMatches(session.matches ?? null);
+        setIncludeVideos(session.includeVideos ?? includeVideos);
         setFreedBytes(session.freedBytes);
         setTrashedCount(session.trashedCount);
         if (open.length === 0) {
@@ -506,7 +600,8 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             setStep('done');
             return;
         }
-        statsRef.current = now;
+        // As the scan saw them: a photo changed since is not what it compared.
+        statsRef.current = session.stats;
         setFileInfos(now);
         setGroups(open.map(files => ({ hash: '', files, type: session.type })));
         setReviewedBefore(Math.max(0, session.total - open.length));
@@ -639,7 +734,10 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             void holdRef.current.flush();
         };
         window.addEventListener('beforeunload', flush);
-        return () => window.removeEventListener('beforeunload', flush);
+        return () => {
+            window.removeEventListener('beforeunload', flush);
+            saverRef.current?.flush();
+        };
     }, []);
     useEffect(() => {
         if (!isOpen) void holdRef.current.flush();
@@ -699,14 +797,15 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         const stale = () => scanId !== scanIdRef.current;
         await holdRef.current.flush();
         if (stale()) return;
+        // Until this one has something to review, the last is still the one saved.
+        saverRef.current?.flush();
+        liveRef.current = false;
         setStep('scanning');
         setProgress(0);
         setStatusMsg('Scanning files...');
 
         try {
-            const level = STRICTNESS_LEVELS[strictness];
-
-            if (level.closeness === null) {
+            if (strictness === 0) {
                 const result = await window.api.scanDedupeExact(scanRoots, includeVideos);
                 await enterReview(result.map(g => ({ ...g, type: 'exact' as const })), scanId);
                 return;
@@ -789,17 +888,17 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
             setProgress(0);
             // In workers: a large library is a while of comparing, and the
             // window must not freeze for it.
+            const hashes = inScanOrder(all, [...img.cached, ...vid.cached, ...fresh]);
             const search = findSimilar(
-                inScanOrder(all, [...img.cached, ...vid.cached, ...fresh]),
-                level.closeness,
+                hashes,
+                lookAsFarAs(strictness, hashes.length),
                 done => setProgress(Math.round(done * 100)),
             );
             workerRef.current = search;
-            const similar = await search.groups;
+            const matches = await search.matches;
             workerRef.current = null;
-            const newGroups: DuplicateGroup[] = similar.map(files => ({ hash: '', files, type: 'similar' as const }));
 
-            await enterReview(newGroups, scanId);
+            await enterReview({ matches, level: strictness }, scanId);
         } catch (e) {
             if (stale()) return;
             console.error(e);
@@ -940,7 +1039,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
      * not ask again.
      */
     const applyBulkPage = async () => {
-        if (busy || !bulkMeasured) return;
+        if (busy || !bulkMeasured || groups.length === 0) return;
         const decisions = bulkRows.map(rowDecision);
         const snapshot: BulkPlace = { page: bulkPage, rows: bulkRows };
         const totals = pageTotals(bulkRows, fileInfos);
@@ -1079,8 +1178,6 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
 
     if (!isOpen) return null;
 
-    const level = STRICTNESS_LEVELS[strictness];
-
     return (
         <div className="dedupe-modal-overlay">
             <div className="dedupe-modal">
@@ -1115,29 +1212,13 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
 
                             <div className="strictness-block">
                                 <div className="strictness-title">
-                                    MATCH STRICTNESS: <span className="strictness-value">{level.label.toUpperCase()}</span>
+                                    MATCH LEVEL: <span className="strictness-value">{matchLabel(strictness).toUpperCase()}</span>
                                 </div>
-                                <input
-                                    type="range"
-                                    min={0}
-                                    max={3}
-                                    step={1}
-                                    value={strictness}
-                                    onChange={e => setStrictness(parseInt(e.target.value))}
-                                    className="scrubber strictness-slider"
-                                />
-                                <div className="strictness-labels">
-                                    {STRICTNESS_LEVELS.map((l, i) => (
-                                        <button
-                                            key={l.label}
-                                            className={`text-btn ${i === strictness ? 'strictness-active' : ''}`}
-                                            onClick={() => setStrictness(i)}
-                                        >
-                                            {l.label}
-                                        </button>
-                                    ))}
-                                </div>
-                                <p className="strictness-desc">{level.desc}</p>
+                                <MatchSlider level={strictness} onChange={setStrictness} />
+                                <p className="strictness-desc">
+                                    {MATCH_MARKS[Math.ceil(strictness)].desc}
+                                    {strictness > 0 && ` ${matchNumbers(strictness)}`}
+                                </p>
                             </div>
 
                             <div className="dedupe-videos-option">
@@ -1255,20 +1336,36 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
 
                     {step === 'bulk' && (() => {
                         const totals = pageTotals(bulkRows, fileInfos);
+                        // Beyond what the scan compared: it has to look again.
+                        const toScan = matches !== null && (strictness === 0 || strictness > matches.loosest);
                         const pages = pageCount(groups.length);
                         const total = reviewedBefore + groups.length;
                         const first = reviewedBefore + bulkPage * BULK_PAGE_SIZE + 1;
                         const last = Math.min(total, first + BULK_PAGE_SIZE - 1);
                         return (
                         <div className="step-bulk">
+                            {matches && (
+                                <div className="bulk-level" title={strictness > 0 ? matchNumbers(strictness) : undefined}>
+                                    <span>MATCH LEVEL: <span className="strictness-value">{matchLabel(strictness).toUpperCase()}</span></span>
+                                    <MatchSlider level={strictness} onChange={setStrictness} marks={false} />
+                                    {toScan && (
+                                        <button className="text-btn" disabled={busy} onClick={() => void startScan()}>Compare again at this level</button>
+                                    )}
+                                </div>
+                            )}
                             <div className="progress-indicator">
-                                Groups {first}–{last} of {total} · page {bulkPage + 1} / {pages}
+                                {groups.length === 0 ? 'No groups' : `Groups ${first}–${last} of ${total} · page ${bulkPage + 1} / ${pages}`}
                                 {suppressed > 0 && ` (${suppressed} already decided)`}
                                 {freedBytes > 0 && <span className="dedupe-freed"> · {formatBytes(freedBytes)} freed</span>}
                             </div>
 
                             <div className="bulk-rows">
-                                {!bulkMeasured && <div className="spinner"></div>}
+                                {groups.length === 0 && (
+                                    <p className="bulk-none">
+                                        Nothing left to review at this level. Move the slider right for looser matches.
+                                    </p>
+                                )}
+                                {groups.length > 0 && !bulkMeasured && <div className="spinner"></div>}
                                 {bulkMeasured && bulkRows.map((row, r) => (
                                     <div key={row.files[0]} className={`bulk-row bulk-mode-${row.mode} ${r === bulkFocus ? 'bulk-focused' : ''}`}
                                         onMouseEnter={() => setBulkFocus(r)}>
@@ -1322,12 +1419,12 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
                             </div>
 
                             <div className="group-actions">
-                                <button className="retro-button primary bulk-apply" disabled={!bulkMeasured || busy} onClick={() => void applyBulkPage()}>
+                                <button className="retro-button primary bulk-apply" disabled={!bulkMeasured || busy || groups.length === 0} onClick={() => void applyBulkPage()}>
                                     {totals.files === 0
                                         ? 'NOTHING TO TRASH — NEXT PAGE (ENTER)'
                                         : `TRASH ${totals.files} FROM ${totals.groups} GROUP${totals.groups > 1 ? 'S' : ''} · ${formatBytes(totals.bytes)} (ENTER)`}
                                 </button>
-                                <button className="text-btn" onClick={reviewOneByOne}>One group at a time</button>
+                                <button className="text-btn" disabled={groups.length === 0} onClick={reviewOneByOne}>One group at a time</button>
                             </div>
                             <div className="dedupe-hint">
                                 The best photo in each group is already kept · click or press 1–9 to keep or trash a photo · ↑↓ choose a row · K keep all · S skip · Space look closer

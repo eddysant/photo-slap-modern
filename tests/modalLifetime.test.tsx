@@ -181,6 +181,117 @@ describe('the duplicate finder', () => {
             expect(lastPut()).toBeNull();
         });
 
+        describe('and its match slider', () => {
+            // /lib/a, b and c are the same photo; d is a crop of c's, and e and f are only alike.
+            const all = ['a', 'b', 'c', 'd', 'e', 'f'].map(n => `/lib/${n}.jpg`);
+            const [a, b, c, d, e, f] = all;
+            const similar = (more: Partial<DedupeSession> = {}) => saved({
+                total: 1, trashedCount: 0, strictness: 2, groups: [[a, b, c, d]], stats: Object.fromEntries(all.map(p => [p, stat(10)])),
+                matches: { files: all, links: [[0, 1, 10], [1, 2, 10], [2, 3, 17], [4, 5, 28]], loosest: 3 }, ...more,
+            });
+            const groups = () => [...document.querySelectorAll('.bulk-row')].map(r => [...r.querySelectorAll('.bulk-tile')].map(t => t.getAttribute('title')));
+            const slide = async (level: number, wait = 400) => {
+                fireEvent.change(document.querySelector('.bulk-level input[type=range]')!, { target: { value: String(level) } });
+                await later(wait);
+            };
+            const begin = async (more: Partial<DedupeSession> = {}) => {
+                vi.useFakeTimers();
+                await open(similar(more));
+                await carryOn();
+            };
+
+            it('makes the groups of wherever it is put, without a scan', async () => {
+                await begin();
+                expect(groups()).toEqual([[a, b, c, d]]);
+                await slide(1.3);
+                expect(groups()).toEqual([[a, b, c]]);
+                await slide(2.8);
+                expect(groups()).toEqual([[a, b, c, d], [e, f]]);
+                expect(document.querySelector('.progress-indicator')!.textContent).toContain('Groups 1–2 of 2');
+                await later(1100);
+                expect(lastPut()).toMatchObject({ strictness: 2.8, total: 2, groups: [[a, b, c, d], [e, f]] });
+                expect(lastPut()!.matches!.links).toHaveLength(4);
+            });
+
+            it('keeps the picks made on a group that stays as it was', async () => {
+                await begin({ strictness: 2.8, total: 2, groups: [[a, b, c, d], [e, f]] });
+                fireEvent.click(document.querySelectorAll('.bulk-tile')[5]); // f too
+                await slide(3);
+                expect(kept()).toEqual([a, e, f]);
+                await slide(2);
+                expect(groups()).toEqual([[a, b, c, d]]);
+            });
+
+            it('trashes the page still waiting, and shows nothing again that was trashed or answered', async () => {
+                const many = Array.from({ length: 9 }, (_, i) => [`/lib/${i}-a.jpg`, `/lib/${i}-b.jpg`]);
+                const names = many.flat();
+                await begin({
+                    strictness: 2, total: 9, groups: many, stats: Object.fromEntries(names.map(p => [p, stat(10)])),
+                    matches: { files: names, links: many.map((_, i) => [i * 2, i * 2 + 1, i === 8 ? 20 : 10]), loosest: 4 },
+                });
+                const trashed = new Set<string>();
+                api.deleteFile.mockImplementation(async (path: string) => { trashed.add(path); return { ok: true }; });
+                api.getFileInfo.mockImplementation(async (paths: string[]) => Object.fromEntries(paths.filter(p => !trashed.has(p)).map(p => [p, stat(10)])));
+                fireEvent.keyDown(document.body, { key: 'k' }); // the first pair are both staying
+                fireEvent.keyDown(document.body, { key: 'Enter' });
+                await later(100);
+                expect(trashed.size).toBe(0);
+                await slide(3, 1500);
+                expect([...trashed]).toEqual(many.slice(1, 8).map(pair => pair[1]));
+                expect(groups()).toEqual([many[8]]);
+                await slide(1);
+                expect(groups()).toEqual([]);
+                expect(document.body.textContent).toContain('Nothing left to review at this level');
+                fireEvent.keyDown(document.body, { key: 'Enter' }); // nothing to apply
+                await later(1100);
+                expect(document.querySelector('.step-bulk')).not.toBeNull();
+                expect(lastPut()!.groups).toEqual([many[8]]); // the last thing there was to come back to
+                await slide(2);
+                expect(groups()).toEqual([many[8]]);
+            });
+
+            it('leaves the page alone when the drive does not answer', async () => {
+                await begin();
+                api.getFileInfo.mockResolvedValue({});
+                await slide(1);
+                expect(groups()).toEqual([[a, b, c, d]]);
+                expect((document.querySelector('.bulk-level input') as HTMLInputElement).value).toBe('2'); // where the page still is
+                expect((document.querySelector('.bulk-apply') as HTMLButtonElement).disabled).toBe(false);
+            });
+
+            it('offers another scan past where the last one looked', async () => {
+                await begin();
+                const again = () => screen.queryByRole('button', { name: /compare again/i });
+                expect(again()).toBeNull();
+                await slide(3.1);
+                expect(groups()).toEqual([[a, b, c, d]]);
+                expect(again()).not.toBeNull();
+                api.scanDedupeFiles = vi.fn(() => new Promise(() => { }));
+                fireEvent.click(again()!);
+                await settle();
+                expect(api.scanDedupeFiles).toHaveBeenCalledWith(['/lib'], 'images');
+                await later(1100);
+                expect(lastPut()).not.toBeNull(); // the review is not given up for a scan that may be closed
+            });
+
+            it('is not there for a review saved without it, or an exact one', async () => {
+                await open(saved());
+                await carryOn();
+                expect(document.querySelector('.bulk-row')).not.toBeNull();
+                expect(document.querySelector('.bulk-level')).toBeNull();
+            });
+        });
+
+        it('is saved when the window is taken away, and not some time after', async () => {
+            vi.useFakeTimers();
+            const { unmount } = await open(saved());
+            await carryOn();
+            unmount();
+            expect(api.putDedupeSession).toHaveBeenCalledTimes(1);
+            await later(5000);
+            expect(api.putDedupeSession).toHaveBeenCalledTimes(1);
+        });
+
         it('is saved on the way out, without waiting', async () => {
             await open(saved());
             await carryOn();

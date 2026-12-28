@@ -3,7 +3,10 @@ import {
     ORIENTATIONS, PIXELS, SIDE, bitsSet, findPairs, fingerprintOf, fit, isBlankPrint, isFingerprint, isTurned,
     orient, pictureOf, readFingerprint,
 } from '../src/photoMatch';
-import { CLOSENESS, createGroups, groupsFrom, pairsIn, workersFor } from '../src/similarity';
+import {
+    CLOSENESS, LEVEL_STEP, LOOSEST, type Link, closenessAt, createGroups, groupsAt, linksIn, lookAsFarAs,
+    matchesFrom, neededLinks, notchFor, settleLevel, workersFor,
+} from '../src/similarity';
 
 /** A made-up scene: soft shapes at places of its own, `seed` saying where. */
 function scene(seed: number) {
@@ -69,8 +72,14 @@ const turned = (print: string, o: number) => {
     return fingerprintOf(rgba, ratio);
 };
 
-const alike = (a: string, b: string, how: keyof typeof CLOSENESS) =>
-    pairsIn([a, b], CLOSENESS[how], { of: 1, mine: 0 }).length > 0;
+type Mark = keyof typeof CLOSENESS;
+const MARKS: Mark[] = ['strict', 'normal', 'loose', 'loosest'];
+const levelOf = (how: Mark) => MARKS.indexOf(how) + 1;
+const ALONE = { of: 1, mine: 0 };
+
+/** By a scan that went all the way, asked about one mark. */
+const alike = (a: string, b: string, how: Mark) =>
+    linksIn([a, b], LOOSEST, ALONE).some(([, , notch]) => notch <= levelOf(how) / LEVEL_STEP);
 
 describe('a fingerprint', () => {
     it('is the picture, small enough to keep thousands of', () => {
@@ -105,7 +114,7 @@ describe('a fingerprint', () => {
 
 describe('copies of a photo', () => {
     const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
-    const every = (how: keyof typeof CLOSENESS, copy: (seed: number) => string) =>
+    const every = (how: Mark, copy: (seed: number) => string) =>
         seeds.filter(seed => alike(photo(seed), copy(seed), how) && alike(copy(seed), photo(seed), how)).length;
 
     it.each([
@@ -113,7 +122,7 @@ describe('copies of a photo', () => {
         ['darker', (v: number) => v * 0.7],
         ['with more contrast', (v: number) => (v - 128) * 1.25 + 128],
     ])('are found on every setting when they are %s', (_what, tone) => {
-        for (const how of ['strict', 'normal', 'loose'] as const) expect(every(how, seed => photo(seed, { tone }))).toBe(seeds.length);
+        for (const how of MARKS) expect(every(how, seed => photo(seed, { tone }))).toBe(seeds.length);
     });
 
     it.each<[string, Taken]>([
@@ -137,9 +146,7 @@ describe('copies of a photo', () => {
 
     it('and other photos are not copies', () => {
         const prints = Array.from({ length: 150 }, (_, i) => photo(i + 1));
-        for (const how of ['strict', 'normal', 'loose'] as const) {
-            expect(pairsIn(prints, CLOSENESS[how], { of: 1, mine: 0 })).toEqual([]);
-        }
+        expect(linksIn(prints, levelOf('loose'), ALONE)).toEqual([]);
     });
 });
 
@@ -178,14 +185,20 @@ describe('a library', () => {
         ...Array.from({ length: 40 }, (_, i) => photo(i + 1, { size: 0.9, x: 0.05 })),
     ];
     const hashes = prints.map((hash, i) => ({ path: `/${i}.jpg`, hash }));
-    const groupedBy = (of: number) => groupsFrom(hashes,
-        Array.from({ length: of }, (_, mine) => pairsIn(prints, CLOSENESS.normal, { of, mine })).flat());
+    const foundBy = (of: number, loosest: number) => matchesFrom(hashes,
+        Array.from({ length: of }, (_, mine) => linksIn(prints, loosest, { of, mine })).flat(), loosest);
+    const groupedBy = (of: number) => groupsAt(foundBy(of, 2), 2);
 
     it('gives the same groups however many workers share it', () => {
         const alone = groupedBy(1);
         expect(alone).toEqual(Array.from({ length: 40 }, (_, i) => [`/${i}.jpg`, `/${i + 40}.jpg`]));
         expect(groupedBy(2)).toEqual(alone);
         expect(groupedBy(3)).toEqual(alone);
+    });
+
+    it('gives the same groups at a level whether the scan stopped there or went on', () => {
+        const all = foundBy(1, LOOSEST);
+        for (const level of [1, 1.4, 2, 2.5, 3]) expect(groupsAt(all, level)).toEqual(groupsAt(foundBy(2, level), level));
     });
 
     it('leaves out what has no fingerprint, and says how far it has got', () => {
@@ -216,11 +229,95 @@ describe('groups', () => {
         expect(groups.list()).toEqual([[1, 2, 4], [3, 5]]);
     });
 
-    it('are the same whatever order the pairs came in', () => {
-        const pairs: [number, number][] = [[0, 5], [5, 3], [1, 4], [4, 2], [6, 7]];
+    it('are the same whatever order the links came in, and hold only what is needed', () => {
+        const links: Link[] = [[0, 5, 10], [5, 3, 12], [0, 3, 30], [1, 4, 20], [4, 2, 20], [6, 7, 40]];
         const hashes = Array.from({ length: 9 }, (_, i) => ({ path: `/${i}`, hash: '' }));
-        const expected = [['/0', '/3', '/5'], ['/1', '/2', '/4'], ['/6', '/7']];
-        expect(groupsFrom(hashes, pairs)).toEqual(expected);
-        expect(groupsFrom(hashes, [...pairs].reverse().map(([a, b]) => [b, a] as const))).toEqual(expected);
+        const found = matchesFrom(hashes, links, 4);
+        expect(found.files).toEqual(['/0', '/1', '/2', '/3', '/4', '/5', '/6', '/7']); // no /8
+        expect(found.links).toHaveLength(5); // /0 and /3 are joined by /5 before they are by themselves
+        const atEach = (m: typeof found) => [1, 1.2, 2, 3.9, 4].map(level => groupsAt(m, level));
+        expect(atEach(found)).toEqual([
+            [['/0', '/5']],
+            [['/0', '/3', '/5']],
+            [['/0', '/3', '/5'], ['/1', '/2', '/4']],
+            [['/0', '/3', '/5'], ['/1', '/2', '/4']],
+            [['/0', '/3', '/5'], ['/1', '/2', '/4'], ['/6', '/7']],
+        ]);
+        const backwards = [...links].reverse().map(([a, b, notch]): Link => [b, a, notch]);
+        expect(atEach(matchesFrom(hashes, backwards, 4))).toEqual(atEach(found));
+    });
+
+    it('come out the same from the needed links as from all of them, at every level', () => {
+        let seed = 5;
+        const next = (n: number) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+        for (let round = 0; round < 40; round++) {
+            const links = Array.from({ length: 60 }, (): Link => [next(30), next(30), 10 + next(31)]);
+            const needed = neededLinks(30, links);
+            expect(needed.length).toBeLessThan(30);
+            for (let notch = 10; notch <= 40; notch++) {
+                const joined = (some: Link[]) => {
+                    const groups = createGroups(30);
+                    for (const [a, b, at] of some) if (at <= notch) groups.join(a, b);
+                    return groups.list();
+                };
+                expect(joined(needed)).toEqual(joined(links));
+            }
+        }
+    });
+});
+
+describe('the match slider', () => {
+    const levels = Array.from({ length: 31 }, (_, i) => settleLevel(1 + i / 10));
+
+    it('asks at its marks for what they were set to', () => {
+        expect(LOOSEST).toBe(MARKS.length);
+        for (const how of MARKS) expect(closenessAt(levelOf(how))).toEqual(CLOSENESS[how]);
+    });
+
+    it('asks for something between them, in between', () => {
+        const half = closenessAt(1.5);
+        expect(half.likeness).toBeCloseTo(0.96);
+        expect(half.overlap).toBeCloseTo(0.65);
+        expect(half.whole).toBe(false);
+        expect(closenessAt(2.5).code).toBe(13);
+        for (let i = 1; i < levels.length; i++) {
+            expect(closenessAt(levels[i]).likeness).toBeLessThan(closenessAt(levels[i - 1]).likeness);
+        }
+    });
+
+    it('takes two photos for one from the first level they are alike enough for', () => {
+        expect(notchFor({ code: 3, likeness: 0.98, overlap: 0.95, whole: true })).toBe(10);
+        expect(notchFor({ code: 3, likeness: 0.98, overlap: 0.95, whole: false })).toBe(11); // mirrored, say
+        expect(notchFor({ code: 3, likeness: 0.96, overlap: 0.95, whole: true })).toBe(15);
+        expect(notchFor({ code: 3, likeness: 0.98, overlap: 0.7, whole: false })).toBe(14); // cropped
+        expect(notchFor({ code: 15, likeness: 0.99, overlap: 1, whole: true })).toBe(35);
+        expect(notchFor({ code: 3, likeness: 0.88, overlap: 1, whole: true })).toBe(Infinity);
+        // Loose wants more in common than Normal does; what Normal found stays found.
+        expect(notchFor({ code: 3, likeness: 0.955, overlap: 0.41, whole: false })).toBe(20);
+    });
+
+    it('stops at exact, or somewhere from Strict to Loosest', () => {
+        expect([0, 0.3, 0.6, 1, 1.24, 2.3000000000000003, 9, NaN].map(settleLevel)).toEqual([0, 0, 1, 1, 1.2, 2.3, 4, 0]);
+    });
+
+    it('has a small library compared all the way, and a large one as far as it was asked to be', () => {
+        expect(lookAsFarAs(1, 3000)).toBe(LOOSEST);
+        expect([1, 1.2, 2, 2.1, 4].map(level => lookAsFarAs(level, 50_000))).toEqual([1, 2, 2, 3, 4]);
+    });
+
+    it('parts a photo from its crops as it is moved, the heavier ones first', () => {
+        const from = (size: number) => linksIn([photo(1), photo(1, { size })], LOOSEST, ALONE)[0][2];
+        expect(from(1)).toBe(10);
+        expect(from(0.95)).toBeLessThan(from(0.88));
+        expect(from(0.88)).toBeLessThan(from(0.75));
+        expect(from(0.75)).toBeLessThanOrEqual(20);
+    });
+
+    it('does not line up every pair of a long burst', () => {
+        const burst = Array.from({ length: 200 }, (_, i) => photo(4, { x: (i % 20) * 0.0005, tone: v => v * (1 - i / 4000) }));
+        const started = performance.now();
+        expect(linksIn(burst, LOOSEST, ALONE)).toHaveLength(199);
+        // Every pair of them, both ways round, is forty thousand: ten seconds or more.
+        expect(performance.now() - started).toBeLessThan(5000);
     });
 });
