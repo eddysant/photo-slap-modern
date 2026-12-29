@@ -39,6 +39,7 @@ import { decodeHeicImage } from './lazyDeps'
 import { inspectBmp } from './bmpStructure'
 import { isHeic, isScalableImage, needsTranscode } from '../src/formats'
 import { isThings } from '../src/things'
+import { isQuality } from '../src/quality'
 import { inspectHeifStructure } from './heifStructure'
 import { fittedDim, parseBox, type PhotoShape } from './displayFit'
 import { createUpscaleStore } from './upscaled'
@@ -1191,8 +1192,10 @@ const openNotes = <T,>(name: string, version: number, isValue: (value: unknown) 
     },
   };
 };
-const photoNotes = new Map([
+const photoNotes = new Map<string, ReturnType<typeof openNotes>>([
   ['things', openNotes('things.json', 1, isThings)],
+  ['quality', openNotes('quality.json', 1, isQuality)],
+  ['kept', openNotes('kept-shots.json', 1, value => typeof value === 'boolean')],
 ]);
 
 ipcMain.handle('notes:get', (_event, kind: string, paths: string[]) =>

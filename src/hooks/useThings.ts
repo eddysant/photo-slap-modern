@@ -65,7 +65,7 @@ function createLooker({ onFound, onProgress }: Report) {
             await scanPhotos<number[]>(paths, {
                 kind: 'things',
                 look,
-                onFound,
+                onFound: found => { if (!isStopped) onFound(found); },
                 onProgress: (done, total) => onProgress(done / total),
                 isWanted: path => {
                     if (!wanted.has(path)) asked.delete(path); // another folder has been opened since

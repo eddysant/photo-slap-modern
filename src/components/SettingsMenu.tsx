@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { FiActivity, FiFolder, FiLayers, FiPieChart, FiWind, FiX } from 'react-icons/fi';
+import { FiActivity, FiFolder, FiLayers, FiPieChart, FiThumbsDown, FiWind, FiX } from 'react-icons/fi';
 import { SETTINGS_PRESETS, type SettingsPresetName } from '../settingsPresets';
 import type { MetadataStorage } from '../hooks/useLibraryMeta';
 import {
@@ -85,6 +85,7 @@ interface SettingsMenuProps {
     onFindDuplicates: () => void;
     onScanHealth: () => void;
     onSpaceReport: () => void;
+    onBadShots: () => void;
     /** Absent where mediate cannot run, which is everywhere but macOS. */
     onCleanUp?: () => void;
     /** Notices that went past, newest first — including any held back behind an Undo. */
@@ -254,6 +255,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
                         <div className="tool-grid">
                             {props.hasFiles && <button className="retro-button compact" onClick={props.onShowInFinder}><FiFolder /> Show in Finder</button>}
                             <button className="retro-button compact" onClick={props.onFindDuplicates}><FiLayers /> Find Duplicates</button>
+                            <button className="retro-button compact" onClick={props.onBadShots}><FiThumbsDown /> Find Bad Shots</button>
                             <button className="retro-button compact" onClick={props.onScanHealth}><FiActivity /> Library Health</button>
                             <button className="retro-button compact" onClick={props.onSpaceReport}><FiPieChart /> Space Report</button>
                             {props.onCleanUp && <button className="retro-button compact" onClick={props.onCleanUp}><FiWind /> Clean Up with mediate</button>}

@@ -1,11 +1,11 @@
 /**
  * Looking at every photo once and remembering what was seen, for the search by
- * what is in a photo. Main keeps the answers
- * against each file's size and date (`electron/photoNotes.ts`), so a photo is
+ * what is in a photo and the page of bad shots.
+ * Main keeps the answers against each file's size and date (`electron/photoNotes.ts`), so a photo is
  * looked at again only when it has been edited.
  */
 
-export type NoteKind = 'things';
+export type NoteKind = 'things' | 'quality' | 'kept';
 
 export interface ScanOptions<T> {
     kind: NoteKind;
@@ -34,7 +34,7 @@ export async function scanPhotos<T>(paths: readonly string[], options: ScanOptio
     let passedOnAt = Date.now();
     const passOn = () => {
         passedOnAt = Date.now();
-        if (found.size === 0 || isStopped()) return;
+        if (found.size === 0) return;
         onFound(found);
         found = new Map();
     };
