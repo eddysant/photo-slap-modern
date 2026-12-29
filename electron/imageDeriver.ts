@@ -241,7 +241,7 @@ export function createImageDeriver(options: ImageDeriverOptions) {
     }
 
     async function run(
-        filePath: string, maxDim: number | null, fileKey: string | null, asPng: boolean, type: string,
+        filePath: string, maxDim: number | null, fileKey: string | null, asPng: boolean, type: string, keep: boolean,
     ): Promise<Derived> {
         const heic = isHeic(filePath);
         const source = heic && maxDim ? await findSource(filePath, fileKey, maxDim) : null;
@@ -269,7 +269,7 @@ export function createImageDeriver(options: ImageDeriverOptions) {
                 ? await pipeline.png().toBuffer()
                 : await pipeline.jpeg({ quality: 90 }).toBuffer();
 
-            if (fileKey) remember(fileKey, maxDim ?? FULL, asPng ? 'png' : 'jpg', buffer);
+            if (fileKey && keep) remember(fileKey, maxDim ?? FULL, asPng ? 'png' : 'jpg', buffer);
             return { buffer, type };
         });
     }
@@ -279,8 +279,10 @@ export function createImageDeriver(options: ImageDeriverOptions) {
      * exists because full-resolution camera photos (often 48MP) become ~200MB
      * GPU textures — several of those alive at once during a transition
      * causes texture thrash and visible artifacts.
+     *
+     * Without `keep` one already on disk is used, but a new one is not put there.
      */
-    async function derive(filePath: string, maxDim: number | null): Promise<Derived> {
+    async function derive(filePath: string, maxDim: number | null, keep = true): Promise<Derived> {
         const asPng = /\.png$/i.test(filePath); // keep alpha for PNGs
         const type = asPng ? 'image/png' : 'image/jpeg';
         const dim = maxDim ?? FULL;
@@ -301,7 +303,7 @@ export function createImageDeriver(options: ImageDeriverOptions) {
         const existing = running?.get(dim);
         if (existing) return existing;
 
-        const job = run(filePath, maxDim, fileKey, asPng, type).finally(() => {
+        const job = run(filePath, maxDim, fileKey, asPng, type, keep).finally(() => {
             const map = inFlight.get(filePath);
             if (!map) return;
             map.delete(dim);

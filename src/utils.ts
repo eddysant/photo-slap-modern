@@ -39,6 +39,12 @@ export function getDisplayUrl(
     return version ? `${sized}&v=${encodeURIComponent(version)}` : sized;
 }
 
+/** A variant to look at once, for a scan of the whole library: main does not keep it. */
+export function getPassingUrl(filePath: string, dim: number): string {
+    const url = getDisplayUrl(filePath, dim);
+    return `${url}${url.includes('?') ? '&' : '?'}keep=no`;
+}
+
 /**
  * The enlarged copy of a small photo (`hooks/useUpscaled.ts`), `dim` on its
  * longest side. If main no longer has it, this is the photo as it is.

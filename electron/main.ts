@@ -33,10 +33,12 @@ import { createExitWork, createSerialQueue } from './exitWork'
 import { fileStamp, openStampedCacheFile, LIBRARY_SIZED_MAX_ENTRIES } from './stampedCache'
 import { lookupDates, DATE_CACHE_VERSION } from './dateTaken'
 import { isFingerprint } from '../src/photoMatch'
+import { lookupNotes, storeNotes } from './photoNotes'
 import { lookupHashes, storeHashes, HASH_CACHE_VERSION, HASH_CACHE_FLUSH_MS } from './perceptualHashCache'
 import { decodeHeicImage } from './lazyDeps'
 import { inspectBmp } from './bmpStructure'
 import { isHeic, isScalableImage, needsTranscode } from '../src/formats'
+import { isThings } from '../src/things'
 import { inspectHeifStructure } from './heifStructure'
 import { fittedDim, parseBox, type PhotoShape } from './displayFit'
 import { createUpscaleStore } from './upscaled'
@@ -309,7 +311,8 @@ async function handleMediaRequest(request: Request): Promise<Response> {
 
   if (maxDim || needsTranscode(filePath)) {
     try {
-      const { buffer, type } = await deriveImage(filePath, maxDim);
+      // A scan of the whole library asks for each photo once: kept, those would push out the slides.
+      const { buffer, type } = await deriveImage(filePath, maxDim, url.searchParams.get('keep') !== 'no');
       // A view, not `new Uint8Array(buffer)`, which copies every byte.
       return new Response(new Uint8Array(buffer.buffer as ArrayBuffer, buffer.byteOffset, buffer.byteLength), {
         // Chromium keeps no HTTP cache for a custom scheme, and never sends a
@@ -1173,6 +1176,29 @@ ipcMain.handle('dedupe:hashes:put', async (_event, entries: unknown) => {
   return stored;
 });
 
+// What looking at each photo has told us, one file for each kind of question.
+// Bump a version when what is asked, or what is asked with, changes.
+const openNotes = <T,>(name: string, version: number, isValue: (value: unknown) => value is T) => {
+  const file = openStampedCacheFile<T>(() => path.join(app.getPath('userData'), name), version, isValue,
+    { max: LIBRARY_SIZED_MAX_ENTRIES, flushDelayMs: HASH_CACHE_FLUSH_MS });
+  return {
+    file,
+    get: async (paths: string[]) => lookupNotes(filterAllowedPaths(paths), await file.cache()),
+    put: async (entries: unknown) => {
+      const stored = storeNotes(entries, await file.cache(), isValue, isAllowedPath);
+      if (stored > 0) file.scheduleFlush();
+      return stored;
+    },
+  };
+};
+const photoNotes = new Map([
+  ['things', openNotes('things.json', 1, isThings)],
+]);
+
+ipcMain.handle('notes:get', (_event, kind: string, paths: string[]) =>
+  photoNotes.get(kind)?.get(paths) ?? { known: {}, stamps: {} });
+ipcMain.handle('notes:put', (_event, kind: string, entries: unknown) => photoNotes.get(kind)?.put(entries) ?? 0);
+
 // The duplicate review as it was last left (src/dedupeSession.ts). In a file of
 // its own: thousands of groups of paths would weigh on every settings write.
 const sessionFile = () => path.join(app.getPath('userData'), 'dedupe-session.json');
@@ -1567,7 +1593,7 @@ app.on('will-quit', event => {
   settings.close()
   mediaWatcher.close()
   // The delay may still be holding the last batch of a scan.
-  for (const cache of [dateCacheFile, hashCacheFile]) {
+  for (const cache of [dateCacheFile, hashCacheFile, ...[...photoNotes.values()].map(n => n.file)]) {
     if (cache.pending) void exitWork.track(cache.flush())
   }
   if (exitWork.pending > 0 && !exitWaited) {

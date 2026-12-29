@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FiAlertTriangle, FiFilm, FiHeart, FiSearch, FiCheckSquare, FiTrash2, FiX } from 'react-icons/fi';
 import { getDisplayUrl, getFileUrl, thumbDisplayDim } from '../utils';
+import { thingsAmong, type FoundThings } from '../things';
 import { filterGridFiles, type GridCullingFilter, type GridHealthFilter, type GridRatingFilter } from '../gridFilters';
 import { moveSelection, GRID_SIZES, type GridSize } from '../gridNav';
 import { usePersistedState } from '../hooks/usePersistedState';
@@ -15,6 +16,8 @@ interface GridViewProps {
     ratings: Record<string, number>;
     cullingDecisions: Record<string, CullingDecision>;
     healthIssues: Record<string, LibraryHealthCategory[]> | null;
+    /** What is in each photo, and how far looking has got; null when that is off. */
+    things: { found: FoundThings; progress: number | null } | null;
     quickMoveFolders: (string | null)[];
     onSelect: (index: number) => void;
     onClose: () => void;
@@ -39,7 +42,7 @@ const OVERLAY_PAD_TOP = 48;
  * visible slice) so folders with tens of thousands of photos stay smooth.
  */
 export function GridView({
-    files, currentIndex, favorites, fileTags, tagNames, ratings, cullingDecisions, healthIssues, quickMoveFolders,
+    files, currentIndex, favorites, fileTags, tagNames, ratings, cullingDecisions, healthIssues, things, quickMoveFolders,
     onSelect, onClose, onBatchFavorite, onBatchTag, onBatchRating, onBatchCulling, onBatchDelete, onBatchMove, onScanHealth,
 }: GridViewProps) {
     const [filter, setFilter] = useState('');
@@ -78,6 +81,7 @@ export function GridView({
         return () => observer.disconnect();
     }, []);
 
+    const found = things?.found ?? null;
     const visible = useMemo(() => filterGridFiles(files, {
         query: filter,
         favoritesOnly: favsOnly,
@@ -91,7 +95,9 @@ export function GridView({
         healthIssues,
         ratings,
         culling: cullingDecisions,
-    }), [files, filter, favsOnly, tagFilter, healthFilter, ratingFilter, cullingFilter, favorites, fileTags, healthIssues, ratings, cullingDecisions]);
+        things: found,
+    }), [files, filter, favsOnly, tagFilter, healthFilter, ratingFilter, cullingFilter, favorites, fileTags, healthIssues, ratings, cullingDecisions, found]);
+    const thingsHere = useMemo(() => (found ? thingsAmong(files, found) : []), [files, found]);
 
     /**
      * The keyboard's place in the grid, as a position in the filtered list.
@@ -260,7 +266,7 @@ export function GridView({
                 <FiSearch size={16} />
                 <input
                     className="grid-filter"
-                    placeholder="Filter by filename…"
+                    placeholder={things ? 'Name, or dog, car…' : 'Filter by filename…'}
                     value={filter}
                     autoFocus
                     onChange={e => setFilter(e.target.value)}
@@ -272,6 +278,13 @@ export function GridView({
                         }
                     }}
                 />
+                {things && (
+                    <select className="grid-tag-select grid-things" value="" title="What is in the photos"
+                        onChange={e => { setFilter(e.target.value); e.target.blur(); }}>
+                        <option value="">{things.progress === null ? 'In photos…' : `Looking… ${Math.floor(things.progress * 100)}%`}</option>
+                        {thingsHere.map(t => <option key={t.name} value={t.name}>{t.name} ({t.count.toLocaleString()})</option>)}
+                    </select>
+                )}
                 <button
                     className={`grid-chip ${favsOnly ? 'on' : ''}`}
                     onClick={() => setFavsOnly(v => !v)}

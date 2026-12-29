@@ -1,6 +1,6 @@
-import fs from 'node:fs/promises'
 import { isFingerprint } from '../src/photoMatch'
-import { fileStamp, type StampedCache } from './stampedCache'
+import { lookupNotes, storeNotes } from './photoNotes'
+import type { StampedCache } from './stampedCache'
 
 /**
  * Fingerprints a duplicate scan has already made ("hashes", below: that is
@@ -34,46 +34,10 @@ export const HASH_CACHE_VERSION = 2;
  */
 export const HASH_CACHE_FLUSH_MS = 15_000;
 
-export interface KnownHashes {
-    /** Hashes still good for the file as it is now. */
-    known: Record<string, string>;
-    /** The stamp of every file that could be stat'd, to be handed back with a new hash. */
-    stamps: Record<string, string>;
-}
-
-export async function lookupHashes(paths: string[], cache: StampedCache<string>): Promise<KnownHashes> {
-    const known: Record<string, string> = {};
-    const stamps: Record<string, string> = {};
-    let next = 0;
-    const worker = async () => {
-        while (next < paths.length) {
-            const p = paths[next++];
-            try {
-                const stat = await fs.stat(p);
-                const stamp = fileStamp(stat.size, stat.mtimeMs);
-                stamps[p] = stamp;
-                const hash = cache.get(p, stamp);
-                if (hash !== undefined) known[p] = hash;
-            } catch {
-                // gone since it was listed — nothing to say about it
-            }
-        }
-    };
-    await Promise.all(Array.from({ length: 16 }, worker));
-    return { known, stamps };
-}
-
-export interface NewHash { path: string; stamp: string; hash: string; }
+export const lookupHashes = lookupNotes<string>;
 
 /** Returns how many were kept; anything malformed is dropped rather than stored. */
 export function storeHashes(entries: unknown, cache: StampedCache<string>, isAllowed: (p: string) => boolean): number {
     if (!Array.isArray(entries)) return 0;
-    let stored = 0;
-    for (const entry of entries as Partial<NewHash>[]) {
-        if (!entry || typeof entry.path !== 'string' || typeof entry.stamp !== 'string') continue;
-        if (!isFingerprint(entry.hash) || !isAllowed(entry.path)) continue;
-        cache.set(entry.path, entry.stamp, entry.hash);
-        stored++;
-    }
-    return stored;
+    return storeNotes(entries.map(e => e && { ...e, value: e.hash }), cache, isFingerprint, isAllowed);
 }

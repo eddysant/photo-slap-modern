@@ -31,6 +31,7 @@ import { usePlayableList } from './hooks/usePlayableList'
 import { useSlideDecorations } from './hooks/useSlideDecorations'
 import { useShownPhotos } from './hooks/useShownPhotos'
 import { useSlideBox, useSlideSource } from './hooks/useSlideSource'
+import { useThings } from './hooks/useThings'
 import { useSubjects } from './hooks/useSubjects'
 import { useUpscaled } from './hooks/useUpscaled'
 import { useVideoUpscaling } from './hooks/useVideoUpscaling'
@@ -120,6 +121,7 @@ function App() {
   const [sortOrder, setSortOrder] = usePersistedState<SortOrder>('sortOrder', 'name')
   const [quickMoveFolders, setQuickMoveFolders] = usePersistedState<(string | null)[]>('quickMoveFolders', [null, null, null])
   const [showSlideTimer, setShowSlideTimer] = usePersistedState('showSlideTimer', true)
+  const [isThingSearch, setIsThingSearch] = usePersistedState('isThingSearch', false)
   const [onThisDay, setOnThisDay] = usePersistedState('onThisDay', false)
   const today = useToday(onThisDay)
   const [frameMode, setFrameMode] = usePersistedState('frameMode', false)
@@ -183,6 +185,8 @@ function App() {
   // the user has asked for this library to be left alone.
   const meta = useLibraryMeta(currentDirs, metadataStorage);
   const { favorites, fileTags, tagNames, ratings, cullingDecisions } = meta;
+
+  const things = useThings(allFiles, isThingSearch);
 
   // The playable list: everything the open folders hold, narrowed by the
   // filters and put in order, with the viewer's position resolved against it
@@ -1285,6 +1289,8 @@ function App() {
         remoteQr={remoteQr}
         favoritesOnly={favoritesOnly}
         onToggleFavoritesOnly={() => setFavoritesOnly(prev => !prev)}
+        isThingSearch={isThingSearch}
+        onToggleThingSearch={() => setIsThingSearch(!isThingSearch)}
         onThisDay={onThisDay}
         onToggleOnThisDay={() => setOnThisDay(!onThisDay)}
         tagFilter={tagFilter}
@@ -1616,6 +1622,7 @@ function App() {
           ratings={ratings}
           cullingDecisions={cullingDecisions}
           healthIssues={healthReport ? healthIssues : null}
+          things={things}
           quickMoveFolders={quickMoveFolders}
           onSelect={(i) => {
             jumpFrom('grid', i, currentIndex);

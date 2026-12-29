@@ -179,6 +179,9 @@ interface Window {
         scanDedupeFiles: (dirs: string[], kind: 'images' | 'videos') => Promise<string[]>;
         /** Hashes an earlier scan computed that are still good, plus each file's current stamp. */
         getCachedHashes: (paths: string[]) => Promise<{ known: Record<string, string>; stamps: Record<string, string> }>;
+        /** What has been worked out about these photos before (`src/photoScan.ts`), and every file's stamp. */
+        getPhotoNotes: (kind: string, paths: string[]) => Promise<{ known: Record<string, unknown>; stamps: Record<string, string> }>;
+        putPhotoNotes: (kind: string, entries: { path: string; stamp: string; value: unknown }[]) => Promise<number>;
         putCachedHashes: (entries: { path: string; stamp: string; hash: string }[]) => Promise<number>;
         /** The duplicate review as it was last left, or null. */
         getDedupeSession: () => Promise<import('./dedupeSession').DedupeSession | null>;
