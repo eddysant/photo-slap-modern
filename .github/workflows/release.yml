@@ -7,7 +7,7 @@
 # for one on Linux: it starts this workflow again to run `publish`, as often as
 # it takes. scripts/ci-mac.sh says why.
 name: Release
-# ci-mac.sh finds the run it started by this title.
+# Says which run asked for it, in the list of runs.
 run-name: ${{ inputs.runner && format('{0} for run {1}', inputs.runner, inputs.parent) || '' }}
 
 on:

@@ -100,7 +100,7 @@ function connect(page) {
 const userData = isolatedUserData('folder');
 
 const before = await fs.readdir(TARGET);
-const mediaExt = /\.(jpg|jpeg|png|gif|webp|bmp|heic|heif|mp4|mov|webm|mkv|ogg)$/i;
+const mediaExt = /\.(jpg|jpeg|jfif|png|gif|webp|bmp|avif|heic|heif|tif|tiff|mp4|m4v|mov|webm|mkv|ogg|gifv)$/i;
 
 // scanDirectory recurses and skips dotfiles, so the expectation has to too.
 async function walk(dir) {
@@ -329,7 +329,7 @@ try {
          * the transcode and comes back 200 — and asking that file for a range
          * called correct behaviour a failure.
          */
-        const raw = files.find(f => f.type === 'video' || !/\\.(heic|heif)$/i.test(f.name));
+        const raw = files.find(f => f.type === 'video' || !/\\.(heic|heif|tiff?)$/i.test(f.name));
         const range = raw ? (await fetch(url(raw.path), { headers: { Range: 'bytes=0-99' } })).status : null;
         /*
          * The decode is the check, so its failure has to be reported rather

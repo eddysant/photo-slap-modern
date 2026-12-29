@@ -1166,6 +1166,60 @@
   margin: 40px auto;
 }
 
+/* Bad shots */
+.shot-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.shot-kinds .strictness-active {
+  color: #00aaff;
+}
+
+.shot-note,
+.shot-warn {
+  margin: 8px 0;
+  text-align: center;
+  font-size: var(--text-sm);
+  color: #999;
+}
+
+.shot-warn {
+  margin: 6px 0 0;
+  color: #ffb84d;
+}
+
+.shot-grid {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+/* The whole page should be in sight: Enter answers for all of it. */
+.group-actions .shot-apply {
+  padding: 10px 24px;
+  font-size: var(--text-md);
+}
+
+.shot-tile .dedupe-tile-media {
+  aspect-ratio: 4 / 3;
+}
+
+.shot-tile.marked {
+  border-color: #ff5566;
+}
+
+.shot-tile.marked .dedupe-tile-verdict {
+  color: #ff5566;
+}
+
+.shot-kept {
+  max-width: none;
+  margin-top: 8px;
+}
+
 /* Exact duplicates: one summary and one button instead of a group at a time */
 .step-exact {
   display: flex;

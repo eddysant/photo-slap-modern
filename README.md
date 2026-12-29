@@ -27,6 +27,7 @@ Open a folder from the start screen, drag one onto the window, or run `photo-sla
 - **Upscale small photos** fills the window with a sharper copy of a low-resolution photo. It runs on your Mac's graphics processor and never changes your files. The extra detail is a guess, so very small faces can look slightly drawn. Turn it on in Options.
 - **Upscale small videos** sharpens a low-resolution video as it plays, up to four times its size. It adds no detail that isn't there, and if your Mac can't keep up the video simply plays as it is. Turn it on in Options.
 - **Ken Burns** pan and zoom, **zoom in** with the scroll wheel or a pinch, and a **camera details** overlay.
+- **On This Day** plays the photos and videos from around today's date in past years, and says how long ago each one was. Turn it on in Options.
 - **Fills the space** around a photo with a blurred copy of it, or its own colour, instead of black bars.
 - **New photos join the show** as you copy or sync them into the folder — no need to reopen it.
 - **An unplugged drive pauses the show** instead of emptying it. Plug it back in and the show picks up where it was.
@@ -48,6 +49,12 @@ Open a folder from the start screen, drag one onto the window, or run `photo-sla
 
 ![Reviewing similar photos a page at a time](docs/screenshots/duplicates.jpg)
 
+## Find the bad shots
+
+**Find Bad Shots** looks for blurry photos, ones that came out black or empty, and screenshots, and shows them a page at a time, likeliest first. Soft focus can be on purpose, so nothing is marked for you: click what should go and press Enter. It goes to the Trash, with seven seconds to undo, and what you leave is not suggested again.
+
+It is in **Options › Library tools**. Each photo is looked at once and remembered, so you can stop part-way and carry on another day.
+
 ## See where your space went
 
 **Space Report** shows what is filling the drive: photos against videos, the biggest folders and file types, and the largest files, each with **Play** to look at it and **Reveal** to find it in Finder. It also says how much is sitting in the drive's Trash — deleted files take up space until the Trash is emptied. It only reads file sizes; nothing is opened or changed.
@@ -60,6 +67,7 @@ Open a folder from the start screen, drag one onto the window, or run `photo-sla
 - **Culling mode** for working through a shoot: `K` to keep, `X` to reject, nothing deleted.
 - **Quick-move** a photo into one of three folders with `1`, `2` or `3` — seven seconds to **Undo** (`⌘Z`) if it went to the wrong one.
 - **Grid view** (`G`) with filters for favorites, tags, ratings and decisions, batch actions on a selection, and **Jump to** any month in a large library.
+- **Search by what's in a photo.** Turn it on in Options, then type `dog`, `person` or `car` in the grid. It knows 80 everyday things, not names or places, and it will miss some. Your Mac does the looking, in the background, and only once for each photo.
 - **Delete** moves to the Trash with seven seconds to **Undo** (`⌘Z`). A locked file says so at once, with **Unlock and Trash**.
 
 Favorites and tags are saved in a small hidden file beside your photos, so they travel with the folder. If you would rather nothing was written to your folders, choose **Options › Save tags & favorites › This session only**.
@@ -133,7 +141,7 @@ Requires a Mac with Apple silicon.
 
 **Something went wrong — where do I look?** **photo-slap › Show Log File** opens the app's log. It records why things failed (for example, why the Trash refused a file) without any of your file names or folders, so it is safe to share.
 
-**Which files does it show?** Photos: JPEG, PNG, WebP, GIF, BMP, HEIC. Videos: MP4, MOV, MKV, WebM, OGG.
+**Which files does it show?** Photos: JPEG, PNG, WebP, GIF, BMP, HEIC, AVIF, TIFF. Videos: MP4, M4V, MOV, MKV, WebM, OGG. Not camera RAW files.
 
 ## For developers
 

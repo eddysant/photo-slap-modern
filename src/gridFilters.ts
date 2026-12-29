@@ -1,3 +1,5 @@
+import { searchFor, type FoundThings } from './things';
+
 export type GridHealthFilter = 'all' | 'healthy' | 'issues' | LibraryHealthCategory;
 export type GridRatingFilter = 'all' | 'unrated' | '1' | '2' | '3' | '4' | '5';
 export type GridCullingFilter = 'all' | 'unreviewed' | CullingDecision;
@@ -17,6 +19,8 @@ export interface GridFilterMetadata {
     healthIssues: Record<string, LibraryHealthCategory[]> | null;
     ratings: Record<string, number>;
     culling: Record<string, CullingDecision>;
+    /** What is in each photo; null when the search does not go by it. */
+    things: FoundThings | null;
 }
 
 export function filterGridFiles(
@@ -24,11 +28,11 @@ export function filterGridFiles(
     filters: GridFilterState,
     metadata: GridFilterMetadata,
 ): { file: MediaFile; index: number }[] {
-    const query = filters.query.trim().toLowerCase();
+    const isSearchedFor = searchFor(filters.query, metadata.things);
     return files
         .map((file, index) => ({ file, index }))
         .filter(({ file }) => {
-            if (query && !file.name.toLowerCase().includes(query)) return false;
+            if (!isSearchedFor(file)) return false;
             if (filters.favoritesOnly && !metadata.favorites.has(file.path)) return false;
             if (filters.tag && !metadata.tags[file.path]?.includes(filters.tag)) return false;
             if (filters.rating === 'unrated' && metadata.ratings[file.path]) return false;

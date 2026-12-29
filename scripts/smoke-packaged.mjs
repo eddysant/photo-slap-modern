@@ -357,6 +357,44 @@ try {
         check('the right way up, in the right colours', off <= 12 && corners.size === 4, `${off} levels off at most, ${corners.size} colours`);
         check('to fit the window', drawn.size === `${Math.round(320 * Math.min(drawn.box?.[0] / 320, drawn.box?.[1] / 180, 4))}x${Math.round(180 * Math.min(drawn.box?.[0] / 320, drawn.box?.[1] / 180, 4))}`, drawn.size);
     }
+    // The larger model, not there until it is switched on, and what it saw.
+    console.log('search by what is in photos');
+    const search = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const settings = () => document.querySelector('button[title="Settings"]')?.click();
+        settings();
+        await sleep(600);
+        [...document.querySelectorAll('.settings-menu label')].find(l => /what's in photos/i.test(l.textContent))?.querySelector('input')?.click();
+        settings();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+        const options = () => [...document.querySelectorAll('.grid-things option')].map(o => o.textContent);
+        for (let i = 0; i < 300 && !options().some(o => /^stop sign/.test(o)); i++) await sleep(100);
+        const input = document.querySelector('.grid-filter');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'stop sign');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await sleep(500);
+        const found = [...document.querySelectorAll('.grid-cell')].map(c => c.title);
+        const listed = options();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await sleep(500);
+        return JSON.stringify({ listed, found, closed: !document.querySelector('.grid-overlay') });
+    })()`).then(JSON.parse);
+    check('a photo is found by what is in it', search.found.includes('smoke.jpg') && !search.found.includes('turned.mp4'), JSON.stringify(search));
+
+    console.log('bad shots');
+    const shots = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        document.querySelector('button[title="Settings"]')?.click();
+        await sleep(600);
+        [...document.querySelectorAll('.settings-menu button')].find(b => /Find Bad Shots/.test(b.textContent))?.click();
+        for (let i = 0; i < 200 && !document.querySelector('.shot-kinds, .step-done'); i++) await sleep(100);
+        const text = document.querySelector('.dedupe-content')?.textContent ?? 'no window';
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await sleep(300);
+        return text;
+    })()`);
+    check('the photos are looked at for bad shots', /2 photos looked at/.test(shots), shots.slice(0, 200));
+
     await press('ArrowLeft');
     await sleep(1500);
 

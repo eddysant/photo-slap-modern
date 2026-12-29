@@ -29,7 +29,7 @@ import { fileStamp, type StampedCache } from './stampedCache'
  */
 
 const EXIF_DATE_RE = /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/;
-const DATED_IMAGE = /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i;
+const DATED_IMAGE = /\.(jpe?g|jfif|png|webp|avif|heic|heif|tiff?|gif|bmp)$/i;
 
 /**
  * A date sort reads a window out of every file in the library, so the window

@@ -2,6 +2,7 @@ import glob from 'fast-glob';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { SUPPORTED_EXTENSIONS, VIDEO_EXTENSIONS } from './fileScanner';
 
 export interface DedupeFile {
     path: string;
@@ -13,8 +14,8 @@ export interface DuplicateGroup {
     files: string[];
 }
 
-const IMAGE_PATTERNS = ['**/*.jpg', '**/*.jpeg', '**/*.png', '**/*.webp', '**/*.gif', '**/*.heic', '**/*.heif'];
-const VIDEO_PATTERNS = ['**/*.mp4', '**/*.mov', '**/*.webm', '**/*.mkv', '**/*.ogg', '**/*.gifv'];
+const VIDEO_PATTERNS = [...VIDEO_EXTENSIONS].map(ext => `**/*${ext}`);
+const IMAGE_PATTERNS = [...SUPPORTED_EXTENSIONS].filter(ext => !VIDEO_EXTENSIONS.has(ext)).map(ext => `**/*${ext}`);
 
 const asDirs = (dirs: string | string[]) => (Array.isArray(dirs) ? dirs : [dirs]);
 
@@ -22,8 +23,7 @@ const asDirs = (dirs: string | string[]) => (Array.isArray(dirs) ? dirs : [dirs]
  * fast-glob matches case-sensitively by default, so the lowercase patterns
  * above missed every IMG_0001.JPG / CLIP.MOV a camera or phone produces —
  * the duplicate finder silently ignored them while the slideshow (which
- * lowercases the extension before matching) showed them. Keep this in step
- * with fileScanner.ts.
+ * lowercases the extension before matching) showed them.
  *
  * `suppressErrors` for the same reason: one folder the OS will not list used
  * to fail the whole scan, where the slideshow skips it and carries on.

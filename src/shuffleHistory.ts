@@ -2,8 +2,9 @@ export type ShuffleHistory = Record<string, string[]>;
 /** Per-library seed deciding the order of the current shuffle cycle. */
 export type ShuffleSeeds = Record<string, number>;
 
-export function makeShuffleHistoryKey(roots: string[], mediaFilter: string): string {
-    return `${[...roots].sort().join('|')}::${mediaFilter}`;
+/** On This Day keeps its own: it goes through its few photos often, and each time would clear what the whole library has shown. */
+export function makeShuffleHistoryKey(roots: string[], mediaFilter: string, isOnThisDay = false): string {
+    return `${[...roots].sort().join('|')}::${mediaFilter}${isOnThisDay ? '::day' : ''}`;
 }
 
 export function newShuffleSeed(random: () => number = Math.random): number {

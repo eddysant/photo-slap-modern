@@ -20,39 +20,34 @@ case " $* " in
   *" release "*) workflow=release.yml job=publish what="The release" ;;
   *) workflow=mac.yml job=e2e what="The Mac tests" ;;
 esac
-tried= # the runs that found no Mac, as "id,id,"
-
-# The runs this one started, newest first: "id status". A run started through
-# the API can only be recognised by its title, which the workflow puts together.
-started_runs() {
-  gh api "$api/workflows/$workflow/runs?event=workflow_dispatch&per_page=50" \
-    --jq ".workflow_runs[] | select(.display_title | endswith(\"for run $parent\")) | \"\(.id) \(.status)\""
-}
+# The runs this one started. In a file, for `cancel` is a step of its own.
+started="$RUNNER_TEMP/runs-on-a-mac-$parent"
 
 cancel() { gh api -X POST "$api/runs/$1/cancel" --silent; }
 
 if [ "${1:-}" = cancel ]; then
-  started_runs | while read -r id status; do
-    [ "$status" = completed ] || { echo "Cancelling run $id"; cancel "$id"; }
-  done
+  [ -f "$started" ] || exit 0
+  while read -r id; do
+    [ "$(gh api "$api/runs/$id" --jq .status)" = completed ] || { echo "Cancelling run $id"; cancel "$id"; }
+  done < "$started"
   exit 0
 fi
 
+# GitHub says which run it started. Looking for it by its title failed when
+# GitHub was minutes late in giving it one.
 start() { # runner -> run id
   local runner=$1 ref id
   # The branch itself, so that a change to the workflow is tested by its own
   # pull request. An older branch does not know these inputs: main's does.
   for ref in "$HEAD_REF" "$DEFAULT_BRANCH"; do
-    gh api -X POST "$api/workflows/$workflow/dispatches" --silent -f ref="$ref" \
+    id=$(gh api -X POST "$api/workflows/$workflow/dispatches" -f ref="$ref" \
+      -F return_run_details=true --jq .workflow_run_id \
       -f "inputs[runner]=$runner" -f "inputs[sha]=$GITHUB_SHA" \
-      -f "inputs[parent]=$parent" -f "inputs[for]=$GITHUB_REF" || continue
-    for _ in $(seq 40); do
-      sleep 3
-      id=$(gh api "$api/workflows/$workflow/runs?event=workflow_dispatch&per_page=50" \
-        --jq "[.workflow_runs[] | select(.display_title == \"$runner for run $parent\" and (.id | IN(${tried}0) | not))][0].id // empty")
-      [ -n "$id" ] && { echo "$id"; return 0; }
-    done
-    return 1
+      -f "inputs[parent]=$parent" -f "inputs[for]=$GITHUB_REF") || continue
+    [[ $id =~ ^[0-9]+$ ]] || return 1
+    echo "$id" >> "$started"
+    echo "$id"
+    return 0
   done
   return 1
 }
@@ -68,7 +63,6 @@ try() { # runner, minutes to wait for one -> 0 passed, 1 failed, 2 no Mac
   local runner=$1 deadline=$((SECONDS + $2 * 60)) id url status conclusion steps
   id=$(start "$runner") || { echo "::error::$what could not be started on $runner."; return 1; }
   url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id"
-  tried+="$id,"
   echo "Asked for a $runner Mac: $url"
   while :; do
     read -r status conclusion steps < <(mac_job "$id") || status=
@@ -82,7 +76,7 @@ try() { # runner, minutes to wait for one -> 0 passed, 1 failed, 2 no Mac
     elif [ -n "$deadline" ] && [ "$SECONDS" -ge "$deadline" ]; then
       echo "No $runner Mac within $2 minutes."
       # Should this fail, starting the next one cancels it: mac.yml allows one
-      # at a time for each pull request.
+      # at a time for each run that asks.
       cancel "$id"
       return 2
     fi

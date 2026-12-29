@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld('api', {
   scanDedupeExact: (dirs: string[], includeVideos: boolean) => ipcRenderer.invoke('dedupe:scan:exact', dirs, includeVideos),
   scanDedupeFiles: (dirs: string[], kind: 'images' | 'videos') => ipcRenderer.invoke('dedupe:scan:files', dirs, kind),
   getCachedHashes: (paths: string[]) => ipcRenderer.invoke('dedupe:hashes:get', paths),
+  getPhotoNotes: (kind: string, paths: string[]) => ipcRenderer.invoke('notes:get', kind, paths),
+  putPhotoNotes: (kind: string, entries: { path: string; stamp: string; value: unknown }[]) => ipcRenderer.invoke('notes:put', kind, entries),
   putCachedHashes: (entries: { path: string; stamp: string; hash: string }[]) => ipcRenderer.invoke('dedupe:hashes:put', entries),
   getDedupeSession: () => ipcRenderer.invoke('dedupe:session:get'),
   openDedupeSession: () => ipcRenderer.invoke('dedupe:session:open'),

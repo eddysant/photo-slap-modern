@@ -20,11 +20,11 @@ import path from 'node:path';
  * health scan all exist for media that will not play. Refusing to look at an
  * iPhone video that would have played is the worse failure of the two.
  */
-export const VIDEO_EXTENSIONS = new Set(['.webm', '.mp4', '.gifv', '.ogg', '.mov', '.mkv']);
+export const VIDEO_EXTENSIONS = new Set(['.webm', '.mp4', '.m4v', '.gifv', '.ogg', '.mov', '.mkv']);
 
 export const SUPPORTED_EXTENSIONS = new Set([
-  // Images (.heic/.heif are transcoded to JPEG by the media:// protocol)
-  '.jpg', '.jpeg', '.webp', '.gif', '.png', '.bmp', '.heic', '.heif',
+  // Images. HEIC and TIFF reach the window as JPEG (src/formats.ts).
+  '.jpg', '.jpeg', '.jfif', '.webp', '.gif', '.png', '.bmp', '.avif', '.heic', '.heif', '.tif', '.tiff',
   ...VIDEO_EXTENSIONS,
 ]);
 

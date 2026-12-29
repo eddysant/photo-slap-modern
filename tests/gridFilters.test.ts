@@ -22,6 +22,7 @@ describe('grid metadata filters', () => {
             healthIssues: { '/lib/b.jpg': ['tiny'] },
             ratings: { '/lib/a.jpg': 5, '/lib/b.jpg': 5 },
             culling: { '/lib/a.jpg': 'keep', '/lib/b.jpg': 'keep' },
+            things: null,
         });
         expect(result.map(item => item.file.path)).toEqual(['/lib/a.jpg']);
         expect(result[0].index).toBe(0);
@@ -30,7 +31,7 @@ describe('grid metadata filters', () => {
     it('supports unrated, unreviewed, and issue category filters', () => {
         const metadata = {
             favorites: new Set<string>(), tags: {}, healthIssues: { '/lib/c.mp4': ['corrupt' as const] },
-            ratings: { '/lib/a.jpg': 3 }, culling: { '/lib/a.jpg': 'reject' as const },
+            ratings: { '/lib/a.jpg': 3 }, culling: { '/lib/a.jpg': 'reject' as const }, things: null,
         };
         expect(filterGridFiles(files, { ...baseFilters, rating: 'unrated', culling: 'unreviewed', health: 'corrupt' }, metadata)
             .map(item => item.file.path)).toEqual(['/lib/c.mp4']);

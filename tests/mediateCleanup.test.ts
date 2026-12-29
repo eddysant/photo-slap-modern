@@ -72,8 +72,8 @@ describe('finding mediate', () => {
     it('notices a config that saves photos as something this app cannot show', () => {
         expect(unplayableFormat('# --jpeg-xl\n--workers 4')).toBeNull();
         expect(unplayableFormat('--output-format webp')).toBeNull();
-        expect(unplayableFormat('--output-format avif')).toBe('AVIF');
-        expect(unplayableFormat(' --output-format=avif ')).toBe('AVIF');
+        expect(unplayableFormat('--output-format avif')).toBeNull();
+        expect(unplayableFormat(' --output-format=avif ')).toBeNull();
     });
 });
 

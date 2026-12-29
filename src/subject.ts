@@ -1,8 +1,8 @@
 /**
  * Finding what a photo is of, and how to move in on it.
  *
- * The detector is YOLOX-Nano (Megvii, Apache 2.0, `assets/yolox_nano.onnx`),
- * trained on the 80 everyday things of COCO: people, ten kinds of animal,
+ * The detector is YOLOX (Megvii, Apache 2.0), Nano here and its larger sibling
+ * Tiny for searching (`things.ts`), both trained on the 80 everyday things of COCO: people, ten kinds of animal,
  * vehicles, food, objects. This file is everything around it that is
  * arithmetic, so it can be tested without running it.
  */
@@ -56,18 +56,18 @@ export function toModelInput(rgba: ArrayLike<number>): Float32Array {
 }
 
 /** The model's raw grid, as boxes in fractions of a photo that took up `width` x `height` of the square. */
-export function readDetections(data: ArrayLike<number>, width: number, height: number): Detection[] {
+export function readDetections(data: ArrayLike<number>, width: number, height: number, atLeast = KEEP_SCORE): Detection[] {
     const found: Detection[] = [];
     let at = 0;
     for (const stride of STRIDES) {
         const cells = DETECT_SIZE / stride;
         for (let gy = 0; gy < cells; gy++) {
             for (let gx = 0; gx < cells; gx++, at += FIELDS) {
-                if (data[at + 4] < KEEP_SCORE) continue; // the score can only be lower
+                if (data[at + 4] < atLeast) continue; // the score can only be lower
                 let label = 0;
                 for (let c = 1; c < CLASSES; c++) if (data[at + 5 + c] > data[at + 5 + label]) label = c;
                 const score = data[at + 4] * data[at + 5 + label];
-                if (score < KEEP_SCORE) continue;
+                if (score < atLeast) continue;
                 const w = Math.exp(data[at + 2]) * stride;
                 const h = Math.exp(data[at + 3]) * stride;
                 const left = Math.max(0, ((data[at] + gx) * stride - w / 2) / width);

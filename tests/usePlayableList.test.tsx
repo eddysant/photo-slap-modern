@@ -42,6 +42,7 @@ interface Props {
     isShuffle?: boolean;
     favoritesOnly?: boolean;
     tagFilter?: string;
+    today?: string | null;
     favorites?: Set<string>;
     fileTags?: Record<string, string[]>;
 }
@@ -68,6 +69,7 @@ const mount = async (initial: Props = {}) => {
                 isShuffle: props.isShuffle ?? false,
                 favoritesOnly: props.favoritesOnly ?? false,
                 tagFilter: props.tagFilter ?? '',
+                today: props.today ?? null,
                 favorites: props.favorites ?? NO_FAVORITES,
                 fileTags: props.fileTags ?? NO_TAGS,
                 shuffle,
@@ -316,5 +318,43 @@ describe('identity', () => {
         const before = hook.result.current.list;
         hook.rerender({});
         expect(hook.result.current.list).toBe(before);
+    });
+});
+
+describe('on this day', () => {
+    const yearsAgo = (n: number, days = 0) => {
+        const d = new Date();
+        return new Date(d.getFullYear() - n, d.getMonth(), d.getDate() + days, 12).getTime();
+    };
+
+    it('plays only what was taken around today in earlier years, shuffled or not', async () => {
+        getDates.mockImplementation(async () => ({
+            '/lib/a.jpg': yearsAgo(0), '/lib/b.jpg': yearsAgo(4), '/lib/c.jpg': yearsAgo(1, 40), '/lib/d.jpg': yearsAgo(1, 2),
+        }));
+        const hook = await mount();
+        await waitFor(() => expect(names(hook)).toHaveLength(4));
+        expect(getDates).not.toHaveBeenCalled();
+        expect(hook.result.current.list.dayDates).toBeNull();
+        hook.rerender({ today: 'today' });
+        await waitFor(() => expect(names(hook)).toEqual(['b.jpg', 'd.jpg']));
+        expect(hook.result.current.list.dayDates).not.toBeNull();
+        hook.rerender({ today: 'today', isShuffle: true });
+        await waitFor(() => expect(hook.result.current.shuffle.progress.total).toBe(2));
+        expect(names(hook).sort()).toEqual(['b.jpg', 'd.jpg']);
+        hook.rerender({ today: null });
+        await waitFor(() => expect(names(hook)).toHaveLength(4));
+        expect(hook.result.current.list.dayDates).toBeNull();
+    });
+
+    it('plays everything, and says so once, when there is nothing from this day', async () => {
+        getDates.mockImplementation(async (paths: string[]) => Object.fromEntries(paths.map(p => [p, yearsAgo(1, 60)])));
+        const hook = await mount({ today: 'today' });
+        await waitFor(() => expect(names(hook)).toHaveLength(4));
+        const said = () => toasts.filter(t => t.startsWith('No photos from around this day'));
+        expect(said()).toHaveLength(1);
+        expect(hook.result.current.list.dayDates).toBeNull();
+        hook.rerender({ today: 'today', allFiles: four.slice(1) }); // a delete is not a reason to say it again
+        await waitFor(() => expect(names(hook)).toHaveLength(3));
+        expect(said()).toHaveLength(1);
     });
 });

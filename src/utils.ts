@@ -1,9 +1,10 @@
+import { isScalableImage } from './formats';
 import { mediaVersion } from './mediaVersions';
 
 /**
  * Build a media:// URL for a local file. The main process serves these via a
  * custom protocol that only allows files inside user-opened directories
- * (and transcodes HEIC to JPEG). The "local" host is a required placeholder —
+ * (and turns HEIC and TIFF into JPEG). The "local" host is a required placeholder —
  * standard-scheme URLs must have a host or the first path segment would be
  * swallowed (and lowercased) as one.
  *
@@ -20,24 +21,28 @@ function plainUrl(filePath: string): string {
     return `media://local${encoded.startsWith('/') ? '' : '/'}${encoded}`;
 }
 
-const SCALABLE_IMAGE = /\.(jpe?g|png|webp|bmp|heic|heif)$/i;
-
 /**
  * media:// URL for a display-sized variant of an image (longest side capped
  * at maxDim, downscaled and cached by the main process). Full-resolution
  * camera photos are enormous GPU textures — several alive at once during a
  * slide transition causes texture thrash and visible artifacts, so the
- * slideshow never paints originals. Non-scalable files (videos, GIFs) get
+ * slideshow never paints originals. Non-scalable files (videos, GIFs, BMPs) get
  * their plain URL.
  */
 export function getDisplayUrl(
     filePath: string, size: number | SlideBox = MAX_SLIDE_DIM, version = mediaVersion(filePath),
 ): string {
-    if (!SCALABLE_IMAGE.test(filePath)) return getFileUrl(filePath, version);
+    if (!isScalableImage(filePath)) return getFileUrl(filePath, version);
     const sized = typeof size === 'number'
         ? `${plainUrl(filePath)}?w=${size}`
         : `${plainUrl(filePath)}?w=${Math.max(size.w, size.h)}&box=${size.w}x${size.h}`;
     return version ? `${sized}&v=${encodeURIComponent(version)}` : sized;
+}
+
+/** A variant to look at once, for a scan of the whole library: main does not keep it. */
+export function getPassingUrl(filePath: string, dim: number): string {
+    const url = getDisplayUrl(filePath, dim);
+    return `${url}${url.includes('?') ? '&' : '?'}keep=no`;
 }
 
 /**
