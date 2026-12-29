@@ -23,6 +23,7 @@ describe('grid metadata filters', () => {
             ratings: { '/lib/a.jpg': 5, '/lib/b.jpg': 5 },
             culling: { '/lib/a.jpg': 'keep', '/lib/b.jpg': 'keep' },
             things: null,
+            described: null,
         });
         expect(result.map(item => item.file.path)).toEqual(['/lib/a.jpg']);
         expect(result[0].index).toBe(0);
@@ -31,10 +32,21 @@ describe('grid metadata filters', () => {
     it('supports unrated, unreviewed, and issue category filters', () => {
         const metadata = {
             favorites: new Set<string>(), tags: {}, healthIssues: { '/lib/c.mp4': ['corrupt' as const] },
-            ratings: { '/lib/a.jpg': 3 }, culling: { '/lib/a.jpg': 'reject' as const }, things: null,
+            ratings: { '/lib/a.jpg': 3 }, culling: { '/lib/a.jpg': 'reject' as const }, things: null, described: null,
         };
         expect(filterGridFiles(files, { ...baseFilters, rating: 'unrated', culling: 'unreviewed', health: 'corrupt' }, metadata)
             .map(item => item.file.path)).toEqual(['/lib/c.mp4']);
+    });
+
+    it('puts what is described after the names that match, likeliest first, within the other filters', () => {
+        const metadata = {
+            favorites: new Set(['/lib/a.jpg', '/lib/d.jpg', '/lib/e.jpg']), tags: {}, healthIssues: null, ratings: {}, culling: {}, things: null,
+            described: ['/lib/e.jpg', '/lib/b.jpg', '/lib/gone.jpg', '/lib/d.jpg'],
+        };
+        const more: MediaFile[] = [...files, { name: 'D.jpg', path: '/lib/d.jpg', type: 'image' }, { name: 'E.jpg', path: '/lib/e.jpg', type: 'image' }];
+        const found = (filters: Partial<GridFilterState>) => filterGridFiles(more, { ...baseFilters, query: 'beach', ...filters }, metadata);
+        expect(found({}).map(f => f.file.name)).toEqual(['Beach One.jpg', 'Beach Two.jpg', 'E.jpg', 'D.jpg']);
+        expect(found({ favoritesOnly: true }).map(f => f.index)).toEqual([0, 4, 3]);
     });
 
     it('indexes multiple health findings per file without duplicates', () => {

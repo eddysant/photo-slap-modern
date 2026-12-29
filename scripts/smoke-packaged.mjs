@@ -369,17 +369,30 @@ try {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
         const options = () => [...document.querySelectorAll('.grid-things option')].map(o => o.textContent);
         for (let i = 0; i < 300 && !options().some(o => /^stop sign/.test(o)); i++) await sleep(100);
-        const input = document.querySelector('.grid-filter');
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'stop sign');
-        input.dispatchEvent(new Event('input', { bubbles: true }));
+        const type = text => {
+            const input = document.querySelector('.grid-filter');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        const shown = () => [...document.querySelectorAll('.grid-cell')].map(c => c.title);
+        type('stop sign');
         await sleep(500);
-        const found = [...document.querySelectorAll('.grid-cell')].map(c => c.title);
+        const found = shown();
+        const describe = async text => {
+            type(text);
+            await sleep(100);
+            for (let i = 0; i < 200 && /Searching/.test(document.querySelector('.grid-likeliest')?.textContent ?? ''); i++) await sleep(100);
+            return shown();
+        };
+        const sign = await describe('a red octagon sign');
+        const cake = await describe('a birthday cake with candles');
         const listed = options();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         await sleep(500);
-        return JSON.stringify({ listed, found, closed: !document.querySelector('.grid-overlay') });
+        return JSON.stringify({ listed, found, sign, cake, closed: !document.querySelector('.grid-overlay') });
     })()`).then(JSON.parse);
     check('a photo is found by what is in it', search.found.includes('smoke.jpg') && !search.found.includes('turned.mp4'), JSON.stringify(search));
+    check('and by a description of it, which does not fit everything', search.sign[0] === 'smoke.jpg' && search.cake.length === 0, JSON.stringify([search.sign, search.cake]));
 
     console.log('bad shots');
     const shots = await cdp.evaluate(`(async () => {

@@ -62,10 +62,13 @@ export async function findBadShots(
     const looker = createLook();
     let remembered: number | null = null;
     try {
-        await scanPhotos<Quality>(photos.filter(path => !screenshots.has(path)), {
-            kind: 'quality',
-            look: looker.look,
-            onFound: more => { for (const [path, quality] of more) looked.set(path, quality); },
+        await scanPhotos<{ quality: Quality }>(photos.filter(path => !screenshots.has(path)), {
+            kinds: ['quality'],
+            look: async path => {
+                const quality = await looker.look(path);
+                return quality && { quality };
+            },
+            onFound: more => { for (const [path, { quality }] of more) if (quality) looked.set(path, quality); },
             onProgress: (done, total) => { remembered ??= done; onProgress(done, total, remembered); },
             isStopped: () => isStopped() || looker.failed !== null,
             lanes: LANES,

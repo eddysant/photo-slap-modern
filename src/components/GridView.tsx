@@ -4,6 +4,7 @@ import { getDisplayUrl, getFileUrl, thumbDisplayDim } from '../utils';
 import { thingsAmong, type FoundThings } from '../things';
 import { filterGridFiles, type GridCullingFilter, type GridHealthFilter, type GridRatingFilter } from '../gridFilters';
 import { moveSelection, GRID_SIZES, type GridSize } from '../gridNav';
+import { useDescribed } from '../hooks/useDescribed';
 import { usePersistedState } from '../hooks/usePersistedState';
 import { monthJumps, byYear, monthName, monthLabel } from '../dateJump';
 
@@ -82,6 +83,7 @@ export function GridView({
     }, []);
 
     const found = things?.found ?? null;
+    const { paths: described, isSearching } = useDescribed(filter, files, !!things, typeof things?.progress === 'number');
     const visible = useMemo(() => filterGridFiles(files, {
         query: filter,
         favoritesOnly: favsOnly,
@@ -96,7 +98,8 @@ export function GridView({
         ratings,
         culling: cullingDecisions,
         things: found,
-    }), [files, filter, favsOnly, tagFilter, healthFilter, ratingFilter, cullingFilter, favorites, fileTags, healthIssues, ratings, cullingDecisions, found]);
+        described,
+    }), [files, filter, favsOnly, tagFilter, healthFilter, ratingFilter, cullingFilter, favorites, fileTags, healthIssues, ratings, cullingDecisions, found, described]);
     const thingsHere = useMemo(() => (found ? thingsAmong(files, found) : []), [files, found]);
 
     /**
@@ -169,6 +172,13 @@ export function GridView({
     };
     const topSpace = firstRow * rowHeight;
     const bottomSpace = Math.max(0, (totalRows - lastRow) * rowHeight);
+
+    // The likeliest is what a description is for, wherever the grid was.
+    useEffect(() => {
+        if (!described?.length) return;
+        setCursor(0);
+        overlayRef.current?.scrollTo({ top: 0 });
+    }, [described]);
 
     // Scroll the current slide into view once the viewport is measured
     const didInitialScroll = useRef(false);
@@ -266,7 +276,7 @@ export function GridView({
                 <FiSearch size={16} />
                 <input
                     className="grid-filter"
-                    placeholder={things ? 'Name, or dog, car…' : 'Filter by filename…'}
+                    placeholder={things ? 'Dog, birthday cake, name…' : 'Filter by filename…'}
                     value={filter}
                     autoFocus
                     onChange={e => setFilter(e.target.value)}
@@ -337,6 +347,7 @@ export function GridView({
                     <FiCheckSquare size={12} /> Select
                 </button>
                 {topDate ? <span className="grid-month-now">{monthLabel(topDate)}</span> : null}
+                {isSearching || described?.length ? <span className="grid-month-now grid-likeliest">{isSearching ? 'Searching…' : 'Likeliest first'}</span> : null}
                 <span className="grid-count">{visible.length} / {files.length}</span>
             </div>
 
