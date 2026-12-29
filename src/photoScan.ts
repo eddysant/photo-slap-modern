@@ -5,14 +5,15 @@
  * looked at again only when it has been edited.
  */
 
-export type NoteKind = 'things' | 'quality' | 'kept';
+export type NoteKind = 'things' | 'look' | 'quality' | 'kept';
 
-export interface ScanOptions<T> {
-    kind: NoteKind;
-    /** Null when the photo could not be read. */
-    look: (path: string) => Promise<T | null>;
+/** `T` is what is asked about each photo: a kind of note, and what an answer to it is. */
+export interface ScanOptions<T extends Partial<Record<NoteKind, unknown>>> {
+    kinds: readonly (keyof T & NoteKind)[];
+    /** Asked for the kinds not known yet, so that a photo is read once for all of them. Null when it could not be read. */
+    look: (path: string, missing: readonly (keyof T & NoteKind)[]) => Promise<Partial<T> | null>;
     /** What is known so far that had not been passed on: first all that was remembered, then a batch now and then. */
-    onFound: (found: Map<string, T>) => void;
+    onFound: (found: Map<string, Partial<T>>) => void;
     onProgress?: (done: number, total: number) => void;
     /** Asked before each photo. */
     isWanted?: (path: string) => boolean;
@@ -28,9 +29,9 @@ export const DRIVE_RETRY_MS = 10_000;
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-export async function scanPhotos<T>(paths: readonly string[], options: ScanOptions<T>): Promise<void> {
-    const { kind, look, onFound, onProgress, isWanted = () => true, isStopped, lanes = 1 } = options;
-    let found = new Map<string, T>();
+export async function scanPhotos<T extends Partial<Record<NoteKind, unknown>>>(paths: readonly string[], options: ScanOptions<T>): Promise<void> {
+    const { kinds, look, onFound, onProgress, isWanted = () => true, isStopped, lanes = 1 } = options;
+    let found = new Map<string, Partial<T>>();
     let passedOnAt = Date.now();
     const passOn = () => {
         passedOnAt = Date.now();
@@ -40,22 +41,29 @@ export async function scanPhotos<T>(paths: readonly string[], options: ScanOptio
     };
 
     const stamps = new Map<string, string>();
-    const todo: string[] = [];
+    const learn = (path: string, more: Partial<T>) => found.set(path, { ...found.get(path), ...more });
+    const todo: { path: string; missing: (keyof T & NoteKind)[] }[] = [];
     for (let i = 0; i < paths.length && !isStopped(); i += ASK_AT_ONCE) {
         const chunk = paths.slice(i, i + ASK_AT_ONCE);
-        const known = await window.api.getPhotoNotes(kind, chunk);
+        const known = await Promise.all(kinds.map(kind => window.api.getPhotoNotes(kind, chunk)));
         for (const path of chunk) {
-            if (path in known.stamps) stamps.set(path, known.stamps[path]);
-            if (path in known.known) found.set(path, known.known[path] as T);
-            else todo.push(path);
+            const missing: (keyof T & NoteKind)[] = [];
+            kinds.forEach((kind, k) => {
+                if (path in known[k].stamps) stamps.set(path, known[k].stamps[path]);
+                if (path in known[k].known) learn(path, { [kind]: known[k].known[path] } as Partial<T>);
+                else missing.push(kind);
+            });
+            if (missing.length > 0) todo.push({ path, missing });
         }
     }
     passOn();
 
-    let store: { path: string; stamp: string; value: T }[] = [];
+    let store: { path: string; stamp: string; seen: Partial<T> }[] = [];
     const save = () => {
-        if (store.length === 0) return;
-        void window.api.putPhotoNotes(kind, store);
+        for (const kind of kinds) {
+            const entries = store.filter(e => kind in e.seen).map(({ path, stamp, seen }) => ({ path, stamp, value: seen[kind] }));
+            if (entries.length > 0) void window.api.putPhotoNotes(kind, entries);
+        }
         store = [];
     };
 
@@ -64,18 +72,18 @@ export async function scanPhotos<T>(paths: readonly string[], options: ScanOptio
     let next = 0;
 
     /** A drive that has gone away is waited for: its photos are not unreadable, and must not all be passed over. */
-    const lookOnce = async (path: string): Promise<void> => {
+    const lookOnce = async ({ path, missing }: (typeof todo)[number]): Promise<void> => {
         while (!isStopped() && isWanted(path)) {
             const stamp = stamps.get(path);
-            const seen = stamp === undefined ? null : await look(path);
+            const seen = stamp === undefined ? null : await look(path, missing);
             if (seen !== null && stamp !== undefined) {
-                found.set(path, seen);
-                store.push({ path, stamp, value: seen });
+                learn(path, seen);
+                store.push({ path, stamp, seen });
                 return;
             }
             if (isStopped() || await window.api.fileAvailability(path) !== 'unavailable') return;
             await wait(DRIVE_RETRY_MS);
-            Object.entries((await window.api.getPhotoNotes(kind, [path])).stamps).forEach(([p, s]) => stamps.set(p, s));
+            Object.entries((await window.api.getPhotoNotes(kinds[0], [path])).stamps).forEach(([p, s]) => stamps.set(p, s));
         }
     };
     await Promise.all(Array.from({ length: lanes }, async () => {

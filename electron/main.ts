@@ -38,6 +38,7 @@ import { lookupHashes, storeHashes, HASH_CACHE_VERSION, HASH_CACHE_FLUSH_MS } fr
 import { decodeHeicImage } from './lazyDeps'
 import { inspectBmp } from './bmpStructure'
 import { isHeic, isScalableImage, needsTranscode } from '../src/formats'
+import { isLook } from '../src/describe'
 import { isThings } from '../src/things'
 import { isQuality } from '../src/quality'
 import { inspectHeifStructure } from './heifStructure'
@@ -1179,9 +1180,9 @@ ipcMain.handle('dedupe:hashes:put', async (_event, entries: unknown) => {
 
 // What looking at each photo has told us, one file for each kind of question.
 // Bump a version when what is asked, or what is asked with, changes.
-const openNotes = <T,>(name: string, version: number, isValue: (value: unknown) => value is T) => {
+const openNotes = <T,>(name: string, version: number, isValue: (value: unknown) => value is T, flushDelayMs = HASH_CACHE_FLUSH_MS) => {
   const file = openStampedCacheFile<T>(() => path.join(app.getPath('userData'), name), version, isValue,
-    { max: LIBRARY_SIZED_MAX_ENTRIES, flushDelayMs: HASH_CACHE_FLUSH_MS });
+    { max: LIBRARY_SIZED_MAX_ENTRIES, flushDelayMs });
   return {
     file,
     get: async (paths: string[]) => lookupNotes(filterAllowedPaths(paths), await file.cache()),
@@ -1194,6 +1195,8 @@ const openNotes = <T,>(name: string, version: number, isValue: (value: unknown) 
 };
 const photoNotes = new Map<string, ReturnType<typeof openNotes>>([
   ['things', openNotes('things.json', 1, isThings)],
+  // 700 bytes a photo, so 35MB at 50,000: not for rewriting every few seconds through the hours a first look takes.
+  ['look', openNotes('looks.json', 1, isLook, 5 * 60_000)],
   ['quality', openNotes('quality.json', 1, isQuality)],
   ['kept', openNotes('kept-shots.json', 1, value => typeof value === 'boolean')],
 ]);

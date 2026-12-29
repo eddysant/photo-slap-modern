@@ -67,7 +67,7 @@ It is in **Options › Library tools**. Each photo is looked at once and remembe
 - **Culling mode** for working through a shoot: `K` to keep, `X` to reject, nothing deleted.
 - **Quick-move** a photo into one of three folders with `1`, `2` or `3` — seven seconds to **Undo** (`⌘Z`) if it went to the wrong one.
 - **Grid view** (`G`) with filters for favorites, tags, ratings and decisions, batch actions on a selection, and **Jump to** any month in a large library.
-- **Search by what's in a photo.** Turn it on in Options, then type `dog`, `person` or `car` in the grid. It knows 80 everyday things, not names or places, and it will miss some. Your Mac does the looking, in the background, and only once for each photo.
+- **Search by what's in a photo.** Turn it on in Options, then type what you are looking for in the grid: `dog`, `beach`, `birthday cake`, `kids in the snow`. Descriptions come back likeliest first, with some wrong guesses further down. It does not know names or places. Your Mac does the looking, in the background, and only once for each photo.
 - **Delete** moves to the Trash with seven seconds to **Undo** (`⌘Z`). A locked file says so at once, with **Unlock and Trash**.
 
 Favorites and tags are saved in a small hidden file beside your photos, so they travel with the folder. If you would rather nothing was written to your folders, choose **Options › Save tags & favorites › This session only**.

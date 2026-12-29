@@ -4,7 +4,7 @@ import { scanPhotos } from '../photoScan';
 import { DETECT_SIZE } from '../subject';
 import type { FoundThings } from '../things';
 import { getFileUrl, getPassingUrl } from '../utils';
-import type { ThingsMessage, ThingsRequest } from '../workers/thingsWorker';
+import type { Seen, ThingsMessage, ThingsRequest } from '../workers/thingsWorker';
 
 /** Out of the way of the folder opening and its first slides. */
 export const START_AFTER_MS = 3000;
@@ -31,28 +31,28 @@ function createLooker({ onFound, onProgress }: Report) {
     let isRunning = false;
     let isStopped = false;
     let worker: Worker | null = null;
-    let answer: ((things: number[] | null) => void) | null = null;
+    let answer: ((seen: Seen | null) => void) | null = null;
 
-    const ask = (path: string) => new Promise<number[] | null>(resolve => {
+    const ask = (path: string, kinds: ThingsRequest['kinds']) => new Promise<Seen | null>(resolve => {
         if (!worker) {
             worker = startWorker();
-            worker.onmessage = (e: MessageEvent<ThingsMessage>) => answer?.(e.data.things);
+            worker.onmessage = (e: MessageEvent<ThingsMessage>) => answer?.(e.data.seen);
             worker.onerror = e => {
                 console.error('Photos cannot be searched by what is in them:', e.message);
                 stop();
             };
         }
         answer = resolve;
-        worker.postMessage({ url: getPassingUrl(path, DETECT_SIZE) } satisfies ThingsRequest);
+        worker.postMessage({ url: getPassingUrl(path, DETECT_SIZE), kinds } satisfies ThingsRequest);
     });
 
-    const look = async (path: string) => {
+    const look = async (path: string, missing: ThingsRequest['kinds']) => {
         const started = Date.now();
-        const things = await ask(path);
+        const seen = await ask(path, missing);
         // Main decodes a HEIC on the thread everything else it does is on, so
         // it is left alone for longer than it was kept busy.
         if (isHeic(path)) await wait(2 * (Date.now() - started));
-        return things;
+        return seen;
     };
 
     async function run() {
@@ -62,10 +62,14 @@ function createLooker({ onFound, onProgress }: Report) {
         while (waiting.length > 0 && !isStopped) {
             const paths = waiting;
             waiting = [];
-            await scanPhotos<number[]>(paths, {
-                kind: 'things',
+            await scanPhotos<Required<Seen>>(paths, {
+                kinds: ['things', 'look'],
                 look,
-                onFound: found => { if (!isStopped) onFound(found); },
+                onFound: found => {
+                    if (isStopped) return;
+                    // The looks stay in main's file until the grid is searched by one (`useDescribed.ts`).
+                    onFound(new Map([...found].flatMap(([path, { things }]) => (things ? [[path, things] as const] : []))));
+                },
                 onProgress: (done, total) => onProgress(done / total),
                 isWanted: path => {
                     if (!wanted.has(path)) asked.delete(path); // another folder has been opened since

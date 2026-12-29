@@ -21,6 +21,8 @@ export interface GridFilterMetadata {
     culling: Record<string, CullingDecision>;
     /** What is in each photo; null when the search does not go by it. */
     things: FoundThings | null;
+    /** What the search describes, likeliest first; null when it is not a description. */
+    described: readonly string[] | null;
 }
 
 export function filterGridFiles(
@@ -29,10 +31,11 @@ export function filterGridFiles(
     metadata: GridFilterMetadata,
 ): { file: MediaFile; index: number }[] {
     const isSearchedFor = searchFor(filters.query, metadata.things);
-    return files
-        .map((file, index) => ({ file, index }))
-        .filter(({ file }) => {
-            if (!isSearchedFor(file)) return false;
+    const place = new Map(metadata.described?.map((path, i) => [path, i]));
+    const shown = files
+        .map((file, index) => ({ file, index, at: isSearchedFor(file) ? -1 : place.get(file.path) }))
+        .filter(({ file, at }) => {
+            if (at === undefined) return false;
             if (filters.favoritesOnly && !metadata.favorites.has(file.path)) return false;
             if (filters.tag && !metadata.tags[file.path]?.includes(filters.tag)) return false;
             if (filters.rating === 'unrated' && metadata.ratings[file.path]) return false;
@@ -48,6 +51,9 @@ export function filterGridFiles(
             }
             return true;
         });
+    // What matches outright keeps the show's order, ahead of what is only likely.
+    if (place.size > 0) shown.sort((a, b) => a.at! - b.at!);
+    return shown.map(({ file, index }) => ({ file, index }));
 }
 
 export function healthIssuesByPath(report: LibraryHealthReport | null): Record<string, LibraryHealthCategory[]> | null {

@@ -9,14 +9,19 @@ class FakeWorker {
     static all: FakeWorker[] = [];
     static read: (name: string) => number[] | null = () => [16];
     static asked: string[] = [];
+    static kinds: string[] = [];
     terminated = false;
     onmessage: ((e: { data: unknown }) => void) | null = null;
     onerror: ((e: { message: string }) => void) | null = null;
     constructor() { FakeWorker.all.push(this); }
-    postMessage({ url }: { url: string }) {
+    postMessage({ url, kinds }: { url: string; kinds: string[] }) {
         const name = /([^/]+)\.(jpg|heic)/.exec(url)![1];
         FakeWorker.asked.push(name);
-        setTimeout(() => { if (!this.terminated) this.onmessage?.({ data: { things: FakeWorker.read(name) } }); }, 100);
+        FakeWorker.kinds.push(kinds.join('+'));
+        const things = FakeWorker.read(name);
+        const all: Record<string, unknown> = { things, look: `look of ${name}` };
+        const seen = things && Object.fromEntries(kinds.map(k => [k, all[k]]));
+        setTimeout(() => { if (!this.terminated) this.onmessage?.({ data: { seen } }); }, 100);
     }
     terminate() { this.terminated = true; }
 }
@@ -24,20 +29,22 @@ class FakeWorker {
 const photo = (name: string): MediaFile => ({ name: `${name}.jpg`, path: `/${name}.jpg`, type: 'image' });
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 let known: Record<string, number[]>;
-let stored: { path: string; stamp: string; value: unknown }[];
+let knownLooks: string[];
+let stored: { kind: string; path: string; stamp: string; value: unknown }[];
 let isDriveThere: boolean;
 
 beforeEach(() => {
     vi.useFakeTimers();
-    FakeWorker.all = []; FakeWorker.asked = []; FakeWorker.read = () => [16];
-    known = {}; stored = []; isDriveThere = true;
+    FakeWorker.all = []; FakeWorker.asked = []; FakeWorker.kinds = []; FakeWorker.read = () => [16];
+    known = {}; knownLooks = []; stored = []; isDriveThere = true;
     vi.stubGlobal('Worker', FakeWorker);
     (globalThis as any).window.api = {
-        getPhotoNotes: async (_kind: string, paths: string[]) => ({
-            known: Object.fromEntries(paths.filter(p => p in known).map(p => [p, known[p]])),
+        getPhotoNotes: async (kind: string, paths: string[]) => ({
+            known: kind === 'things' ? Object.fromEntries(paths.filter(p => p in known).map(p => [p, known[p]]))
+                : Object.fromEntries(paths.filter(p => knownLooks.includes(p)).map(p => [p, 'a look'])),
             stamps: isDriveThere ? Object.fromEntries(paths.map(p => [p, '1:1'])) : {},
         }),
-        putPhotoNotes: async (_kind: string, entries: typeof stored) => { stored.push(...entries); return entries.length; },
+        putPhotoNotes: async (kind: string, entries: typeof stored) => { stored.push(...entries.map(e => ({ ...e, kind }))); return entries.length; },
         fileAvailability: async () => (isDriveThere ? 'present' : 'unavailable'),
     };
 });
@@ -62,7 +69,10 @@ describe('looking at the library', () => {
         await pass(5000);
         expect(hook.result.current?.progress).toBeNull();
         expect([...hook.result.current!.found]).toEqual([['/a.jpg', [16]], ['/b.jpg', [16]]]);
-        expect(stored.map(e => [e.path, e.stamp])).toEqual([['/a.jpg', '1:1'], ['/b.jpg', '1:1']]);
+        expect(stored.map(e => [e.kind, e.path, e.stamp, e.value])).toEqual([
+            ['things', '/a.jpg', '1:1', [16]], ['things', '/b.jpg', '1:1', [16]],
+            ['look', '/a.jpg', '1:1', 'look of a'], ['look', '/b.jpg', '1:1', 'look of b'],
+        ]);
         expect(FakeWorker.all.map(w => w.terminated)).toEqual([true]);
         // A delete, then a photo copied in.
         hook.rerender({ files: [files[0]], isOn: true });
@@ -74,10 +84,22 @@ describe('looking at the library', () => {
 
     it('never loads the model when it has seen them all before', async () => {
         known = { '/a.jpg': [2] };
+        knownLooks = ['/a.jpg'];
         const hook = mount([photo('a')]);
         await pass(START_AFTER_MS + 100);
         expect(hook.result.current?.found.get('/a.jpg')).toEqual([2]);
         expect(FakeWorker.all).toHaveLength(0);
+    });
+
+    it('asks only for what is not known yet, and what is known can be searched meanwhile', async () => {
+        known = { '/a.jpg': [2] };
+        knownLooks = ['/b.jpg'];
+        const hook = mount(['a', 'b', 'c'].map(photo));
+        await pass(START_AFTER_MS + 50);
+        expect(hook.result.current?.found.get('/a.jpg')).toEqual([2]);
+        await pass(5000);
+        expect(FakeWorker.kinds).toEqual(['look', 'things', 'things+look']);
+        expect([...hook.result.current!.found.keys()].sort()).toEqual(['/a.jpg', '/b.jpg', '/c.jpg']);
     });
 
     it('drops what is left of a folder that has been closed, and takes it up again', async () => {
