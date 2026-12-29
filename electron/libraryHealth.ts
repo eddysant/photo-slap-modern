@@ -215,6 +215,8 @@ const readAs = (filePath: string) => ({ animated: /\.(gif|webp)$/i.test(filePath
  * turns libjpeg's complaints into a thrown error rather than a shrug.
  */
 async function decodePixels(filePath: string, isHeif: boolean): Promise<boolean> {
+    // Nothing here decodes one, and its header has answered for all of it.
+    if (/\.bmp$/i.test(filePath)) return true;
     try {
         if (isHeif) {
             await decodeHeicImage(await fs.readFile(filePath));
@@ -320,7 +322,7 @@ async function inspectMediaFile(
     // did, has not actually been decoded yet. Only a deep scan pays for that
     // — and only once per file, so stopping a scan and restarting it does
     // not pay again (see deepVerifyCache.ts).
-    if (deep && ext !== '.bmp') { // whose header has answered for all of it
+    if (deep) {
         const stamp = fileStamp(stat.size, stat.mtimeMs);
         const remembered = verified?.get(file.path, stamp);
         const decoded = remembered ?? await decode(file.path, isHeif);
