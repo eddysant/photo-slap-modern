@@ -9,7 +9,7 @@
 # It starts itself: `mac` runs first, on Linux, and starts this workflow again
 # with a kind of Mac to run `e2e` on. scripts/ci-mac.sh says why.
 name: Mac
-# ci-mac.sh finds the run it started by this title.
+# Says which run asked for it, in the list of runs.
 run-name: ${{ inputs.runner && format('{0} for run {1}', inputs.runner, inputs.parent) || '' }}
 
 on:
