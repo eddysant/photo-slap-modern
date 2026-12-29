@@ -39,6 +39,8 @@ interface SettingsMenuProps {
     onToggleUpscale: () => void;
     isVideoUpscale: boolean;
     onToggleVideoUpscale: () => void;
+    showUpscaleIcon: boolean;
+    onToggleUpscaleIcon: () => void;
     isExifEnabled: boolean;
     onToggleExif: () => void;
     transitionStyle: TransitionStyle;
@@ -177,6 +179,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
                             <Toggle checked={props.frameMode} onChange={props.onToggleFrameMode}>Photo frame overlay</Toggle>
                         </div>
                         {props.isSmart && <div className="nested-setting"><Toggle checked={props.isSmartVideoEnabled} onChange={props.onToggleSmartVideo}>Also blur video backgrounds</Toggle></div>}
+                        {(props.isUpscale || props.isVideoUpscale) && <div className="nested-setting"><Toggle checked={props.showUpscaleIcon} onChange={props.onToggleUpscaleIcon}>Show an icon when upscaled</Toggle></div>}
                         {/* Fills the same space as the blur, so it only applies when that is off */}
                         {!props.isSmart && <Toggle checked={props.isAmbientColor} onChange={props.onToggleAmbientColor}>Ambient background colour</Toggle>}
                     </section>

@@ -26,6 +26,7 @@ Open a folder from the start screen, drag one onto the window, or run `photo-sla
 - **Zoom to subject** finds the person, pet or thing a photo is of and slowly moves in on it. It runs entirely on your Mac. Turn it on in Options.
 - **Upscale small photos** fills the window with a sharper copy of a low-resolution photo. It runs on your Mac's graphics processor and never changes your files. The extra detail is a guess, so very small faces can look slightly drawn. Turn it on in Options.
 - **Upscale small videos** sharpens a low-resolution video as it plays, up to four times its size. It adds no detail that isn't there, and if your Mac can't keep up the video simply plays as it is. Turn it on in Options.
+- **A small double arrow** in the top left corner means that the photo or video on screen is upscaled. **Show an icon when upscaled**, in Options, switches it off.
 - **Ken Burns** pan and zoom, **zoom in** with the scroll wheel or a pinch, and a **camera details** overlay.
 - **On This Day** plays the photos and videos from around today's date in past years, and says how long ago each one was. Turn it on in Options.
 - **Fills the space** around a photo with a blurred copy of it, or its own colour, instead of black bars.

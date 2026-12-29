@@ -53,6 +53,9 @@ export function getUpscaledUrl(filePath: string, dim: number): string {
     return `${getDisplayUrl(filePath)}&up=${dim}`;
 }
 
+/** Whether that is what this URL paints. */
+export const isUpscaledUrl = (url: string | null) => url?.includes('&up=') ?? false;
+
 /** Upper bound on any slide variant, and the size a zoomed slide upgrades to. */
 export const MAX_SLIDE_DIM = 4096;
 const MIN_SLIDE_DIM = 1024;

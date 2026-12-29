@@ -13,7 +13,7 @@ const render = (overrides: Partial<Props> = {}) => {
         isShuffle: false, onToggleShuffle: noop, shuffleProgress: { viewed: 0, total: 0 }, onResetShuffle: noop,
         isSmart: false, onToggleSmart: noop, isAmbientColor: false, onToggleAmbientColor: noop,
         isSmartVideoEnabled: true, onToggleSmartVideo: noop, isStretch: false, onToggleStretch: noop,
-        isKenBurns: false, isSubjectZoom: false, onToggleSubjectZoom: noop, isUpscale: false, onToggleUpscale: noop, isVideoUpscale: false, onToggleVideoUpscale: noop, onToggleKenBurns: noop, isExifEnabled: false, onToggleExif: noop,
+        isKenBurns: false, isSubjectZoom: false, onToggleSubjectZoom: noop, isUpscale: false, onToggleUpscale: noop, isVideoUpscale: false, onToggleVideoUpscale: noop, showUpscaleIcon: true, onToggleUpscaleIcon: noop, onToggleKenBurns: noop, isExifEnabled: false, onToggleExif: noop,
         transitionStyle: 'fade', onTransitionChange: noop, sortOrder: 'name', onSortChange: noop,
         transitionSpeed: 'normal', onTransitionSpeedChange: noop,
         slideDuration: 3000, onDurationChange: noop, controlsPosition: 'bottom', onControlsPositionChange: noop, controlsSize: 'medium', onControlsSizeChange: noop,
@@ -45,6 +45,14 @@ describe('library tools', () => {
     it('offers mediate only where it can run', () => {
         expect(render()).not.toContain('Clean Up with mediate');
         expect(render({ onCleanUp: noop })).toContain('Clean Up with mediate');
+    });
+});
+
+describe('upscaling', () => {
+    it('offers the icon only while something can be upscaled', () => {
+        expect(render()).not.toContain('Show an icon when upscaled');
+        expect(render({ isUpscale: true })).toContain('Show an icon when upscaled');
+        expect(render({ isVideoUpscale: true })).toContain('Show an icon when upscaled');
     });
 });
 

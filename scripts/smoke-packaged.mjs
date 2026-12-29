@@ -272,6 +272,15 @@ try {
     // The same for the GPU: the runtime's other half, a second model, and the
     // copy's way through main and back.
     console.log('upscaler');
+    /** Whether the icon is up, or gone, as it should be; it follows the slide by a frame or two. */
+    const upscaleIcon = async wanted => {
+        for (let i = 0; i < 20; i++) {
+            if (await cdp.evaluate(`!!document.querySelector('.upscale-indicator')`) === wanted) return true;
+            await sleep(100);
+        }
+        return false;
+    };
+    check('no icon on a photo that is large enough', await upscaleIcon(false));
     let adapter = false;
     for (let i = 0; i < 3 && !adapter; i++) { // as the app does: the first answer can be a wrong no
         if (i > 0) await sleep(2000);
@@ -316,6 +325,7 @@ try {
         check('four times its size', up.size === `${SMALL.w * 4}x${SMALL.h * 4}`, up.size);
         check('and still the same picture', up.off < 12, `${up.off?.toFixed(1)} levels off on average`);
         check('filling the window', up.drawn > 1000, `${up.drawn}px wide`);
+        check('with the icon that says so', await upscaleIcon(true));
     }
 
     // A video is drawn enlarged over itself. Read in the frame it is drawn in,
@@ -356,6 +366,15 @@ try {
         const corners = new Set([0, 3, 6, 9].map(i => drawn.video?.slice(i, i + 3).map(v => v >> 5).join()));
         check('the right way up, in the right colours', off <= 12 && corners.size === 4, `${off} levels off at most, ${corners.size} colours`);
         check('to fit the window', drawn.size === `${Math.round(320 * Math.min(drawn.box?.[0] / 320, drawn.box?.[1] / 180, 4))}x${Math.round(180 * Math.min(drawn.box?.[0] / 320, drawn.box?.[1] / 180, 4))}`, drawn.size);
+        check('with the icon that says so', await upscaleIcon(true));
+        await cdp.evaluate(`(async () => {
+            const settings = () => document.querySelector('button[title="Settings"]')?.click();
+            settings();
+            await new Promise(r => setTimeout(r, 600));
+            [...document.querySelectorAll('.settings-menu label')].find(l => /icon when upscaled/i.test(l.textContent))?.querySelector('input')?.click();
+            settings();
+        })()`);
+        check('until it is switched off', await upscaleIcon(false));
     }
     // The larger model, not there until it is switched on, and what it saw.
     console.log('search by what is in photos');
