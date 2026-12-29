@@ -29,7 +29,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: mac-${{ inputs.runner && format('tests-{0}', inputs.for) || github.ref }}
+  # The tests by the run that asked for them, not by pull request: a run GitHub
+  # was late to start once cancelled the newer commit's tests.
+  group: mac-${{ inputs.runner && format('tests-{0}', inputs.parent) || github.ref }}
   cancel-in-progress: true
 
 jobs:

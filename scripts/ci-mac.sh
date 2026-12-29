@@ -76,7 +76,7 @@ try() { # runner, minutes to wait for one -> 0 passed, 1 failed, 2 no Mac
     elif [ -n "$deadline" ] && [ "$SECONDS" -ge "$deadline" ]; then
       echo "No $runner Mac within $2 minutes."
       # Should this fail, starting the next one cancels it: mac.yml allows one
-      # at a time for each pull request.
+      # at a time for each run that asks.
       cancel "$id"
       return 2
     fi
