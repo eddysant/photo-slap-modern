@@ -8,7 +8,7 @@ import { scanLibraryHealth, UNSUPPORTED_MEDIA_EXTENSIONS } from '../electron/lib
 import { readBmpHeader } from '../electron/bmpStructure';
 import { createImageDeriver } from '../electron/imageDeriver';
 import { findExactDuplicates, scanFiles } from '../electron/dedupe';
-import { isHeic, isScalableImage, needsTranscode } from '../src/formats';
+import { isHeic, isScalableImage, isVideo, needsTranscode } from '../src/formats';
 import { getDisplayUrl } from '../src/utils';
 
 const PHOTOS = [...SUPPORTED_EXTENSIONS].filter(ext => !VIDEO_EXTENSIONS.has(ext));
@@ -62,6 +62,10 @@ function pagedTiff(pages: { w: number; h: number }[]): Buffer {
 describe('the format lists', () => {
     it('never play a format and call it unsupported', () => {
         expect([...SUPPORTED_EXTENSIONS].filter(ext => UNSUPPORTED_MEDIA_EXTENSIONS.has(ext))).toEqual([]);
+    });
+
+    it('agree on what a video is', () => {
+        for (const ext of SUPPORTED_EXTENSIONS) expect([ext, isVideo(`a${ext}`)]).toEqual([ext, VIDEO_EXTENSIONS.has(ext)]);
     });
 
     it('have a way to show every photo format', () => {

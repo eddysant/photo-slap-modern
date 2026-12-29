@@ -15,3 +15,5 @@ export const isHeic = (filePath: string) => /\.(heic|heif)$/i.test(filePath);
 
 /** Chromium has no decoder for it, so it is only ever sent as a JPEG main has made. */
 export const needsTranscode = (filePath: string) => isHeic(filePath) || /\.tiff?$/i.test(filePath);
+
+export const isVideo = (filePath: string) => /\.(mp4|m4v|mov|webm|mkv|ogg|gifv)$/i.test(filePath);

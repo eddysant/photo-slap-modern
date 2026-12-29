@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { FiX, FiCheck, FiMaximize2 } from 'react-icons/fi';
+import { isVideo } from '../formats';
 import { getFileUrl, getDisplayUrl, formatBytes } from '../utils';
 import { pickBest, splitGroup, bytesOf, groupMaxima, gridKeyAction } from '../dedupeBest';
 import { planExactClear, confirmPlan, displayPath, duplicateFolders } from '../exactClear';
@@ -27,7 +28,6 @@ import {
 import { createDelayedWrite, type DelayedWrite } from '../delayedWrite';
 import type { PHashMessage, PHashRequest } from '../workers/phashWorker';
 
-const isVideoFile = (p: string) => /\.(mp4|mov|webm|mkv|ogg|gifv)$/i.test(p);
 
 interface DedupeModalProps {
     isOpen: boolean;
@@ -115,7 +115,7 @@ function TileMedia({ path, onVideoDimensions }: {
     path: string;
     onVideoDimensions: (path: string, dims: Dimensions) => void;
 }) {
-    if (isVideoFile(path)) {
+    if (isVideo(path)) {
         return (
             <video
                 src={getFileUrl(path)}
@@ -445,7 +445,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         setMeasured(false);
         setPreview(null);
         setHovered(null);
-        const images = groupFiles.filter(p => !isVideoFile(p));
+        const images = groupFiles.filter(p => !isVideo(p));
         void window.api.getFileDimensions(images).catch(() => ({})).then(found => {
             if (cancelled) return;
             setDimensions(prev => ({ ...prev, ...found }));
@@ -633,7 +633,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
         let cancelled = false;
         setBulkMeasured(false);
         setPreview(null);
-        const images = onPage.flatMap(g => g.files).filter(p => !isVideoFile(p));
+        const images = onPage.flatMap(g => g.files).filter(p => !isVideo(p));
         void window.api.getFileDimensions(images).catch(() => ({})).then(found => {
             if (cancelled) return;
             setDimensions(prev => ({ ...prev, ...found }));
@@ -1432,7 +1432,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
 
                             {preview && (
                                 <div className="dedupe-preview" onClick={() => setPreview(null)}>
-                                    {isVideoFile(preview)
+                                    {isVideo(preview)
                                         ? <video src={getFileUrl(preview)} muted controls autoPlay loop onClick={e => e.stopPropagation()} />
                                         : <img src={getDisplayUrl(preview, PREVIEW_DIM)} alt="" />}
                                     <div className="dedupe-preview-name">{splitPath(preview).name} — Esc to close</div>
@@ -1516,7 +1516,7 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
 
                             {preview && (
                                 <div className="dedupe-preview" onClick={() => setPreview(null)}>
-                                    {isVideoFile(preview)
+                                    {isVideo(preview)
                                         ? <video src={getFileUrl(preview)} muted controls autoPlay loop onClick={e => e.stopPropagation()} />
                                         : <img src={getDisplayUrl(preview, PREVIEW_DIM)} alt="" />}
                                     <div className="dedupe-preview-name">{splitPath(preview).name} — Esc to close</div>
