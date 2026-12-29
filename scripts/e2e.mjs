@@ -444,6 +444,7 @@ let bulkFixture = null;
 let wipeFixture = null;
 let autoplayFixture = null;
 let jumpFixture = null;
+let shotsFixture = null;
 let mediateFixture = null;
 let dropoutBase = null;
 let blankVideoFixture = null;
@@ -3528,6 +3529,106 @@ try {
         jumped.cursor === 'f0275.jpg' && jumped.onScreen && jumped.top > jumped.startTop, JSON.stringify(jumped));
     check('and the grid says which month it is showing', jumped.label === 'December 2023', jumped.label);
 
+    // --- newer features ---
+    console.log('more formats, On This Day, and the bad shots');
+    cdp.close();
+    cdp = null;
+    await shutdownApp(child);
+    shotsFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-shots-'));
+    const shotPath = name => path.join(shotsFixture, name);
+    const isOnDisk = name => fs.access(shotPath(name)).then(() => true, () => false);
+    // Hard edges all over, so that blurred and not blurred are far apart.
+    const busy = () => sharp(Buffer.from(`<svg width="800" height="600" xmlns="http://www.w3.org/2000/svg"><rect width="800" height="600" fill="#ccc"/>${
+        Array.from({ length: 240 }, (_, i) => `<rect x="${(i * 137) % 780}" y="${(i * 211) % 580}" width="${8 + (i * 7) % 60}" height="${8 + (i * 11) % 50}" fill="hsl(${(i * 47) % 360} 60% ${10 + (i * 13) % 80}%)"/>`).join('')}</svg>`));
+    await busy().jpeg({ quality: 95 }).toFile(shotPath('anniversary.jpg'));
+    await busy().linear(0.02, 0).jpeg().toFile(shotPath('black.jpg'));
+    await busy().blur(5).jpeg({ quality: 95 }).toFile(shotPath('blurred.jpg'));
+    await busy().avif().toFile(shotPath('clear.avif'));
+    await busy().tiff().toFile(shotPath('clear.tiff'));
+    await busy().png().toFile(shotPath('Screenshot 1.png'));
+    const [twoYearsAgo, otherDay] = [new Date(), new Date(Date.now() - 200 * 86_400_000)];
+    twoYearsAgo.setFullYear(twoYearsAgo.getFullYear() - 2);
+    for (const name of await fs.readdir(shotsFixture)) {
+        const when = name === 'anniversary.jpg' ? twoYearsAgo : otherDay;
+        await fs.utimes(shotPath(name), when, when);
+    }
+    await fs.writeFile(cfg, JSON.stringify({
+        shortcutsHintSeen: true, transitionStyle: 'fade', transitionSpeed: 'fastest', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
+        isKenBurns: false, isExifEnabled: false, isSmart: false, isAmbientColor: false, slideDuration: 600000,
+        remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: false, onThisDay: false, isThingSearch: false,
+    }));
+    child = launchApp(shotsFixture);
+    cdp = await attach();
+    check('every format is in the show', /\/ 6$/.test(await waitForShow(cdp, '/ 6')), await waitForShow(cdp));
+
+    const showing = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const sizes = {};
+        for (let i = 0; i < 6; i++) {
+            let img = null;
+            for (let n = 0; n < 50 && !(img?.complete && img.naturalWidth); n++) {
+                await sleep(100);
+                const all = document.querySelectorAll('img.media-element');
+                img = all.length === 1 ? all[0] : null;
+            }
+            if (img) sizes[decodeURIComponent(img.src.split('?')[0].split('/').pop())] = img.naturalWidth;
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true }));
+            await sleep(500);
+        }
+        return JSON.stringify(sizes);
+    })()`).then(JSON.parse);
+    check('an AVIF and a TIFF are painted', showing['clear.avif'] === 800 && showing['clear.tiff'] === 800, JSON.stringify(showing));
+
+    const onThisDay = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const counter = () => document.querySelector('.file-info')?.textContent.trim() ?? '';
+        const flip = async wanted => {
+            document.querySelector('button[title="Settings"]')?.click();
+            await sleep(600);
+            [...document.querySelectorAll('.settings-menu label')].find(l => /^On this day/i.test(l.textContent.trim()))?.querySelector('input')?.click();
+            document.querySelector('button[title="Settings"]')?.click();
+            for (let i = 0; i < 60 && !counter().endsWith(wanted); i++) await sleep(100);
+            await sleep(300);
+            return { counter: counter(), caption: document.querySelector('.frame-date')?.textContent ?? '', src: document.querySelector('img.media-element')?.src ?? '' };
+        };
+        return JSON.stringify({ on: await flip('/ 1'), off: await flip('/ 6') });
+    })()`).then(JSON.parse);
+    check('On This Day plays only what was taken around today, and says when',
+        onThisDay.on.counter === '1 / 1' && onThisDay.on.src.includes('anniversary.jpg') && /2 years ago today/i.test(onThisDay.on.caption), JSON.stringify(onThisDay.on));
+    check('and switched off, everything is back', onThisDay.off.counter.endsWith('/ 6') && onThisDay.off.caption === '', JSON.stringify(onThisDay.off));
+
+    const openShots = () => cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        document.querySelector('button[title="Settings"]')?.click();
+        await sleep(600);
+        [...document.querySelectorAll('.settings-menu button')].find(b => /Find Bad Shots/.test(b.textContent))?.click();
+        for (let i = 0; i < 300 && !document.querySelector('.shot-kinds, .step-done'); i++) await sleep(100);
+        return JSON.stringify({
+            kinds: [...document.querySelectorAll('.shot-kinds button')].map(b => b.textContent),
+            tiles: [...document.querySelectorAll('.shot-tile')].map(t => t.title.split('/').pop()),
+            marked: document.querySelectorAll('.shot-tile.marked').length,
+        });
+    })()`).then(JSON.parse);
+    const pressKey = key => cdp.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true }))`);
+    const shots = await openShots();
+    check('the bad shots are found, one of each', JSON.stringify(shots.kinds) === '["Blurry (1)","Too dark (1)","Nothing in it (0)","Screenshots (1)"]'
+        && shots.tiles.join() === 'blurred.jpg', JSON.stringify(shots));
+    check('and nothing is marked', shots.marked === 0, String(shots.marked));
+    await cdp.evaluate(`document.querySelector('.shot-tile')?.click()`);
+    await pressKey('Enter');
+    await sleep(1500);
+    const heldBack = await isOnDisk('blurred.jpg');
+    for (let i = 0; i < 60 && await isOnDisk('blurred.jpg'); i++) await sleep(250);
+    check('the one marked goes to the Trash, after its undo window', heldBack && !await isOnDisk('blurred.jpg'), `there during the window: ${heldBack}`);
+    await pressKey('Enter'); // the dark one, unmarked: kept
+    await sleep(800);
+    await pressKey('Escape');
+    check('the show has lost only that one', (await waitForShow(cdp, '/ 5')).endsWith('/ 5') && (await fs.readdir(shotsFixture)).filter(n => !n.startsWith('.')).length === 5,
+        await waitForShow(cdp));
+    const shotsAgain = await openShots();
+    check('and one that was kept is not suggested again', shotsAgain.kinds[1] === 'Too dark (0)' && shotsAgain.tiles.join() === 'Screenshot 1.png', JSON.stringify(shotsAgain));
+    // --- end of newer features ---
+
     if (process.platform === 'darwin') {
         console.log('clean up with mediate');
         /*
@@ -3651,6 +3752,7 @@ mv "$here/part" "$here/seen"
     if (wipeFixture) await fs.rm(wipeFixture, { recursive: true, force: true });
     if (autoplayFixture) await fs.rm(autoplayFixture, { recursive: true, force: true });
     if (jumpFixture) await fs.rm(jumpFixture, { recursive: true, force: true });
+    if (shotsFixture) await fs.rm(shotsFixture, { recursive: true, force: true });
     if (mediateFixture) await fs.rm(mediateFixture, { recursive: true, force: true });
     if (blankVideoFixture) await fs.rm(blankVideoFixture, { recursive: true, force: true });
     if (lateBase) {
