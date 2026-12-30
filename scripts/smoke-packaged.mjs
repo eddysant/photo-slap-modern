@@ -391,7 +391,10 @@ try {
         settings();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
         const options = () => [...document.querySelectorAll('.grid-things option')].map(o => o.textContent);
-        for (let i = 0; i < 300 && !options().some(o => /^stop sign/.test(o)); i++) await sleep(100);
+        // Until every photo has been looked at: what is in them is listed as it is found, while a
+        // description only knows those already stored, which on a slow machine was none of them.
+        const isLookedAt = () => options().some(o => /^stop sign/.test(o)) && !options().some(o => /^Looking/.test(o));
+        for (let i = 0; i < 600 && !isLookedAt(); i++) await sleep(100);
         const type = text => {
             const input = document.querySelector('.grid-filter');
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
@@ -418,6 +421,42 @@ try {
     check('a photo is found by what is in it', search.found.includes('smoke.jpg') && !search.found.includes('turned.mp4'), JSON.stringify({ ...search, listed: search.listed.slice(0, 3) }));
     check('and by a description of it, which does not fit everything', search.sign[0] === 'smoke.jpg' && search.cake.length === 0, JSON.stringify([search.sign, search.cake]));
     check('people doing things are listed, and not found where there are none', search.listed.includes('swimming') && search.listed.includes('sports') && search.swimming.length === 0, JSON.stringify(search.swimming));
+
+    const held = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const until = async is => { for (let i = 0; i < 100 && !is(); i++) await sleep(100); return is(); };
+        const count = () => Number(document.querySelector('.file-info')?.textContent.split('/')[1]);
+        const was = document.querySelector('.title-bar')?.textContent;
+        const all = count();
+        const openGrid = async text => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+            await until(() => document.querySelector('.grid-filter'));
+            const input = document.querySelector('.grid-filter');
+            const started = input.value;
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            await sleep(500);
+            return started;
+        };
+        await openGrid('stop sign');
+        document.querySelector('.grid-play')?.click();
+        await until(() => document.querySelector('.playing-search') && count() < all);
+        const show = [document.querySelector('.playing-search')?.textContent.trim(), count(), document.querySelector('.title-bar')?.textContent];
+        const isPlaying = !!document.querySelector('button[title^="Play/Pause"].active');
+        const started = await openGrid('');
+        const inGrid = document.querySelector('.grid-count')?.textContent;
+        document.querySelector('.grid-play-all')?.click();
+        await until(() => !document.querySelector('.playing-search') && count() === all);
+        const after = [count(), document.querySelector('.title-bar')?.textContent];
+        // Back as it was found, for the checks after this.
+        if (isPlaying) document.querySelector('button[title^="Play/Pause"]').click();
+        [...document.querySelectorAll('.grid-cell')].find(c => c.title === was)?.click();
+        await until(() => !document.querySelector('.grid-overlay') && document.querySelector('.title-bar')?.textContent === was);
+        return JSON.stringify({ all, show, isPlaying, started, inGrid, after, back: document.querySelector('.title-bar')?.textContent === was });
+    })()`).then(JSON.parse);
+    check('what a search found can be played, and only that', held.show.join() === 'stop sign,1,smoke.jpg' && held.isPlaying && held.all > 1, JSON.stringify(held));
+    check('with the whole library in the grid, and everything again after', held.started === 'stop sign' && held.inGrid === `${held.all} / ${held.all}`
+        && held.after.join() === `${held.all},smoke.jpg` && held.back, JSON.stringify(held));
 
     // The model for this comes from models/ in the checkout, by the same road as a download.
     console.log('people');

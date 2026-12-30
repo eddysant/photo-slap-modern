@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FiAlertTriangle, FiFilm, FiHeart, FiSearch, FiCheckSquare, FiTrash2, FiX } from 'react-icons/fi';
+import { FiAlertTriangle, FiFilm, FiHeart, FiPlay, FiSearch, FiCheckSquare, FiTrash2, FiX } from 'react-icons/fi';
 import { getDisplayUrl, getFileUrl, thumbDisplayDim } from '../utils';
 import { ACTIVITY_NAMES } from '../activities';
 import { thingsAmong, type FoundThings } from '../things';
 import { namesIn, type NamedPhotos } from '../people';
-import { filterGridFiles, type GridCullingFilter, type GridHealthFilter, type GridRatingFilter } from '../gridFilters';
+import { filterGridFiles, searchLabel, type GridCullingFilter, type GridFilterState, type GridHealthFilter, type GridRatingFilter } from '../gridFilters';
 import { moveSelection, GRID_SIZES, type GridSize } from '../gridNav';
 import { useDescribed } from '../hooks/useDescribed';
 import type { ModelState } from '../hooks/useModels';
@@ -24,8 +24,12 @@ interface GridViewProps {
     things: { found: FoundThings; progress: number | null; model: ModelState } | null;
     /** Who has been named; null when the search does not go by it. */
     people: NamedPhotos[] | null;
-    /** What the search box starts with. */
-    startWith?: string;
+    /** What the search box and the filters start with. */
+    startWith?: Partial<GridFilterState>;
+    /** The search being played, in words. */
+    playing: string | null;
+    onPlay: (filters: GridFilterState, paths: string[]) => void;
+    onPlayEverything: () => void;
     quickMoveFolders: (string | null)[];
     onSelect: (index: number) => void;
     onClose: () => void;
@@ -50,15 +54,15 @@ const OVERLAY_PAD_TOP = 48;
  * visible slice) so folders with tens of thousands of photos stay smooth.
  */
 export function GridView({
-    files, currentIndex, favorites, fileTags, tagNames, ratings, cullingDecisions, healthIssues, things, people, startWith = '', quickMoveFolders,
-    onSelect, onClose, onBatchFavorite, onBatchTag, onBatchRating, onBatchCulling, onBatchDelete, onBatchMove, onScanHealth,
+    files, currentIndex, favorites, fileTags, tagNames, ratings, cullingDecisions, healthIssues, things, people, startWith = {}, playing, quickMoveFolders,
+    onPlay, onPlayEverything, onSelect, onClose, onBatchFavorite, onBatchTag, onBatchRating, onBatchCulling, onBatchDelete, onBatchMove, onScanHealth,
 }: GridViewProps) {
-    const [filter, setFilter] = useState(startWith);
-    const [favsOnly, setFavsOnly] = useState(false);
-    const [tagFilter, setTagFilter] = useState('');
-    const [ratingFilter, setRatingFilter] = useState<GridRatingFilter>('all');
-    const [cullingFilter, setCullingFilter] = useState<GridCullingFilter>('all');
-    const [healthFilter, setHealthFilter] = useState<GridHealthFilter>('all');
+    const [filter, setFilter] = useState(startWith.query ?? '');
+    const [favsOnly, setFavsOnly] = useState(startWith.favoritesOnly ?? false);
+    const [tagFilter, setTagFilter] = useState(startWith.tag ?? '');
+    const [ratingFilter, setRatingFilter] = useState<GridRatingFilter>(startWith.rating ?? 'all');
+    const [cullingFilter, setCullingFilter] = useState<GridCullingFilter>(startWith.culling ?? 'all');
+    const [healthFilter, setHealthFilter] = useState<GridHealthFilter>(startWith.health ?? 'all');
     const [selectMode, setSelectMode] = useState(false);
     const [selected, setSelected] = useState<Set<string>>(new Set());
     const [batchTag, setBatchTag] = useState('');
@@ -92,14 +96,16 @@ export function GridView({
     const found = things?.found ?? null;
     const { is: isOfThem, rest: query } = useMemo(() => namesIn(filter, people ?? []), [filter, people]);
     const { paths: described, isSearching } = useDescribed(query, files, things?.model.is === 'ready', typeof things?.progress === 'number');
-    const visible = useMemo(() => filterGridFiles(files, {
-        query,
+    const filters = useMemo((): GridFilterState => ({
+        query: filter,
         favoritesOnly: favsOnly,
         tag: tagFilter,
         health: healthFilter,
         rating: ratingFilter,
         culling: cullingFilter,
-    }, {
+    }), [filter, favsOnly, tagFilter, healthFilter, ratingFilter, cullingFilter]);
+    const looksFor = searchLabel(filters);
+    const visible = useMemo(() => filterGridFiles(files, { ...filters, query }, {
         favorites,
         tags: fileTags,
         healthIssues,
@@ -108,7 +114,7 @@ export function GridView({
         things: found,
         described,
         isOfThem,
-    }), [files, query, isOfThem, favsOnly, tagFilter, healthFilter, ratingFilter, cullingFilter, favorites, fileTags, healthIssues, ratings, cullingDecisions, found, described]);
+    }), [files, filters, query, isOfThem, favorites, fileTags, healthIssues, ratings, cullingDecisions, found, described]);
     const thingsHere = useMemo(() => (found ? thingsAmong(files, found) : []), [files, found]);
 
     /**
@@ -365,6 +371,18 @@ export function GridView({
                 </button>
                 {topDate ? <span className="grid-month-now">{monthLabel(topDate)}</span> : null}
                 {isSearching || described?.length ? <span className="grid-month-now grid-likeliest">{isSearching ? 'Searching…' : 'Likeliest first'}</span> : null}
+                {looksFor !== null && (
+                    <button className="grid-chip grid-play" disabled={isSearching || visible.length === 0}
+                        title="Hold the slideshow to what is found here"
+                        onClick={() => onPlay(filters, visible.map(v => v.file.path))}>
+                        <FiPlay size={12} /> Play these
+                    </button>
+                )}
+                {playing !== null && (
+                    <button className="grid-chip on grid-play-all" title={`Playing: ${playing}`} onClick={onPlayEverything}>
+                        <FiX size={12} /> Play everything
+                    </button>
+                )}
                 <span className="grid-count">{visible.length} / {files.length}</span>
             </div>
 

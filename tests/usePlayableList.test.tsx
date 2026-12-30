@@ -3,6 +3,9 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePlayableList } from '../src/hooks/usePlayableList';
 import { useShuffleCycle } from '../src/hooks/useShuffleCycle';
+import { NO_GRID_FILTERS } from '../src/gridFilters';
+import { makeShuffleHistoryKey } from '../src/shuffleHistory';
+import type { ShowSearch } from '../src/hooks/useShowSearch';
 
 /**
  * The derive, not the ordering maths.
@@ -43,6 +46,7 @@ interface Props {
     favoritesOnly?: boolean;
     tagFilter?: string;
     today?: string | null;
+    search?: ShowSearch | null;
     favorites?: Set<string>;
     fileTags?: Record<string, string[]>;
 }
@@ -53,6 +57,7 @@ interface Props {
 const LIB = ['/lib'];
 const NO_FAVORITES = new Set<string>();
 const NO_TAGS: Record<string, string[]> = {};
+const searchOver = vi.fn();
 const pushToast = (m: string) => { toasts.push(m); };
 
 /** The real shuffle cycle, so the derive is wired as it is in the app. */
@@ -70,6 +75,8 @@ const mount = async (initial: Props = {}) => {
                 favoritesOnly: props.favoritesOnly ?? false,
                 tagFilter: props.tagFilter ?? '',
                 today: props.today ?? null,
+                search: props.search ?? null,
+                onSearchOver: searchOver,
                 favorites: props.favorites ?? NO_FAVORITES,
                 fileTags: props.fileTags ?? NO_TAGS,
                 shuffle,
@@ -356,5 +363,69 @@ describe('on this day', () => {
         hook.rerender({ today: 'today', allFiles: four.slice(1) }); // a delete is not a reason to say it again
         await waitFor(() => expect(names(hook)).toHaveLength(3));
         expect(said()).toHaveLength(1);
+    });
+});
+
+describe('a show held to a search', () => {
+    const looking = (id: number, ...found: string[]): ShowSearch =>
+        ({ id, label: 'beach', filters: NO_GRID_FILTERS, paths: new Set(found.map(n => `/lib/${n}`)) });
+    const at = (hook: Awaited<ReturnType<typeof mount>>) => hook.result.current.list.files[hook.result.current.list.position.index]?.name;
+    beforeEach(() => searchOver.mockClear());
+
+    it('plays only what was found, from its first, with the rest there for the grid', async () => {
+        const hook = await mount();
+        await waitFor(() => expect(names(hook)).toHaveLength(4));
+        act(() => hook.result.current.list.position.goTo(3));
+        hook.rerender({ search: looking(1, 'd.jpg', 'b.jpg') });
+        await waitFor(() => expect(names(hook)).toEqual(['b.jpg', 'd.jpg']));
+        expect(at(hook)).toBe('b.jpg');
+        expect(hook.result.current.list.unsearched?.files).toHaveLength(4);
+    });
+
+    it('stays on the photo showing when more is found, and when it goes back to everything', async () => {
+        const hook = await mount({ search: looking(1, 'c.jpg', 'd.jpg') });
+        await waitFor(() => expect(names(hook)).toHaveLength(2));
+        act(() => hook.result.current.list.position.goTo(1));
+        hook.rerender({ search: looking(1, 'a.jpg', 'c.jpg', 'd.jpg') });
+        await waitFor(() => expect(names(hook)).toHaveLength(3));
+        expect(at(hook)).toBe('d.jpg');
+        act(() => hook.result.current.list.position.hold());
+        hook.rerender({ search: null });
+        await waitFor(() => expect(names(hook)).toHaveLength(4));
+        expect(at(hook)).toBe('d.jpg');
+        expect(hook.result.current.list.unsearched).toBeNull();
+        expect(searchOver).not.toHaveBeenCalled();
+    });
+
+    it('plays everything, and says so, once nothing of it is left', async () => {
+        const hook = await mount({ search: looking(1, 'a.jpg') });
+        await waitFor(() => expect(names(hook)).toEqual(['a.jpg']));
+        const search = looking(1, 'a.jpg');
+        hook.rerender({ search, allFiles: four.slice(1) });
+        await waitFor(() => expect(names(hook)).toEqual(['b.jpg', 'c.jpg', 'd.jpg']));
+        expect(searchOver).toHaveBeenCalled();
+        expect(toasts.join()).toMatch(/Nothing left to play in “beach”/);
+    });
+
+    it('goes by what the options leave, and falls back to all of the search when none of it is from today', async () => {
+        getDates.mockImplementation(async (paths: string[]) => Object.fromEntries(paths.map(p => [p, Date.now()])));
+        const hook = await mount({ search: looking(1, 'a.jpg', 'b.jpg'), favoritesOnly: true, favorites: new Set(['/lib/b.jpg', '/lib/c.jpg']), today: '2026-1-1' });
+        await waitFor(() => expect(names(hook)).toEqual(['b.jpg']));
+        expect(hook.result.current.list.unsearched?.files.map(f => f.name)).toEqual(['b.jpg', 'c.jpg']);
+    });
+
+    it("leaves the library's own shuffle cycle alone", async () => {
+        const hook = await mount({ isShuffle: true });
+        await waitFor(() => expect(names(hook)).toHaveLength(4));
+        const order = names(hook);
+        const whole = makeShuffleHistoryKey(LIB, 'all');
+        act(() => hook.result.current.shuffle.recordView(whole, '/lib/a.jpg', hook.result.current.list.files));
+        const isIt = { isShuffle: true, search: looking(1, 'a.jpg', 'b.jpg') };
+        hook.rerender(isIt);
+        await waitFor(() => expect(names(hook)).toHaveLength(2));
+        expect(hook.result.current.shuffle.viewedIn(whole)).toEqual(['/lib/a.jpg']);
+        expect(hook.result.current.shuffle.progress).toEqual({ viewed: 0, total: 2 });
+        hook.rerender({ isShuffle: true });
+        await waitFor(() => expect(names(hook)).toEqual(order));
     });
 });
