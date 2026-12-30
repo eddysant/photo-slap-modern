@@ -391,7 +391,10 @@ try {
         settings();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
         const options = () => [...document.querySelectorAll('.grid-things option')].map(o => o.textContent);
-        for (let i = 0; i < 300 && !options().some(o => /^stop sign/.test(o)); i++) await sleep(100);
+        // Until every photo has been looked at: what is in them is listed as it is found, while a
+        // description only knows those already stored, which on a slow machine was none of them.
+        const isLookedAt = () => options().some(o => /^stop sign/.test(o)) && !options().some(o => /^Looking/.test(o));
+        for (let i = 0; i < 600 && !isLookedAt(); i++) await sleep(100);
         const type = text => {
             const input = document.querySelector('.grid-filter');
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
