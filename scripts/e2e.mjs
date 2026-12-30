@@ -3556,7 +3556,7 @@ try {
     await fs.writeFile(cfg, JSON.stringify({
         shortcutsHintSeen: true, transitionStyle: 'fade', transitionSpeed: 'fastest', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
         isKenBurns: false, isExifEnabled: false, isSmart: false, isAmbientColor: false, slideDuration: 600000,
-        remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: false, onThisDay: false, isThingSearch: false,
+        remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: false, onThisDay: false, isThingSearch: false, isPeopleSearch: false,
     }));
     child = launchApp(shotsFixture);
     cdp = await attach();

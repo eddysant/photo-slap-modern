@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { FiActivity, FiFolder, FiLayers, FiPieChart, FiThumbsDown, FiWind, FiX } from 'react-icons/fi';
+import { FiActivity, FiFolder, FiLayers, FiPieChart, FiThumbsDown, FiUsers, FiWind, FiX } from 'react-icons/fi';
 import { SETTINGS_PRESETS, type SettingsPresetName } from '../settingsPresets';
 import type { MetadataStorage } from '../hooks/useLibraryMeta';
 import {
@@ -73,6 +73,10 @@ interface SettingsMenuProps {
     onToggleFavoritesOnly: () => void;
     isThingSearch: boolean;
     onToggleThingSearch: () => void;
+    isPeopleSearch: boolean;
+    onTogglePeopleSearch: () => void;
+    /** What there is to say about searching by what, and by who, is in photos. */
+    searchStatus: { text: string; tryAgain?: () => void }[];
     onThisDay: boolean;
     onToggleOnThisDay: () => void;
     tagFilter: string;
@@ -88,6 +92,7 @@ interface SettingsMenuProps {
     onScanHealth: () => void;
     onSpaceReport: () => void;
     onBadShots: () => void;
+    onPeople: () => void;
     /** Absent where mediate cannot run, which is everywhere but macOS. */
     onCleanUp?: () => void;
     /** Notices that went past, newest first — including any held back behind an Undo. */
@@ -149,7 +154,11 @@ export function SettingsMenu(props: SettingsMenuProps) {
                             <Toggle checked={props.favoritesOnly} onChange={props.onToggleFavoritesOnly}>Favorites only</Toggle>
                             <Toggle checked={props.onThisDay} onChange={props.onToggleOnThisDay}>On this day</Toggle>
                             <Toggle checked={props.isThingSearch} onChange={props.onToggleThingSearch}>Search by what's in photos</Toggle>
+                            <Toggle checked={props.isPeopleSearch} onChange={props.onTogglePeopleSearch}>Search by who's in photos</Toggle>
                         </div>
+                        {props.searchStatus.map(({ text, tryAgain }) => (
+                            <p key={text} className="settings-help search-status">{text}{tryAgain && <> <button className="text-btn" onClick={tryAgain}>Try again</button></>}</p>
+                        ))}
                         {props.isShuffle && (
                             <div className="shuffle-setting-progress">
                                 <div><span>{props.shuffleProgress.viewed} of {props.shuffleProgress.total} viewed this cycle</span><button className="text-btn" onClick={props.onResetShuffle}>Reset history</button></div>
@@ -259,6 +268,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
                             {props.hasFiles && <button className="retro-button compact" onClick={props.onShowInFinder}><FiFolder /> Show in Finder</button>}
                             <button className="retro-button compact" onClick={props.onFindDuplicates}><FiLayers /> Find Duplicates</button>
                             <button className="retro-button compact" onClick={props.onBadShots}><FiThumbsDown /> Find Bad Shots</button>
+                            <button className="retro-button compact" onClick={props.onPeople}><FiUsers /> People</button>
                             <button className="retro-button compact" onClick={props.onScanHealth}><FiActivity /> Library Health</button>
                             <button className="retro-button compact" onClick={props.onSpaceReport}><FiPieChart /> Space Report</button>
                             {props.onCleanUp && <button className="retro-button compact" onClick={props.onCleanUp}><FiWind /> Clean Up with mediate</button>}

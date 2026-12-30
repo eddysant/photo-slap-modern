@@ -3,9 +3,11 @@ import { FiAlertTriangle, FiFilm, FiHeart, FiSearch, FiCheckSquare, FiTrash2, Fi
 import { getDisplayUrl, getFileUrl, thumbDisplayDim } from '../utils';
 import { ACTIVITY_NAMES } from '../activities';
 import { thingsAmong, type FoundThings } from '../things';
+import { namesIn, type NamedPhotos } from '../people';
 import { filterGridFiles, type GridCullingFilter, type GridHealthFilter, type GridRatingFilter } from '../gridFilters';
 import { moveSelection, GRID_SIZES, type GridSize } from '../gridNav';
 import { useDescribed } from '../hooks/useDescribed';
+import type { ModelState } from '../hooks/useModels';
 import { usePersistedState } from '../hooks/usePersistedState';
 import { monthJumps, byYear, monthName, monthLabel } from '../dateJump';
 
@@ -19,7 +21,11 @@ interface GridViewProps {
     cullingDecisions: Record<string, CullingDecision>;
     healthIssues: Record<string, LibraryHealthCategory[]> | null;
     /** What is in each photo, and how far looking has got; null when that is off. */
-    things: { found: FoundThings; progress: number | null } | null;
+    things: { found: FoundThings; progress: number | null; model: ModelState } | null;
+    /** Who has been named; null when the search does not go by it. */
+    people: NamedPhotos[] | null;
+    /** What the search box starts with. */
+    startWith?: string;
     quickMoveFolders: (string | null)[];
     onSelect: (index: number) => void;
     onClose: () => void;
@@ -44,10 +50,10 @@ const OVERLAY_PAD_TOP = 48;
  * visible slice) so folders with tens of thousands of photos stay smooth.
  */
 export function GridView({
-    files, currentIndex, favorites, fileTags, tagNames, ratings, cullingDecisions, healthIssues, things, quickMoveFolders,
+    files, currentIndex, favorites, fileTags, tagNames, ratings, cullingDecisions, healthIssues, things, people, startWith = '', quickMoveFolders,
     onSelect, onClose, onBatchFavorite, onBatchTag, onBatchRating, onBatchCulling, onBatchDelete, onBatchMove, onScanHealth,
 }: GridViewProps) {
-    const [filter, setFilter] = useState('');
+    const [filter, setFilter] = useState(startWith);
     const [favsOnly, setFavsOnly] = useState(false);
     const [tagFilter, setTagFilter] = useState('');
     const [ratingFilter, setRatingFilter] = useState<GridRatingFilter>('all');
@@ -84,9 +90,10 @@ export function GridView({
     }, []);
 
     const found = things?.found ?? null;
-    const { paths: described, isSearching } = useDescribed(filter, files, !!things, typeof things?.progress === 'number');
+    const { is: isOfThem, rest: query } = useMemo(() => namesIn(filter, people ?? []), [filter, people]);
+    const { paths: described, isSearching } = useDescribed(query, files, things?.model.is === 'ready', typeof things?.progress === 'number');
     const visible = useMemo(() => filterGridFiles(files, {
-        query: filter,
+        query,
         favoritesOnly: favsOnly,
         tag: tagFilter,
         health: healthFilter,
@@ -100,7 +107,8 @@ export function GridView({
         culling: cullingDecisions,
         things: found,
         described,
-    }), [files, filter, favsOnly, tagFilter, healthFilter, ratingFilter, cullingFilter, favorites, fileTags, healthIssues, ratings, cullingDecisions, found, described]);
+        isOfThem,
+    }), [files, query, isOfThem, favsOnly, tagFilter, healthFilter, ratingFilter, cullingFilter, favorites, fileTags, healthIssues, ratings, cullingDecisions, found, described]);
     const thingsHere = useMemo(() => (found ? thingsAmong(files, found) : []), [files, found]);
 
     /**
@@ -289,14 +297,19 @@ export function GridView({
                         }
                     }}
                 />
-                {things && (
+                {(things || people) && (
                     <select className="grid-tag-select grid-things" value="" title="What is in the photos"
                         onChange={e => { setFilter(e.target.value); e.target.blur(); }}>
-                        <option value="">{things.progress === null ? 'In photos…' : `Looking… ${Math.floor(things.progress * 100)}%`}</option>
+                        <option value="">{typeof things?.progress === 'number' ? `Looking… ${Math.floor(things.progress * 100)}%` : 'In photos…'}</option>
+                        {people && people.length > 0 && (
+                            <optgroup label="People">
+                                {people.map(p => <option key={p.name} value={p.name}>{p.name} ({p.paths.size.toLocaleString()})</option>)}
+                            </optgroup>
+                        )}
                         {thingsHere.map(t => <option key={t.name} value={t.name}>{t.name} ({t.count.toLocaleString()})</option>)}
-                        <optgroup label="People doing things">
+                        {things && <optgroup label="People doing things">
                             {ACTIVITY_NAMES.map(name => <option key={name} value={name}>{name}</option>)}
-                        </optgroup>
+                        </optgroup>}
                     </select>
                 )}
                 <button

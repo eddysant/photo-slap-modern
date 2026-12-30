@@ -183,6 +183,14 @@ interface Window {
         getPhotoNotes: (kind: string, paths: string[]) => Promise<{ known: Record<string, unknown>; stamps: Record<string, string> }>;
         putPhotoNotes: (kind: string, entries: { path: string; stamp: string; value: unknown }[]) => Promise<number>;
         putCachedHashes: (entries: { path: string; stamp: string; hash: string }[]) => Promise<number>;
+        /** Fetches a model that does not come with the app, if it is not here yet (`electron/modelStore.ts`). */
+        ensureModel: (name: string) => Promise<{ ok: boolean; reason?: string }>;
+        onModelProgress: (cb: (p: { name: string; share: number }) => void) => () => void;
+        /** Who has been named (`src/people.ts`). */
+        getPeople: () => Promise<import('./people').Person[]>;
+        putPeople: (people: import('./people').Person[]) => Promise<void>;
+        /** Every face, every name, and the model. */
+        forgetPeople: () => Promise<void>;
         /** The duplicate review as it was last left, or null. */
         getDedupeSession: () => Promise<import('./dedupeSession').DedupeSession | null>;
         /** Open the saved review's folders, so that its photos can be shown. */

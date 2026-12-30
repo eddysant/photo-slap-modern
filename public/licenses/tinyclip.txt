@@ -1,4 +1,5 @@
-src/assets/tinyclip_image.onnx and tinyclip_text.onnx: TinyCLIP ViT-8M/16 Text-3M
+models/looks-1.onnx and models/words-1.onnx, fetched when the search by what is in
+photos is turned on: TinyCLIP ViT-8M/16 Text-3M
 (YFCC15M), converted to ONNX with 8-bit weights. https://github.com/wkcn/TinyCLIP
 
 MIT License
