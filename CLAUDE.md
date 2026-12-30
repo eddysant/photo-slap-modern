@@ -73,7 +73,7 @@ src/                      React renderer
                           useFolderWait, useResumePositions, useSlideZoom,
                           useShownPhotos, useSubjects, useUpscaled,
                           useVideoUpscaling, useThings, useToday,
-                          useDescribed, usePeople, useModels
+                          useDescribed, usePeople, useModels, useShowSearch
   workers/phashWorker.ts  Fingerprinting photos off the main thread
   workers/subjectWorker.ts  Finds what a photo is of, with a small bundled model
   workers/thingsWorker.ts   Finds the things in a photo, for the grid's search
@@ -89,6 +89,7 @@ src/                      React renderer
   formats.ts              Which files main has to decode, and what counts as a video
   onThisDay.ts            Which photos were taken around today, and how long ago
   things.ts               What the search knows, and the words for it
+  describePhotos.ts       Asking once which photos a description fits, outside the grid
   describe.ts             Searching by a description: a photo's look, words, and how well they fit
   activities.ts           Searching for people doing things, and the ways to ask for each
   people.ts               Putting faces together, naming them, and names in a search
@@ -505,6 +506,14 @@ Every handler that touches a path runs it through `assertAllowedPath` / `assertA
   - **Faces and names are in `userData` and nowhere else**, never in a sidecar and never in the log. "Forget everyone" deletes them and the model, and `areFacesKept` turns away what a scan it stopped still hands over.
   - **Nothing else is worked out from a face**: no age, no sex, no race.
   - **Sorting is a worker's job, and what goes to it is packed.** 75,000 faces took 18s on the four-core Linux machine this was written on. Sent as a list of faces, that many held up the window for a fifth of a second. It rests eight times as long as it took while photos are still being looked at, and a new name does not find the groups again.
+- **Play these** (`hooks/useShowSearch.ts`, the button beside the grid's count). Whatever the grid's search and filters show becomes the show, with its name on screen beside the controls; pressing the name, or **Play everything** in the grid, goes back to the library on the photo showing. What it rests on:
+  - **It is one more filter in the derive** (`search` in `usePlayableList`), under everything Options narrows by. A new search starts at its first photo; one that has grown, or gone, keeps the photo showing. It has its own shuffle history, begun again with every press.
+  - **Photos that come to match later join it**, or a search played while the library is still being looked at would stay a tenth of itself, and a frame would never show a new photo of Dad. Found by running the grid's own filter again, 10s after something changed (`createDelayedWrite`: arrivals must not put it off), and a description is asked only of photos it was not asked of. The words' model is loaded for that and let go, at most every five minutes while photos are still being looked at.
+  - **Nothing leaves it**: a photo rated while "unrated" plays must not go from under the viewer.
+  - **It stops taking photos in when its words would mean something else**: "rose" once Rose is no longer named would find flowers, and "cat" with the search by things switched off every vacation.
+  - **The grid holds the whole library while it plays** (`unsearched`), opened on the search. A photo picked there that is not in the show ends the search, at that photo.
+  - **With nothing of it left it plays everything and says so**, like On This Day.
+  - **It is not remembered across launches**, for the reason the favorites and tag filters are not, and it goes with its folder. The resume position is not recorded while it plays, since a place among a search's photos is no place in the library.
 - **Models that are downloads** (`electron/modelStore.ts`, `hooks/useModels.ts`, `models/`). The two searches' models, 54MB, are fetched when the search is first turned on, from `models/` on this repository's `main`, and kept in `userData/models`. The subject finder's and the upscaler's are small and stay in the app. What it rests on:
   - **A file in `models/` is never changed or removed once released**: installed apps go on asking for it. A new model is a new name. `tests/modelStore.test.ts` holds each to its size and checksum.
   - **What does not match its checksum is not kept**, wherever it came from, and one that has gone bad on disk is fetched again. `PHOTO_SLAP_MODELS_URL` says where from, which is how the test scripts use the checkout's own.

@@ -7,6 +7,7 @@ import {
 import { fromThisDay } from '../onThisDay';
 import { useSlidePosition } from './useSlidePosition';
 import type { useShuffleCycle } from './useShuffleCycle';
+import type { ShowSearch } from './useShowSearch';
 
 type ShuffleCycle = ReturnType<typeof useShuffleCycle>;
 
@@ -21,6 +22,10 @@ export interface PlayableListInputs {
     tagFilter: string;
     /** Today, while only photos from around this day in earlier years are wanted (`useToday`). */
     today: string | null;
+    /** A search from the grid that the show is held to (`useShowSearch`). */
+    search: ShowSearch | null;
+    /** There is nothing of the search left to play. */
+    onSearchOver: () => void;
     favorites: ReadonlySet<string>;
     fileTags: Readonly<Record<string, string[]>>;
     shuffle: ShuffleCycle;
@@ -41,12 +46,15 @@ export interface PlayableListInputs {
  */
 export function usePlayableList({
     allFiles, currentDirs, mediaFilter, sortOrder, isShuffle,
-    favoritesOnly, tagFilter, today, favorites, fileTags,
+    favoritesOnly, tagFilter, today, search, onSearchOver, favorites, fileTags,
     shuffle, showToast,
 }: PlayableListInputs) {
     const [files, setFiles] = useState<MediaFile[]>([]);
     /** The dates the list was narrowed by, for the caption; null when it was not. */
     const [dayDates, setDayDates] = useState<Record<string, number> | null>(null);
+
+    /** While a search is played: what would be playing without it, in no order, for the grid. */
+    const [unsearched, setUnsearched] = useState<{ files: readonly MediaFile[]; dates: Record<string, number> | null } | null>(null);
 
     // Where the viewer is, and where it should land once the list below is
     // rebuilt. It lives in here because the derive has to resolve the
@@ -152,6 +160,9 @@ export function usePlayableList({
     }, [viewedIn, orderIn, seedFor, setProgress, setViewed, rememberOrder, resolveFor, goTo]);
 
     const shuffleReady = shuffle.ready;
+    const searchId = search?.id;
+    const searchPaths = search?.paths;
+    const searchLabel = search?.label;
 
     /**
      * What the list was last derived under, apart from its contents. A
@@ -167,6 +178,7 @@ export function usePlayableList({
             // Deleting the last file used to leave it on screen: the derive
             // bailed out here and `files` kept the stale list.
             setFiles([]);
+            setUnsearched(null);
             goTo(0);
             return;
         }
@@ -185,14 +197,27 @@ export function usePlayableList({
                 showToast(favoritesOnly || tagFilter ? 'No files match the filters' : 'No media files');
             }
             const dates = today || needsDateLookup(sortOrder, isShuffle) ? await ensureDates(allFiles) : null;
-            const shuffleKey = makeShuffleHistoryKey(currentDirs, mediaFilter, today !== null);
             if (cancelled) return;
-            const settings = JSON.stringify([currentDirs, mediaFilter, isShuffle, sortOrder, favoritesOnly, tagFilter, today]);
+            const everything = source;
+            let heldTo: number | null = null;
+            if (searchPaths && searchId !== undefined && source.length > 0) {
+                const inSearch = source.filter(f => searchPaths.has(f.path));
+                if (filterByMediaType(inSearch, mediaFilter).length > 0) {
+                    source = inSearch;
+                    heldTo = searchId;
+                } else {
+                    showToast(`Nothing left to play in “${searchLabel}”, so playing everything`);
+                    onSearchOver();
+                }
+            }
+            const shuffleKey = makeShuffleHistoryKey(currentDirs, mediaFilter, today !== null, heldTo !== null);
+            const settings = JSON.stringify([currentDirs, mediaFilter, isShuffle, sortOrder, favoritesOnly, tagFilter, today, heldTo]);
             const unasked = derivedUnderRef.current === settings ? 'stay' : 'start';
             derivedUnderRef.current = settings;
             let narrowedBy: typeof dates = null;
+            const ofToday = (list: readonly MediaFile[]) => (today && dates ? fromThisDay(filterByMediaType(list, mediaFilter), dates, new Date()) : []);
             if (today && dates && source.length > 0) {
-                const fromDay = fromThisDay(filterByMediaType(source, mediaFilter), dates, new Date());
+                const fromDay = ofToday(source);
                 if (fromDay.length > 0) {
                     source = fromDay;
                     narrowedBy = dates;
@@ -202,12 +227,14 @@ export function usePlayableList({
                 }
             }
             setDayDates(narrowedBy);
+            const day = heldTo === null ? [] : ofToday(everything);
+            setUnsearched(heldTo === null ? null : { files: day.length > 0 ? day : everything, dates });
             applyFiltersAndSort(source, mediaFilter, isShuffle, sortOrder, dates, shuffleKey, unasked);
         })();
         return () => { cancelled = true; };
     }, [
         allFiles, mediaFilter, isShuffle, sortOrder, favoritesOnly, tagFilter, today,
-        currentDirs, shuffleReady, ensureDates, applyFiltersAndSort, goTo, showToast,
+        searchId, searchPaths, searchLabel, onSearchOver, currentDirs, shuffleReady, ensureDates, applyFiltersAndSort, goTo, showToast,
     ]);
 
     /**
@@ -218,7 +245,7 @@ export function usePlayableList({
     const replaceFiles = useCallback((next: MediaFile[]) => setFiles(next), []);
 
     return useMemo(
-        () => ({ files, position, dayDates, replaceFiles, resetDateCache }),
-        [files, position, dayDates, replaceFiles, resetDateCache],
+        () => ({ files, position, dayDates, unsearched, replaceFiles, resetDateCache }),
+        [files, position, dayDates, unsearched, replaceFiles, resetDateCache],
     );
 }

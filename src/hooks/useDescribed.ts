@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { toDescribe, type Look } from '../describe';
+import { toDescribe } from '../describe';
+import { sendLooks, startDescriber } from '../describePhotos';
 import { getFileUrl } from '../utils';
 import type { DescribeMessage, DescribeRequest } from '../workers/describeWorker';
 
 /** Between the last key and the search. */
 export const SEARCH_AFTER_MS = 350;
-const ASK_AT_ONCE = 500;
 
 /**
  * The photos a description fits, likeliest first; null when the search is not
@@ -32,7 +32,7 @@ export function useDescribed(query: string, files: readonly MediaFile[], isOn: b
         let isStale = false;
         const search = async () => {
             if (!workerRef.current) {
-                const worker = new Worker(new URL('../workers/describeWorker.ts', import.meta.url), { type: 'module' });
+                const worker = startDescriber();
                 worker.onmessage = (e: MessageEvent<DescribeMessage>) => setAnswer(e.data);
                 worker.onerror = e => {
                     console.error('Photos cannot be searched by description:', e.message);
@@ -42,12 +42,7 @@ export function useDescribed(query: string, files: readonly MediaFile[], isOn: b
             }
             const sent = sentRef.current;
             const missing = files.filter(f => f.type === 'image' && sent.get(f.path) !== getFileUrl(f.path)).map(f => f.path);
-            for (let i = 0; i < missing.length && !isStale; i += ASK_AT_ONCE) {
-                const { known } = await window.api.getPhotoNotes('look', missing.slice(i, i + ASK_AT_ONCE));
-                const looks = Object.entries(known) as [string, Look][];
-                for (const [path] of looks) sent.set(path, getFileUrl(path));
-                workerRef.current?.postMessage({ looks, query: null } satisfies DescribeRequest);
-            }
+            await sendLooks(() => workerRef.current, missing, () => isStale, path => sent.set(path, getFileUrl(path)));
             if (!isStale) workerRef.current?.postMessage({ looks: [], query: wanted } satisfies DescribeRequest);
         };
         const timer = setTimeout(() => void search(), SEARCH_AFTER_MS);

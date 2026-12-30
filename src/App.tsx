@@ -29,6 +29,7 @@ import { useShuffleCycle } from './hooks/useShuffleCycle'
 import { useSlideNavigation } from './hooks/useSlideNavigation'
 import { useVideoElement } from './hooks/useVideoElement'
 import { usePlayableList } from './hooks/usePlayableList'
+import { useShowSearch } from './hooks/useShowSearch'
 import { useSlideDecorations } from './hooks/useSlideDecorations'
 import { useShownPhotos } from './hooks/useShownPhotos'
 import { useSlideBox, useSlideSource } from './hooks/useSlideSource'
@@ -49,7 +50,7 @@ import { folderWaitMessage, useFolderWait } from './hooks/useFolderWait'
 import { usePersistedState } from './hooks/usePersistedState'
 import { useResumePositions } from './hooks/useResumePositions'
 import { anniversaryLabel } from './onThisDay'
-import { clampIndex } from './playlist'
+import { clampIndex, sortPlayable } from './playlist'
 import {
   slideTransitions, presenceModeFor, resolveTransition, scaleSlideTransition,
   type ConcreteTransitionStyle, type TransitionStyle, type TransitionSpeed,
@@ -63,7 +64,8 @@ import { isUndoChord } from './shortcuts'
 import { SHORTCUTS_HINT, SHORTCUTS_HINT_ACTION, SHORTCUTS_HINT_DELAY_MS, SHORTCUTS_HINT_DURATION_MS, SHORTCUTS_HINT_KEY, shortcutsHintOwed } from './firstRunHint'
 import { SETTINGS_PRESETS, type SettingsPresetName } from './settingsPresets'
 import { makeShuffleHistoryKey } from './shuffleHistory'
-import { healthIssuesByPath } from './gridFilters'
+import { healthIssuesByPath, type GridFilterState } from './gridFilters'
+import { namesIn } from './people'
 
 /** Each file once: a folder opened beside its own subfolder lists it twice. */
 const uniqueByPath = (files: MediaFile[]): MediaFile[] => {
@@ -97,6 +99,7 @@ function App() {
   const [cleanUpRoots, setCleanUpRoots] = useState<string[]>([])
 
   const [healthReport, setHealthReport] = useState<LibraryHealthReport | null>(null)
+  const healthIssues = useMemo(() => healthIssuesByPath(healthReport), [healthReport])
   // Session-only view filters (not persisted — a hidden filter across
   // launches would look like lost photos)
   const [favoritesOnly, setFavoritesOnly] = useState(false)
@@ -204,9 +207,16 @@ function App() {
   // The playable list: everything the open folders hold, narrowed by the
   // filters and put in order, with the viewer's position resolved against it
   // in the same batch. It owns the date-taken cache the date sorts need.
-  const { files, position, dayDates, replaceFiles, resetDateCache } = usePlayableList({
+  const searchMetadata = useMemo(() => ({
+    favorites, tags: fileTags, ratings, culling: cullingDecisions, healthIssues: healthReport ? healthIssues : null,
+  }), [favorites, fileTags, ratings, cullingDecisions, healthReport, healthIssues]);
+  const { playing: playingSearch, play: playSearch, stop: stopSearch } = useShowSearch({
+    allFiles, currentDirs, metadata: searchMetadata, things, people: peopleSearch?.named ?? null,
+  });
+
+  const { files, position, dayDates, unsearched, replaceFiles, resetDateCache } = usePlayableList({
     allFiles, currentDirs, mediaFilter, sortOrder, isShuffle,
-    favoritesOnly, tagFilter, today, favorites, fileTags, shuffle, showToast,
+    favoritesOnly, tagFilter, today, search: playingSearch, onSearchOver: stopSearch, favorites, fileTags, shuffle, showToast,
   });
   const {
     index: currentIndex, goTo, pinPath, pinIndex, hold, pinSurvivorOf,
@@ -218,7 +228,7 @@ function App() {
    * The key is null with no folders open, which is what makes a history
    * reset a no-op rather than a reset of nothing.
    */
-  const shuffleKey = currentDirs.length > 0 ? makeShuffleHistoryKey(currentDirs, mediaFilter, onThisDay) : null;
+  const shuffleKey = currentDirs.length > 0 ? makeShuffleHistoryKey(currentDirs, mediaFilter, onThisDay, playingSearch !== null) : null;
   const nav = useSlideNavigation({
     files, goTo, replaceFiles, isShuffle, shuffleKey, shuffle: shuffleOps, cullingMode,
     onQueued: file => showToast(`\u{1F4FA} ${file.name} — queued by a guest`),
@@ -234,6 +244,25 @@ function App() {
   const nextFrom = useCallback((cause: TraceCause) => { slideTrace.request(cause, 'next'); nextSlide(); }, [slideTrace, nextSlide]);
   const prevFrom = useCallback((cause: TraceCause) => { slideTrace.request(cause, 'prev'); prevSlide(); }, [slideTrace, prevSlide]);
   const jumpFrom = useCallback((cause: TraceCause, index: number, from: number) => { slideTrace.request(cause, 'jump'); jumpTo(index, from); }, [slideTrace, jumpTo]);
+
+  // The grid is for finding things, so it holds the whole library even while
+  // the show is held to a search.
+  const gridFiles = useMemo(
+    () => (isGridOpen && unsearched ? sortPlayable(unsearched.files, mediaFilter, sortOrder, unsearched.dates) : files),
+    [isGridOpen, unsearched, mediaFilter, sortOrder, files],
+  );
+  const showSearch = useCallback((filters: GridFilterState, paths: string[]) => {
+    slideTrace.request('grid', 'jump');
+    if (isShuffle) startNewCycle(makeShuffleHistoryKey(currentDirs, mediaFilter, onThisDay, true), paths.map(path => ({ path })));
+    playSearch(filters, paths);
+    setIsGridOpen(false);
+    if (!cullingMode) setIsPlaying(true);
+  }, [slideTrace, isShuffle, startNewCycle, currentDirs, mediaFilter, onThisDay, playSearch, cullingMode, setIsPlaying]);
+  /** Back to the whole library, on the photo showing. */
+  const showEverything = useCallback(() => {
+    hold();
+    stopSearch();
+  }, [hold, stopSearch]);
 
   // List-shaping settings just persist; the effect above re-derives the list
   const toggleShuffle = () => {
@@ -276,9 +305,10 @@ function App() {
   // Remember the current position per folder set (written at most once a minute)
   const { record: recordResume, positionFor: resumePositionFor } = useResumePositions();
   useEffect(() => {
-    if (files.length === 0 || lastDirs.length === 0) return;
+    // A place among a search's photos is no place in the library.
+    if (files.length === 0 || lastDirs.length === 0 || playingSearch) return;
     recordResume(lastDirs.join('|'), currentIndex);
-  }, [currentIndex, lastDirs, files.length, recordResume]);
+  }, [currentIndex, lastDirs, files.length, playingSearch, recordResume]);
 
 
 
@@ -823,15 +853,15 @@ function App() {
   }, [files, currentIndex, meta, nextFrom]);
 
   const batchDelete = useCallback((paths: string[]) => {
-    const known = new Map(files.map(f => [f.path, f]));
+    const known = new Map(gridFiles.map(f => [f.path, f]));
     const toDelete = paths.map(p => known.get(p)).filter((f): f is MediaFile => f !== undefined);
     void deleteFiles(toDelete);
-  }, [files, deleteFiles]);
+  }, [gridFiles, deleteFiles]);
 
   const batchMove = useCallback(async (paths: string[], slot: number) => {
     const destDir = quickMoveFolders[slot];
     if (!destDir || paths.length === 0) return;
-    const byPath = new Map(files.map(f => [f.path, f]));
+    const byPath = new Map(gridFiles.map(f => [f.path, f]));
     const moves: MetadataMove[] = [];
     const failed: string[] = [];
     for (const p of paths) {
@@ -846,7 +876,7 @@ function App() {
     if (moves.length === 0) { showToast(report); return; }
     const moved = moves.map(m => byPath.get(m.from)).filter((f): f is MediaFile => f !== undefined);
     announceMove(report, moves, moved, destDir);
-  }, [files, quickMoveFolders, handleFilesMoved, showToast, announceMove]);
+  }, [gridFiles, quickMoveFolders, handleFilesMoved, showToast, announceMove]);
 
   /** ⌘Z and Edit › Undo: whichever of a delete and a quick-move came last. */
   const undoLast = useCallback(() => {
@@ -1255,8 +1285,6 @@ function App() {
     () => scaleSlideTransition(slideTransitions[activeTransition], transitionSpeed),
     [activeTransition, transitionSpeed],
   );
-  const healthIssues = useMemo(() => healthIssuesByPath(healthReport), [healthReport]);
-
   // Settings, dedupe, and toasts are available in both states — you can
   // configure the slideshow or hunt duplicates before opening a folder.
   return (
@@ -1397,6 +1425,12 @@ function App() {
         {currentIndex + 1} / {files.length}
         {isShuffle && <span className="shuffle-cycle-label"> · cycle {shuffleProgress.viewed}/{shuffleProgress.total}</span>}
       </div>
+
+      {playingSearch && (
+        <button className={`playing-search ${showControls ? 'visible' : ''}`} onClick={showEverything} title="Play everything again">
+          <span>{playingSearch.label}</span> <FiX />
+        </button>
+      )}
 
       {favorites.has(currentFile.path) && (
         <div className="fav-indicator" title="Favorite (H to toggle)">
@@ -1662,8 +1696,8 @@ function App() {
 
       {isGridOpen && (
         <GridView
-          files={files}
-          currentIndex={currentIndex}
+          files={gridFiles}
+          currentIndex={gridFiles === files ? currentIndex : gridFiles.findIndex(f => f.path === currentFile.path)}
           favorites={favorites}
           fileTags={fileTags}
           tagNames={tagNames}
@@ -1672,11 +1706,19 @@ function App() {
           healthIssues={healthReport ? healthIssues : null}
           things={things}
           people={peopleSearch?.named ?? null}
-          startWith={gridSearch}
+          startWith={gridSearch ? { query: gridSearch } : playingSearch?.filters}
+          playing={playingSearch?.label ?? null}
+          onPlay={showSearch}
+          onPlayEverything={showEverything}
           quickMoveFolders={quickMoveFolders}
           onSelect={(i) => {
-            jumpFrom('grid', i, currentIndex);
             setIsGridOpen(false);
+            const at = files === gridFiles ? i : files.findIndex(f => f.path === gridFiles[i].path);
+            if (at >= 0) return jumpFrom('grid', at, currentIndex);
+            // Not one of those being played, so back to everything, at it.
+            slideTrace.request('grid', 'jump');
+            pinPath(gridFiles[i].path);
+            stopSearch();
           }}
           onClose={() => setIsGridOpen(false)}
           onBatchFavorite={batchFavorite}
@@ -1742,6 +1784,7 @@ function App() {
         onForgetEveryone={() => {
           setIsPeopleSearch(false);
           setIsPeopleOpen(false);
+          if (playingSearch && namesIn(playingSearch.filters.query, peopleSearch?.named ?? []).is) showEverything();
           void window.api.forgetPeople().then(() => showToast('Every face and name has been deleted'));
         }}
       />

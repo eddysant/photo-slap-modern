@@ -13,6 +13,21 @@ export interface GridFilterState {
     culling: GridCullingFilter;
 }
 
+export const NO_GRID_FILTERS: GridFilterState = { query: '', favoritesOnly: false, tag: '', health: 'all', rating: 'all', culling: 'all' };
+
+/** What these filters look for, in words; null when they let everything through. */
+export function searchLabel({ query, favoritesOnly, tag, health, rating, culling }: GridFilterState): string | null {
+    const parts = [
+        query.trim(),
+        favoritesOnly && 'favorites',
+        tag,
+        rating !== 'all' && (rating === 'unrated' ? 'unrated' : `${rating} star${rating === '1' ? '' : 's'}`),
+        culling !== 'all' && { unreviewed: 'unreviewed', keep: 'kept', reject: 'rejected' }[culling],
+        health !== 'all' && (health === 'issues' ? 'any issue' : health.replace('-', ' ')),
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(', ') : null;
+}
+
 export interface GridFilterMetadata {
     favorites: Set<string>;
     tags: Record<string, string[]>;

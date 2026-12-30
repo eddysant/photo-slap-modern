@@ -488,6 +488,43 @@
   padding: 16px 8px;
 }
 
+/* The search being played; pressing it goes back to everything. */
+.playing-search {
+  position: absolute;
+  top: 50px;
+  right: 60px;
+  max-width: 30vw;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #00aaff;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  background: rgba(0, 0, 0, 0.8);
+  padding: 8px 12px;
+  border: 2px solid #333;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.3s;
+  z-index: 40;
+  pointer-events: none;
+}
+
+.playing-search.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.playing-search span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playing-search svg {
+  flex: none;
+}
+
 /* Pause Overlay */
 .pause-overlay {
   position: absolute;
@@ -2375,6 +2412,11 @@
 
 .fav-indicator + .upscale-indicator {
   left: 50px;
+}
+
+.grid-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* Grid toolbar (filename filter) */
