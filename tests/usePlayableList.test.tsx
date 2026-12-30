@@ -368,7 +368,7 @@ describe('on this day', () => {
 
 describe('a show held to a search', () => {
     const looking = (id: number, ...found: string[]): ShowSearch =>
-        ({ id, label: 'beach', filters: NO_GRID_FILTERS, paths: new Set(found.map(n => `/lib/${n}`)) });
+        ({ id, label: 'beach', filters: NO_GRID_FILTERS, rest: '', goesByThings: false, paths: new Set(found.map(n => `/lib/${n}`)) });
     const at = (hook: Awaited<ReturnType<typeof mount>>) => hook.result.current.list.files[hook.result.current.list.position.index]?.name;
     beforeEach(() => searchOver.mockClear());
 

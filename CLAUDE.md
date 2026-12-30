@@ -74,7 +74,8 @@ src/                      React renderer
                           useFolderWait, useResumePositions, useSlideZoom,
                           useShownPhotos, useSubjects, useUpscaled,
                           useVideoUpscaling, useThings, useToday,
-                          useDescribed, usePeople, useModels, useShowSearch
+                          useDescribed, usePeople, useModels, useShowSearch,
+                          useKeptSearch
   workers/phashWorker.ts  Fingerprinting photos off the main thread
   workers/subjectWorker.ts  Finds what a photo is of, with a small bundled model
   workers/thingsWorker.ts   Finds the things in a photo, for the grid's search
@@ -88,6 +89,7 @@ src/                      React renderer
   workers/groupWorker.ts  One share of the comparing, off the main thread
   playlist.ts             Filters, sort, and the position maths
   formats.ts              Which files main has to decode, and what counts as a video
+  playedSearch.ts         The search being played, as it is kept for the next launch
   onThisDay.ts            Which photos were taken around today, and how long ago
   things.ts               What the search knows, and the words for it
   describePhotos.ts       Asking once which photos a description fits, outside the grid
@@ -263,6 +265,7 @@ Every handler that touches a path runs it through `assertAllowedPath` / `assertA
 | `dedupe:scan:files` | invoke | Lists image or video paths across roots (they are fingerprinted renderer-side) |
 | `dedupe:hashes:get` | invoke | Which of these paths already have a fingerprint that is still good, plus every file's current stamp |
 | `dedupe:hashes:put` | invoke | Store `{ path, stamp, hash }` entries from a scan; malformed or non-allowlisted entries are dropped |
+| `played-search:get` / `played-search:put` | invoke | The search being played, in `userData/played-search.json`, for the next launch; `null` forgets it |
 | `dedupe:session:get` / `dedupe:session:put` | invoke | The duplicate review as it was last left, in `userData/dedupe-session.json`; `null` forgets it, and anything that is not one is ignored |
 | `dedupe:session:open` | invoke | Allowlist the saved review's folders, so its photos can be shown when it is taken up again |
 | `files:getInfo` | invoke | Size/mtime per path, for the dedupe review's tiles and its space-freed count |
@@ -521,7 +524,12 @@ Every handler that touches a path runs it through `assertAllowedPath` / `assertA
   - **It stops taking photos in when its words would mean something else**: "rose" once Rose is no longer named would find flowers, and "cat" with the search by things switched off every vacation.
   - **The grid holds the whole library while it plays** (`unsearched`), opened on the search. A photo picked there that is not in the show ends the search, at that photo.
   - **With nothing of it left it plays everything and says so**, like On This Day.
-  - **It is not remembered across launches**, for the reason the favorites and tag filters are not, and it goes with its folder. The resume position is not recorded while it plays, since a place among a search's photos is no place in the library.
+  - **It goes with its folder**, and with the app unless **Resume search at launch** is on (below). Its resume position is kept apart from the library's, since a place among a search's photos is no place in the library.
+- **Resume search at launch** (`resumeSearch`, off by default; `hooks/useKeptSearch.ts`, `src/playedSearch.ts`, `userData/played-search.json`). What is kept is what is playing for as long as a folder is open, so a search that was ended does not come back. What it rests on:
+  - **The photos it had found are kept with it**, so the show starts before a model is loaded or a face sorted; what matches since joins as always. Renamed all at once (mediate), they are gone, and it plays everything.
+  - **It comes back at launch and from Resume**, only into exactly the folders it was made in, set in the same go as they are opened. With no folder open the file is left alone, since the drive may still be on its way.
+  - **A new search is written at once, one that has grown once a minute.** Switching the setting off deletes the file, and so does Forget Everyone, which can be reached with no folder open: it may hold a name.
+- **Resume under shuffle does not go back to a slide number.** A launch begins with what has not been seen, so the old number skipped those and landed among the seen: after 7 of 12 photos and a relaunch, all of the next five were repeats, with none after the fix.
 - **Models that are downloads** (`electron/modelStore.ts`, `hooks/useModels.ts`, `models/`). The two searches' models, 54MB, are fetched when the search is first turned on, from `models/` on this repository's `main`, and kept in `userData/models`. The subject finder's and the upscaler's are small and stay in the app. What it rests on:
   - **A file in `models/` is never changed or removed once released**: installed apps go on asking for it. A new model is a new name. `tests/modelStore.test.ts` holds each to its size and checksum.
   - **What does not match its checksum is not kept**, wherever it came from, and one that has gone bad on disk is fetched again. `PHOTO_SLAP_MODELS_URL` says where from, which is how the test scripts use the checkout's own.

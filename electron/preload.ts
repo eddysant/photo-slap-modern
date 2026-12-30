@@ -58,6 +58,8 @@ contextBridge.exposeInMainWorld('api', {
   getPeople: () => ipcRenderer.invoke('people:get'),
   putPeople: (people: unknown) => ipcRenderer.invoke('people:put', people),
   forgetPeople: () => ipcRenderer.invoke('people:forget'),
+  getPlayedSearch: () => ipcRenderer.invoke('played-search:get'),
+  putPlayedSearch: (search: unknown) => ipcRenderer.invoke('played-search:put', search),
   getDedupeSession: () => ipcRenderer.invoke('dedupe:session:get'),
   openDedupeSession: () => ipcRenderer.invoke('dedupe:session:open'),
   putDedupeSession: (session: unknown) => ipcRenderer.invoke('dedupe:session:put', session),

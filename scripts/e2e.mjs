@@ -3390,7 +3390,7 @@ try {
             transitionStyle: 'fade', transitionSpeed: 'fast', isShuffle: true, mediaFilter: 'both', sortOrder: 'name',
             isKenBurns: false, isExifEnabled: false, isSmart: false, isAmbientColor: false, slideDuration: 1500,
             remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: true, frameMode: false, cullingMode: false,
-            reopenOnLaunch: true, lastDirs: [lateFixture],
+            reopenOnLaunch: true, lastDirs: [lateFixture], resumeSearch: true,
         }));
         child = launchApp(null);
         cdp = await connect(await waitForPage());
@@ -3446,6 +3446,40 @@ try {
         check('and the show starts by itself, with every photo in it',
             distinct.length >= 2 && distinct.every(c => new RegExp(`^\\d+ / ${lateCount}\\b`).test(c)),
             distinct.join(' ') || `no show; toasts: ${JSON.stringify(back.toasts)}`);
+
+        // A search that is playing comes back with the next launch, and under
+        // shuffle carries on with what it has not shown.
+        const names = (count, isSearch) => cdp.evaluate(`(async () => {
+            const seen = [];
+            for (let i = 0; i < 300 && seen.length < ${count}; i++) {
+                const name = document.querySelector('.title-bar')?.textContent;
+                if (/^late-/.test(name) && !!document.querySelector('.playing-search') === ${isSearch} && !seen.includes(name)) seen.push(name);
+                await new Promise(r => setTimeout(r, 50));
+            }
+            return JSON.stringify({ seen, label: document.querySelector('.playing-search')?.textContent.trim() ?? null });
+        })()`).then(JSON.parse);
+        await cdp.evaluate(`(async () => {
+            const until = async is => { for (let i = 0; i < 50 && !is(); i++) await new Promise(r => setTimeout(r, 100)); };
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+            await until(() => document.querySelector('.grid-filter'));
+            const input = document.querySelector('.grid-filter');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'late-');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            await until(() => document.querySelector('.grid-play'));
+            document.querySelector('.grid-play')?.click();
+            // The slide from before is still up until the list has been made.
+            await new Promise(r => setTimeout(r, 500));
+        })()`);
+        const played = await names(3, true);
+        cdp.close();
+        await shutdownApp(child);
+        child = launchApp(null);
+        cdp = await connect(await waitForPage());
+        const again = await names(2, true);
+        check('a search being played comes back with the next launch', played.label === 'late-' && again.label === 'late-' && again.seen.length === 2,
+            JSON.stringify({ played, again }));
+        check('and goes on with photos it had not shown', again.seen.length === 2 && !again.seen.some(n => played.seen.includes(n)),
+            JSON.stringify({ played: played.seen, again: again.seen }));
     }
 
     console.log('jumping through the grid by month');

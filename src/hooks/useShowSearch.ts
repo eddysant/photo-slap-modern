@@ -4,6 +4,7 @@ import { toDescribe } from '../describe';
 import { describePhotos } from '../describePhotos';
 import { filterGridFiles, searchLabel, type GridFilterMetadata, type GridFilterState } from '../gridFilters';
 import { namesIn, type NamedPhotos } from '../people';
+import type { PlayedSearch } from '../playedSearch';
 import type { FoundThings } from '../things';
 
 /** Between something changing and looking for photos that now belong to the show. */
@@ -17,6 +18,10 @@ export interface ShowSearch {
     label: string;
     filters: GridFilterState;
     paths: ReadonlySet<string>;
+    /** The query without the names in it. */
+    rest: string;
+    /** Whether it was made with the search by things on. */
+    goesByThings: boolean;
 }
 
 interface ShowSearchInputs {
@@ -36,7 +41,7 @@ interface ShowSearchInputs {
 export function useShowSearch(inputs: ShowSearchInputs) {
     const { allFiles, currentDirs, metadata, things, people } = inputs;
     const dirs = currentDirs.join('|');
-    const [held, setHeld] = useState<(ShowSearch & { dirs: string; rest: string; goesByThings: boolean }) | null>(null);
+    const [held, setHeld] = useState<(ShowSearch & { dirs: string }) | null>(null);
     // It is about the folders it was made in.
     const playing = held?.dirs === dirs ? held : null;
     useEffect(() => { if (held && !playing) setHeld(null); }, [held, playing]);
@@ -53,6 +58,10 @@ export function useShowSearch(inputs: ShowSearchInputs) {
             id: ++lastIdRef.current, label, filters, paths: new Set(paths), dirs: now.dirs,
             rest: namesIn(filters.query, now.people ?? []).rest, goesByThings: now.things !== null,
         });
+    }, []);
+    /** One kept from the last launch, for the folders it was made in: called in the same go as they are opened. */
+    const resume = useCallback(({ dirs: madeIn, paths, ...search }: PlayedSearch) => {
+        setHeld({ ...search, id: ++lastIdRef.current, paths: new Set(paths), dirs: madeIn.join('|') });
     }, []);
     const stop = useCallback(() => setHeld(null), []);
 
@@ -104,5 +113,5 @@ export function useShowSearch(inputs: ShowSearchInputs) {
 
     useEffect(() => { joinRef.current?.request(); }, [id, allFiles, metadata, things, people]);
 
-    return useMemo(() => ({ playing: playing as ShowSearch | null, play, stop }), [playing, play, stop]);
+    return useMemo(() => ({ playing: playing as ShowSearch | null, play, resume, stop }), [playing, play, resume, stop]);
 }

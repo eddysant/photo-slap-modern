@@ -191,6 +191,10 @@ interface Window {
         putPeople: (people: import('./people').Person[]) => Promise<void>;
         /** Every face, every name, and the model. */
         forgetPeople: () => Promise<void>;
+        /** The search that was playing when the app was last quit, if that is kept. */
+        getPlayedSearch: () => Promise<import('./playedSearch').PlayedSearch | null>;
+        /** Null forgets it. */
+        putPlayedSearch: (search: import('./playedSearch').PlayedSearch | null) => Promise<void>;
         /** The duplicate review as it was last left, or null. */
         getDedupeSession: () => Promise<import('./dedupeSession').DedupeSession | null>;
         /** Open the saved review's folders, so that its photos can be shown. */
