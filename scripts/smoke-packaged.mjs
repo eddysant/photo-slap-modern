@@ -22,6 +22,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
 import { isolatedUserData } from './testUserData.mjs';
 import sharp from 'sharp';
 
@@ -76,6 +77,9 @@ async function makeFixture() {
     await sharp(Buffer.from(svg)).resize(SMALL.w, SMALL.h, { fit: 'fill' }).jpeg({ quality: 95 }).toFile(path.join(dir, 'tiny.jpg'));
     // Four plain colours, stored on their side as a phone does; last by name.
     await fs.copyFile(path.join(PROJECT_ROOT, 'scripts/fixtures/turned.mp4'), path.join(dir, 'turned.mp4'));
+    // Two photos of one person, for the search by who is in them: Eileen Collins,
+    // a NASA portrait in the public domain. Last by name, and large for the same reason as the first.
+    for (const n of [1, 2]) await sharp(path.join(PROJECT_ROOT, `scripts/fixtures/person-${n}.jpg`)).resize(1500).jpeg().toFile(path.join(dir, `zz-${n}.jpg`));
     return dir;
 }
 
@@ -396,6 +400,51 @@ try {
     check('and by a description of it, which does not fit everything', search.sign[0] === 'smoke.jpg' && search.cake.length === 0, JSON.stringify([search.sign, search.cake]));
     check('people doing things are listed, and not found where there are none', search.listed.includes('swimming') && search.listed.includes('sports') && search.swimming.length === 0, JSON.stringify(search.swimming));
 
+    // The model for this comes from models/ in the checkout, by the same road as a download.
+    console.log('people');
+    const who = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const until = async (is, tries = 300) => { for (let i = 0; i < tries && !is(); i++) await sleep(100); return is(); };
+        const press = (among, text) => [...document.querySelectorAll(among)].find(b => b.textContent.trim() === text)?.click();
+        document.querySelector('button[title="Settings"]')?.click();
+        await sleep(600);
+        press('.settings-menu button', 'People');
+        await until(() => document.querySelector('.people-modal'));
+        press('.people-modal button', 'TURN ON');
+        await until(() => document.querySelector('.person-name input'));
+        const cards = document.querySelectorAll('.person-card').length;
+        const input = document.querySelector('.person-name input');
+        const status = document.querySelector('.people-modal')?.textContent;
+        if (!input) return JSON.stringify({ cards, status });
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Eileen');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.form.requestSubmit();
+        await until(() => /2 photos/.test(document.querySelector('[data-person="Eileen"]')?.textContent ?? ''));
+        press('[data-person="Eileen"] button', 'Show');
+        await until(() => document.querySelector('.grid-cell'));
+        await sleep(500);
+        const shown = [...document.querySelectorAll('.grid-cell')].map(c => c.title);
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await sleep(300);
+        return JSON.stringify({ cards, shown });
+    })()`).then(JSON.parse);
+    check('a person is found, named, and searched for', who.cards === 1 && who.shown?.join() === 'zz-1.jpg,zz-2.jpg', JSON.stringify(who));
+    const about = () => ['people.json', 'faces.json', 'models/faces-1.onnx'].filter(f => existsSync(path.join(userData.dir, f)));
+    const kept = about();
+    await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const press = (among, text) => [...document.querySelectorAll(among)].find(b => b.textContent.trim() === text)?.click();
+        document.querySelector('button[title="Settings"]')?.click();
+        await sleep(600);
+        press('.settings-menu button', 'People');
+        await sleep(600);
+        press('.people-modal button', 'Forget everyone');
+        await sleep(200);
+        press('.people-modal button', 'Delete them');
+        await sleep(1500);
+    })()`);
+    check('and nothing about them is left once they are forgotten', kept.includes('people.json') && about().length === 0, JSON.stringify([kept, about()]));
+
     console.log('bad shots');
     const shots = await cdp.evaluate(`(async () => {
         const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -408,7 +457,8 @@ try {
         await sleep(300);
         return text;
     })()`);
-    check('the photos are looked at for bad shots', /2 photos looked at/.test(shots), shots.slice(0, 200));
+    // The two portraits were blown up to four times their size, so they are.
+    check('the photos are looked at for bad shots', /Blurry \(2\)/.test(shots) && /zz-1/.test(shots) && !/smoke\.jpg|tiny\.jpg/.test(shots), shots.slice(0, 200));
 
     await press('ArrowLeft');
     await sleep(1500);

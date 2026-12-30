@@ -157,6 +157,8 @@ export interface StampedCacheFile<T> {
     scheduleFlush(): void;
     /** Write now if anything changed. Safe to call when nothing was loaded. */
     flush(): Promise<void>;
+    /** Forget everything, file and all. */
+    clear(): Promise<void>;
     /** Whether there is something a quit would lose: a write waiting, or under way. */
     readonly pending: boolean;
 }
@@ -204,6 +206,13 @@ export function openStampedCacheFile<T>(
             timer = setTimeout(() => { timer = null; void flush(); }, flushDelayMs);
         },
         flush,
+        clear() {
+            if (timer) { clearTimeout(timer); timer = null; }
+            loaded = Promise.resolve(createStampedCache<T>({}, cacheOptions));
+            writing++;
+            lastWrite = lastWrite.then(() => fs.rm(where(), { force: true })).finally(() => { writing--; });
+            return lastWrite;
+        },
         get pending() { return timer !== null || writing > 0; },
     };
 }

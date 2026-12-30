@@ -49,6 +49,15 @@ contextBridge.exposeInMainWorld('api', {
   getPhotoNotes: (kind: string, paths: string[]) => ipcRenderer.invoke('notes:get', kind, paths),
   putPhotoNotes: (kind: string, entries: { path: string; stamp: string; value: unknown }[]) => ipcRenderer.invoke('notes:put', kind, entries),
   putCachedHashes: (entries: { path: string; stamp: string; hash: string }[]) => ipcRenderer.invoke('dedupe:hashes:put', entries),
+  ensureModel: (name: string) => ipcRenderer.invoke('model:ensure', name),
+  onModelProgress: (cb: (p: { name: string; share: number }) => void) => {
+    const listener = (_e: unknown, p: { name: string; share: number }) => cb(p);
+    ipcRenderer.on('model:progress', listener);
+    return () => { ipcRenderer.removeListener('model:progress', listener); };
+  },
+  getPeople: () => ipcRenderer.invoke('people:get'),
+  putPeople: (people: unknown) => ipcRenderer.invoke('people:put', people),
+  forgetPeople: () => ipcRenderer.invoke('people:forget'),
   getDedupeSession: () => ipcRenderer.invoke('dedupe:session:get'),
   openDedupeSession: () => ipcRenderer.invoke('dedupe:session:open'),
   putDedupeSession: (session: unknown) => ipcRenderer.invoke('dedupe:session:put', session),

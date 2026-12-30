@@ -34,6 +34,8 @@ import { fileStamp, openStampedCacheFile, LIBRARY_SIZED_MAX_ENTRIES } from './st
 import { lookupDates, DATE_CACHE_VERSION } from './dateTaken'
 import { isFingerprint } from '../src/photoMatch'
 import { lookupNotes, storeNotes } from './photoNotes'
+import { createModelStore, isModelName, MODELS_URL } from './modelStore'
+import { isFaces, isPeople, type Person } from '../src/people'
 import { lookupHashes, storeHashes, HASH_CACHE_VERSION, HASH_CACHE_FLUSH_MS } from './perceptualHashCache'
 import { decodeHeicImage } from './lazyDeps'
 import { inspectBmp } from './bmpStructure'
@@ -264,8 +266,25 @@ const upscaled = createUpscaleStore({
 /** What the window was last given of each file, so the watcher can tell it of an edit. */
 const servedMedia = new ServedMedia();
 
+// Models fetched when a feature is first turned on (modelStore.ts). A test
+// serves its own copy; whatever is served has to have the same checksum.
+const modelStore = createModelStore({
+  dir: () => path.join(app.getPath('userData'), 'models'),
+  from: process.env.PHOTO_SLAP_MODELS_URL || MODELS_URL,
+  fetch: url => net.fetch(url),
+});
+
+async function serveModel(name: string): Promise<Response> {
+  const bytes = isModelName(name) ? await modelStore.read(name) : null;
+  if (!bytes) return new Response('Not Found', { status: 404, headers: MEDIA_CORS });
+  return new Response(new Uint8Array(bytes.buffer as ArrayBuffer, bytes.byteOffset, bytes.byteLength), {
+    headers: { 'Content-Type': 'application/octet-stream', ...MEDIA_CORS },
+  });
+}
+
 async function handleMediaRequest(request: Request): Promise<Response> {
   const url = new URL(request.url);
+  if (url.host === 'model') return serveModel(url.pathname.slice(1));
   const filePath = mediaUrlToPath(url);
 
   if (!isAllowedPath(filePath)) {
@@ -1199,11 +1218,64 @@ const photoNotes = new Map<string, ReturnType<typeof openNotes>>([
   ['look', openNotes('looks.json', 1, isLook, 5 * 60_000)],
   ['quality', openNotes('quality.json', 1, isQuality)],
   ['kept', openNotes('kept-shots.json', 1, value => typeof value === 'boolean')],
+  ['faces', openNotes('faces.json', 1, isFaces, 60_000)],
 ]);
 
 ipcMain.handle('notes:get', (_event, kind: string, paths: string[]) =>
   photoNotes.get(kind)?.get(paths) ?? { known: {}, stamps: {} });
-ipcMain.handle('notes:put', (_event, kind: string, entries: unknown) => photoNotes.get(kind)?.put(entries) ?? 0);
+// Who the user has named (src/people.ts): faces and names, so in the app's own
+// folder and never beside the photos, whatever the setting for tags says.
+let areFacesKept = true;
+const peopleFile = () => path.join(app.getPath('userData'), 'people.json');
+const inPeopleOrder = createSerialQueue();
+
+ipcMain.handle('notes:put', (_event, kind: string, entries: unknown) => {
+  // A scan stopped by "Forget everyone" still hands over what it had.
+  if (kind === 'faces' && !areFacesKept) return 0;
+  return photoNotes.get(kind)?.put(entries) ?? 0;
+});
+
+ipcMain.handle('people:get', () => inPeopleOrder(async (): Promise<Person[]> => {
+  const raw = await fs.readFile(peopleFile(), 'utf8').then(JSON.parse).catch(() => null);
+  return isPeople(raw?.people) ? raw.people : [];
+}));
+
+ipcMain.handle('people:put', (_event, people: unknown) => exitWork.track(inPeopleOrder(async () => {
+  if (isPeople(people) && areFacesKept) await writeCacheEntry(peopleFile(), Buffer.from(JSON.stringify({ version: 1, people })));
+})));
+
+/** Every face, every name, and the model. */
+ipcMain.handle('people:forget', () => {
+  areFacesKept = false;
+  return exitWork.track(inPeopleOrder(async () => {
+    await photoNotes.get('faces')!.file.clear();
+    await fs.rm(peopleFile(), { force: true });
+    await modelStore.remove('faces');
+  }));
+});
+
+ipcMain.handle('model:ensure', async (event, name: unknown): Promise<{ ok: boolean; reason?: string }> => {
+  if (!isModelName(name)) return { ok: false };
+  if (name === 'faces') {
+    // Turned on again while everything was still being deleted.
+    await inPeopleOrder(async () => { });
+    areFacesKept = true;
+  }
+  let told = -1;
+  try {
+    await modelStore.ensure(name, share => {
+      const percent = Math.floor(share * 100);
+      if (percent === told || event.sender.isDestroyed()) return;
+      told = percent;
+      event.sender.send('model:progress', { name, share });
+    });
+    return { ok: true };
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    appLog.write('model-failed', { model: name, reason });
+    return { ok: false, reason };
+  }
+});
 
 // The duplicate review as it was last left (src/dedupeSession.ts). In a file of
 // its own: thousands of groups of paths would weigh on every settings write.

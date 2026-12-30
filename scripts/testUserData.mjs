@@ -42,7 +42,11 @@ export function isolatedUserData(label) {
         /** Where the app's settings live for this run. Seed it freely. */
         cfg: path.join(dir, 'config.json'),
         /** Spread into the launched app's environment. */
-        env: { PHOTO_SLAP_USER_DATA: dir },
+        env: {
+            PHOTO_SLAP_USER_DATA: dir,
+            // The models the app fetches, from this checkout: same checksums, no network.
+            PHOTO_SLAP_MODELS_URL: new URL('../models/', import.meta.url).href,
+        },
         cleanup,
         /** The old name, so a `finally` written for the guard still reads right. */
         restore: cleanup,

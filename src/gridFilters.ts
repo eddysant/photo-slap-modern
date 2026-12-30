@@ -23,6 +23,8 @@ export interface GridFilterMetadata {
     things: FoundThings | null;
     /** What the search describes, likeliest first; null when it is not a description. */
     described: readonly string[] | null;
+    /** Whether whoever the search names is in it; null when it names nobody. The query is then without the names. */
+    isOfThem?: ((file: MediaFile) => boolean) | null;
 }
 
 export function filterGridFiles(
@@ -35,7 +37,7 @@ export function filterGridFiles(
     const shown = files
         .map((file, index) => ({ file, index, at: isSearchedFor(file) ? -1 : place.get(file.path) }))
         .filter(({ file, at }) => {
-            if (at === undefined) return false;
+            if (at === undefined || (metadata.isOfThem && !metadata.isOfThem(file))) return false;
             if (filters.favoritesOnly && !metadata.favorites.has(file.path)) return false;
             if (filters.tag && !metadata.tags[file.path]?.includes(filters.tag)) return false;
             if (filters.rating === 'unrated' && metadata.ratings[file.path]) return false;

@@ -1,7 +1,6 @@
-import detectorUrl from '../assets/yolox_tiny.onnx?url';
-import describerUrl from '../assets/tinyclip_image.onnx?url';
 import { DESCRIBE_SIZE, packLook, toDescribeInput, type Look } from '../describe';
 import { THING_FOUND, thingsIn } from '../things';
+import { modelUrl } from '../utils';
 import { createDetector } from './detector';
 import { createPixels, openModel, readPhoto } from './model';
 
@@ -15,8 +14,8 @@ export interface ThingsRequest { url: string; kinds: readonly (keyof Seen)[] }
 /** Null when the photo could not be read. */
 export interface ThingsMessage { seen: Seen | null }
 
-const detect = createDetector(detectorUrl, THING_FOUND);
-const describe = openModel(describerUrl);
+const detect = createDetector(modelUrl('things'), THING_FOUND);
+const describe = openModel(modelUrl('looks'));
 const pixels = createPixels(DESCRIBE_SIZE);
 
 /** The middle of the photo, as the model was taught. */

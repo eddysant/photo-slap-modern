@@ -33,6 +33,9 @@ import { useSlideDecorations } from './hooks/useSlideDecorations'
 import { useShownPhotos } from './hooks/useShownPhotos'
 import { useSlideBox, useSlideSource } from './hooks/useSlideSource'
 import { useThings } from './hooks/useThings'
+import { usePeople } from './hooks/usePeople'
+import { PeopleModal } from './components/PeopleModal'
+import { searchStatus } from './searchStatus'
 import { useSubjects } from './hooks/useSubjects'
 import { useUpscaled } from './hooks/useUpscaled'
 import { useVideoUpscaling } from './hooks/useVideoUpscaling'
@@ -125,6 +128,10 @@ function App() {
   const [quickMoveFolders, setQuickMoveFolders] = usePersistedState<(string | null)[]>('quickMoveFolders', [null, null, null])
   const [showSlideTimer, setShowSlideTimer] = usePersistedState('showSlideTimer', true)
   const [isThingSearch, setIsThingSearch] = usePersistedState('isThingSearch', false)
+  const [isPeopleSearch, setIsPeopleSearch] = usePersistedState('isPeopleSearch', false)
+  const [isPeopleOpen, setIsPeopleOpen] = useState(false)
+  /** What the grid opens searching for, when it is opened for that. */
+  const [gridSearch, setGridSearch] = useState('')
   const [onThisDay, setOnThisDay] = usePersistedState('onThisDay', false)
   const today = useToday(onThisDay)
   const [frameMode, setFrameMode] = usePersistedState('frameMode', false)
@@ -190,6 +197,8 @@ function App() {
   const { favorites, fileTags, tagNames, ratings, cullingDecisions } = meta;
 
   const things = useThings(allFiles, isThingSearch);
+  const peopleSearch = usePeople(allFiles, isPeopleSearch);
+  useEffect(() => { if (!isGridOpen) setGridSearch(''); }, [isGridOpen]);
 
   // The playable list: everything the open folders hold, narrowed by the
   // filters and put in order, with the viewer's position resolved against it
@@ -1307,6 +1316,9 @@ function App() {
         onToggleFavoritesOnly={() => setFavoritesOnly(prev => !prev)}
         isThingSearch={isThingSearch}
         onToggleThingSearch={() => setIsThingSearch(!isThingSearch)}
+        isPeopleSearch={isPeopleSearch}
+        onTogglePeopleSearch={() => setIsPeopleSearch(!isPeopleSearch)}
+        searchStatus={searchStatus(things, peopleSearch)}
         onThisDay={onThisDay}
         onToggleOnThisDay={() => setOnThisDay(!onThisDay)}
         tagFilter={tagFilter}
@@ -1340,6 +1352,11 @@ function App() {
         onScanHealth={openHealthScan}
         onSpaceReport={openSpaceReport}
         onBadShots={openBadShots}
+        onPeople={() => {
+          setIsSettingsOpen(false);
+          setIsGridOpen(false);
+          setIsPeopleOpen(true);
+        }}
         onCleanUp={window.api.platform === 'darwin' ? openCleanUp : undefined}
         recentNotices={notices}
       />
@@ -1640,6 +1657,8 @@ function App() {
           cullingDecisions={cullingDecisions}
           healthIssues={healthReport ? healthIssues : null}
           things={things}
+          people={peopleSearch?.named ?? null}
+          startWith={gridSearch}
           quickMoveFolders={quickMoveFolders}
           onSelect={(i) => {
             jumpFrom('grid', i, currentIndex);
@@ -1694,6 +1713,23 @@ function App() {
         roots={badShotsRoots}
         onClose={() => setIsBadShotsOpen(false)}
         onFilesDeleted={handleFilesDeleted}
+      />
+
+      <PeopleModal
+        isOpen={isPeopleOpen}
+        search={peopleSearch}
+        onTurnOn={() => setIsPeopleSearch(true)}
+        onClose={() => setIsPeopleOpen(false)}
+        onSearch={name => {
+          setIsPeopleOpen(false);
+          setGridSearch(name);
+          setIsGridOpen(true);
+        }}
+        onForgetEveryone={() => {
+          setIsPeopleSearch(false);
+          setIsPeopleOpen(false);
+          void window.api.forgetPeople().then(() => showToast('Every face and name has been deleted'));
+        }}
       />
 
       <CleanUpModal

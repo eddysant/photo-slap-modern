@@ -1,8 +1,8 @@
 import learned from '../assets/activities.json';
-import modelUrl from '../assets/tinyclip_text.onnx?url';
 import wordsUrl from '../assets/tinyclip_words.txt?url';
 import { activityIn } from '../activities';
 import { AVERAGE_LOOK, createTokenizer, described, doing, fitOf, measureLook, ORDINARY, phrasings, readLook, unpackLook, type KnownLook, type Look } from '../describe';
+import { modelUrl } from '../utils';
 import { openModel } from './model';
 
 // Holds the looks of the photos on show, and finds the ones some words describe.
@@ -17,7 +17,7 @@ export interface DescribeMessage { query: string; paths: string[] }
 
 // The words' model, and what it needs, are for a search that has to read words:
 // what an activity looks like is known without.
-const run = openModel(modelUrl);
+const run = openModel(modelUrl('words'));
 let tokenizer: Promise<ReturnType<typeof createTokenizer>> | null = null;
 const words = async (texts: readonly string[]) => {
     const tokenize = await (tokenizer ??= fetch(wordsUrl).then(r => r.text()).then(createTokenizer));

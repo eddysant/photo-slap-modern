@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { START_AFTER_MS, useThings } from '../src/hooks/useThings';
+import { useThings } from '../src/hooks/useThings';
+import { START_AFTER_MS } from '../src/photoLooker';
 import { DRIVE_RETRY_MS } from '../src/photoScan';
 import { setMediaVersion } from '../src/mediaVersions';
 
@@ -27,16 +28,21 @@ class FakeWorker {
 }
 
 const photo = (name: string): MediaFile => ({ name: `${name}.jpg`, path: `/${name}.jpg`, type: 'image' });
-const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const pass = async (ms: number) => {
+    // The model turns out to be here first, and only then does anything start.
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(ms));
+};
 let known: Record<string, number[]>;
 let knownLooks: string[];
 let stored: { kind: string; path: string; stamp: string; value: unknown }[];
 let isDriveThere: boolean;
+let isFetched: boolean;
 
 beforeEach(() => {
     vi.useFakeTimers();
     FakeWorker.all = []; FakeWorker.asked = []; FakeWorker.kinds = []; FakeWorker.read = () => [16];
-    known = {}; knownLooks = []; stored = []; isDriveThere = true;
+    known = {}; knownLooks = []; stored = []; isDriveThere = true; isFetched = true;
     vi.stubGlobal('Worker', FakeWorker);
     (globalThis as any).window.api = {
         getPhotoNotes: async (kind: string, paths: string[]) => ({
@@ -45,6 +51,8 @@ beforeEach(() => {
             stamps: isDriveThere ? Object.fromEntries(paths.map(p => [p, '1:1'])) : {},
         }),
         putPhotoNotes: async (kind: string, entries: typeof stored) => { stored.push(...entries.map(e => ({ ...e, kind }))); return entries.length; },
+        ensureModel: async () => ({ ok: isFetched }),
+        onModelProgress: () => () => {},
         fileAvailability: async () => (isDriveThere ? 'present' : 'unavailable'),
     };
 });

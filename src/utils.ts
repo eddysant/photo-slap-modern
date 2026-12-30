@@ -39,6 +39,9 @@ export function getDisplayUrl(
     return version ? `${sized}&v=${encodeURIComponent(version)}` : sized;
 }
 
+/** A model that was fetched rather than shipped (`electron/modelStore.ts`). */
+export const modelUrl = (name: string) => `media://model/${name}`;
+
 /** A variant to look at once, for a scan of the whole library: main does not keep it. */
 export function getPassingUrl(filePath: string, dim: number): string {
     const url = getDisplayUrl(filePath, dim);

@@ -5,7 +5,7 @@
  * looked at again only when it has been edited.
  */
 
-export type NoteKind = 'things' | 'look' | 'quality' | 'kept';
+export type NoteKind = 'things' | 'look' | 'quality' | 'kept' | 'faces';
 
 /** `T` is what is asked about each photo: a kind of note, and what an answer to it is. */
 export interface ScanOptions<T extends Partial<Record<NoteKind, unknown>>> {
