@@ -1,3 +1,4 @@
+import { recall } from './renamedFiles'
 import { fileStamp, type StampedCache } from './stampedCache'
 import fs from 'node:fs/promises'
 
@@ -29,7 +30,7 @@ export async function lookupNotes<T>(paths: string[], cache: StampedCache<T>): P
                 const stat = await fs.stat(p);
                 const stamp = fileStamp(stat.size, stat.mtimeMs);
                 stamps[p] = stamp;
-                const value = cache.get(p, stamp);
+                const value = await recall(cache, p, stat);
                 if (value !== undefined) known[p] = value;
             } catch {
                 // gone since it was listed — nothing to say about it

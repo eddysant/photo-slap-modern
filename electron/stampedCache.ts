@@ -49,6 +49,12 @@ export interface StampedCache<T> {
     /** The remembered value, or undefined if this exact file is not in it. */
     get(filePath: string, stamp: string): T | undefined;
     set(filePath: string, stamp: string, value: T): void;
+    /** What is known about files with this stamp, wherever they were. See `renamedFiles.ts`. */
+    withStamp(stamp: string): { key: string; value: T }[];
+    /** Give a file what was known under another key. False if that has been taken since. */
+    follow(key: string, filePath: string, stamp: string, keep: boolean): boolean;
+    /** How many answers have followed their file to a new path. */
+    readonly followed: number;
     /** How many lookups were answered from memory. */
     readonly hits: number;
     /** Whether anything changed, so an unchanged cache is not rewritten. */
@@ -68,13 +74,45 @@ export const DEFAULT_MAX_ENTRIES = 20_000;
 export const LIBRARY_SIZED_MAX_ENTRIES = 100_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Where an answer goes when another file takes its path: closing a gap in a
+ * numbered series gives `[2]` the file that was `[3]`, and the one that was
+ * `[2]` may not have been asked about under its new name yet. No path has a
+ * NUL in it.
+ */
+const LEFT = '\0';
+export const hasLeft = (key: string) => key.includes(LEFT);
+
 export function createStampedCache<T>(
     initial: StampedRecord<T> = {},
     { max = DEFAULT_MAX_ENTRIES, touchAfterMs = DAY_MS, now = Date.now }: StampedCacheOptions = {},
 ): StampedCache<T> {
     let record: StampedRecord<T> = { ...initial };
     let hits = 0;
+    let followed = 0;
     let dirty = false;
+
+    // Made when it is first asked for, which on most launches is never. A key
+    // in it may be out of date, so `record` has the last word.
+    let byStamp: Map<string, string | string[]> | null = null;
+    const index = (key: string, stamp: string) => {
+        const keys = byStamp!.get(stamp);
+        if (keys === undefined) byStamp!.set(stamp, key);
+        else if (![keys].flat().includes(key)) byStamp!.set(stamp, [keys, key].flat());
+    };
+    const put = (key: string, entry: StampedEntry<T>) => {
+        const before = record[key];
+        if (before && before.stamp !== entry.stamp) put(`${key}${LEFT}${before.stamp}`, before);
+        record[key] = entry;
+        if (byStamp) index(key, entry.stamp);
+    };
+    const keysWith = (stamp: string) => {
+        if (!byStamp) {
+            byStamp = new Map();
+            for (const key in record) index(key, record[key].stamp);
+        }
+        return [byStamp.get(stamp) ?? []].flat().filter(key => record[key]?.stamp === stamp);
+    };
 
     return {
         get(filePath, stamp) {
@@ -89,9 +127,20 @@ export function createStampedCache<T>(
             return entry.value;
         },
         set(filePath, stamp, value) {
-            record[filePath] = { stamp, value, at: now() };
+            put(filePath, { stamp, value, at: now() });
             dirty = true;
         },
+        withStamp: stamp => keysWith(stamp).map(key => ({ key, value: record[key].value })),
+        follow(key, filePath, stamp, keep) {
+            const entry = record[key];
+            if (entry?.stamp !== stamp) return false;
+            if (!keep) delete record[key];
+            put(filePath, { ...entry, at: now() });
+            followed++;
+            dirty = true;
+            return true;
+        },
+        get followed() { return followed; },
         get hits() { return hits; },
         get dirty() { return dirty; },
         snapshot() {
