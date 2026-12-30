@@ -67,11 +67,27 @@ export function isDecided(
     b: string,
     stats: Record<string, FileStat> = {},
 ): boolean {
-    const decision = history[pairKey(a, b)];
-    if (!decision) return false;
     const [first, second] = a < b ? [a, b] : [b, a];
-    return stampAgrees(decision.stamps[0], fileStamp(stats[first]))
-        && stampAgrees(decision.stamps[1], fileStamp(stats[second]));
+    const stamps = [fileStamp(stats[first]), fileStamp(stats[second])] as const;
+    const decision = history[pairKey(a, b)];
+    if (decision && stampAgrees(decision.stamps[0], stamps[0]) && stampAgrees(decision.stamps[1], stamps[1])) return true;
+    const either = stampPair(...stamps);
+    return either !== null && stampPairsOf(history).has(either);
+}
+
+/** Null when it could be any two files: a stamp not known, or two copies of one photo. */
+const stampPair = (a: string, b: string) => (a === '' || b === '' || a === b ? null : [a, b].sort().join(SEP));
+
+const stampPairs = new WeakMap<DedupeHistory, Set<string | null>>();
+
+/**
+ * The same two photos by their sizes and dates, which a rename leaves alone.
+ * A group of a renamed library was asked about all over again.
+ */
+function stampPairsOf(history: DedupeHistory): Set<string | null> {
+    let pairs = stampPairs.get(history);
+    if (!pairs) stampPairs.set(history, pairs = new Set(Object.values(history).map(d => stampPair(...d.stamps))));
+    return pairs;
 }
 
 function withPair(

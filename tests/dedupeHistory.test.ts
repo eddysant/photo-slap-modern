@@ -56,6 +56,21 @@ describe('isDecided', () => {
         expect(isDecided(recordPair({}, '/a.jpg', '/b.jpg', 'skipped'), '/a.jpg', '/b.jpg')).toBe(true);
     });
 
+    it('knows the two photos again when they have been renamed', () => {
+        const h = recordPair({}, '/a.jpg', '/b.jpg', 'kept', stats({ '/a.jpg': stat(100), '/b.jpg': stat(200) }));
+        expect(isDecided(h, '/x [2].jpg', '/x [1].jpg', stats({ '/x [1].jpg': stat(100), '/x [2].jpg': stat(200) }))).toBe(true);
+        expect(isDecided(h, '/x [2].jpg', '/x [1].jpg', stats({ '/x [1].jpg': stat(100), '/x [2].jpg': stat(201) }))).toBe(false);
+        // Their old names, on two other photos.
+        expect(isDecided(h, '/a.jpg', '/b.jpg', stats({ '/a.jpg': stat(300), '/b.jpg': stat(400) }))).toBe(false);
+    });
+
+    it('but not two copies of one photo, which are any two copies of it', () => {
+        const same = stats({ '/a.jpg': stat(100), '/b.jpg': stat(100), '/c.jpg': stat(100) });
+        const h = recordPair({}, '/a.jpg', '/b.jpg', 'kept', same);
+        expect(isDecided(h, '/a.jpg', '/c.jpg', same)).toBe(false);
+        expect(isDecided(recordPair({}, '/a.jpg', '/b.jpg', 'kept'), '/a.jpg', '/c.jpg')).toBe(false);
+    });
+
     it('does not answer for a different pair', () => {
         const h = recordPair({}, '/a.jpg', '/b.jpg', 'kept');
         expect(isDecided(h, '/a.jpg', '/c.jpg')).toBe(false);
@@ -93,10 +108,12 @@ describe('isDecided', () => {
     });
 
     it('checks the stamp against the right side of the pair', () => {
-        // '/b.jpg' sorts second, so a swap of the two stamps must not pass.
+        // '/b.jpg' sorts second, so its stamp must not vouch for '/a.jpg'.
         const before = stats({ '/a.jpg': stat(100), '/b.jpg': stat(200) });
         const h = recordPair({}, '/a.jpg', '/b.jpg', 'kept', before);
-        expect(isDecided(h, '/a.jpg', '/b.jpg', stats({ '/a.jpg': stat(200), '/b.jpg': stat(100) }))).toBe(false);
+        expect(isDecided(h, '/a.jpg', '/b.jpg', stats({ '/a.jpg': stat(200) }))).toBe(false);
+        // Both the other way round is the same two photos, which have swapped names.
+        expect(isDecided(h, '/a.jpg', '/b.jpg', stats({ '/a.jpg': stat(200), '/b.jpg': stat(100) }))).toBe(true);
     });
 });
 

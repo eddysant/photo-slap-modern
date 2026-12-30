@@ -89,7 +89,7 @@ Favorites and tags are saved in a small hidden file beside your photos, so they 
 brew install eddysant/tap/mediate
 ```
 
-Then open **Options › Library tools › Clean Up with mediate** and choose what to do. photo-slap closes and Terminal opens, shows what would change, and asks before doing anything. Your favorites, tags and ratings stay with their files, and files you rejected can be left out of converting. Afterwards it offers to open photo-slap again.
+Then open **Options › Library tools › Clean Up with mediate** and choose what to do. photo-slap closes and Terminal opens, shows what would change, and asks before doing anything. Your favorites, tags and ratings stay with their files, and files you rejected can be left out of converting. Afterwards it offers to open photo-slap again. Photos that were only renamed do not have to be looked at again for search, people or duplicates; converted ones do.
 
 If you ran mediate 0.26 or older on this library, run `mediate <folder> --repair-marks` first, with photo-slap closed. Those versions left favorites and tags on the old file names.
 

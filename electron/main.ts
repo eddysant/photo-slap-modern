@@ -30,13 +30,13 @@ import { sanitizeUploadName, receiveUpload } from './guestUpload'
 import { createImageDeriver } from './imageDeriver'
 import { writeCacheEntry } from './imageCache'
 import { createExitWork, createSerialQueue } from './exitWork'
-import { fileStamp, openStampedCacheFile, LIBRARY_SIZED_MAX_ENTRIES } from './stampedCache'
+import { fileStamp, openStampedCacheFile, LIBRARY_SIZED_MAX_ENTRIES, type StampedCacheFile } from './stampedCache'
 import { lookupDates, DATE_CACHE_VERSION } from './dateTaken'
 import { isFingerprint } from '../src/photoMatch'
 import { lookupNotes, storeNotes } from './photoNotes'
 import { createModelStore, isModelName, MODELS_URL } from './modelStore'
 import { isFaces, isPeople, type Person } from '../src/people'
-import { lookupHashes, storeHashes, HASH_CACHE_VERSION, HASH_CACHE_FLUSH_MS } from './perceptualHashCache'
+import { storeHashes, HASH_CACHE_VERSION, HASH_CACHE_FLUSH_MS } from './perceptualHashCache'
 import { decodeHeicImage } from './lazyDeps'
 import { inspectBmp } from './bmpStructure'
 import { isHeic, isScalableImage, needsTranscode } from '../src/formats'
@@ -1178,6 +1178,15 @@ ipcMain.handle('dedupe:scan:files', async (_event, dirPaths: string[], kind: 'im
   return await scanFiles(assertAllowedPaths(dirPaths), kind);
 });
 
+/** Answers that followed a renamed file are worth a write of their own: no `put` need come after. */
+const askNotes = async <T,>(file: StampedCacheFile<T>, paths: string[]) => {
+  const cache = await file.cache();
+  const before = cache.followed;
+  const notes = await lookupNotes(filterAllowedPaths(paths), cache);
+  if (cache.followed !== before) file.scheduleFlush();
+  return notes;
+};
+
 // Perceptual hashes from earlier duplicate scans, so a re-scan hashes only
 // what is new or edited. See perceptualHashCache.ts.
 const hashCacheFile = openStampedCacheFile<string>(
@@ -1188,7 +1197,7 @@ const hashCacheFile = openStampedCacheFile<string>(
 );
 
 ipcMain.handle('dedupe:hashes:get', async (_event, paths: string[]) => {
-  return await lookupHashes(filterAllowedPaths(paths), await hashCacheFile.cache());
+  return await askNotes(hashCacheFile, paths);
 });
 
 ipcMain.handle('dedupe:hashes:put', async (_event, entries: unknown) => {
@@ -1204,7 +1213,7 @@ const openNotes = <T,>(name: string, version: number, isValue: (value: unknown) 
     { max: LIBRARY_SIZED_MAX_ENTRIES, flushDelayMs });
   return {
     file,
-    get: async (paths: string[]) => lookupNotes(filterAllowedPaths(paths), await file.cache()),
+    get: async (paths: string[]) => askNotes(file, paths),
     put: async (entries: unknown) => {
       const stored = storeNotes(entries, await file.cache(), isValue, isAllowedPath);
       if (stored > 0) file.scheduleFlush();
