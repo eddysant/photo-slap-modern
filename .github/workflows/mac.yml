@@ -91,6 +91,41 @@ jobs:
           chmod +x "$RUNNER_TEMP/bin/ffmpeg"
           "$RUNNER_TEMP/bin/ffmpeg" -version | head -1
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # The real mediate, for the end of the e2e, with the two tools it needs
+      # besides ffmpeg. The oldest version the app accepts (MIN_MEDIATE_VERSION).
+      # Not on the PATH: the checks before it bring a stand-in.
+      - name: Install mediate
+        timeout-minutes: 2
+        env:
+          PROBE: https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffprobe-darwin
+          PROBE_arm64: d986a8ec7b030899fe66a8a288ed809a3543338705a3ce178cfb85869c5d80be
+          PROBE_x64: d4da574d6e2e197bd259b47d69cf262df9e312af24ad960444f6d806d3d4c186
+          WEBP: https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0-mac
+          WEBP_arm64: bc6bf84cc70f3f8574fba797d1e4a7dea4feebe9fa4be919f202413ea2b3b8f2
+          WEBP_x64: f112dd83b420ab2a4b27d46610d9827ddf4200216023281de378647ecca31c2a
+          MEDIATE: https://github.com/eddysant/mediate/releases/download/v0.29.0/mediate.pyz
+          MEDIATE_SHA256: d27648ad0921facbd9a55cb6989cd487123212b72d23964d774b715c8e97c4d4
+        run: |
+          if [ "$(uname -m)" = arm64 ]; then
+            ARCH=arm64 WEBP_ARCH=arm64 PROBE_SHA256=$PROBE_arm64 WEBP_SHA256=$WEBP_arm64
+          else
+            ARCH=x64 WEBP_ARCH=x86-64 PROBE_SHA256=$PROBE_x64 WEBP_SHA256=$WEBP_x64
+          fi
+          mkdir -p "$RUNNER_TEMP/mediate" && cd "$RUNNER_TEMP/mediate"
+          curl -fsSL --retry 3 "$PROBE-$ARCH.gz" -o ffprobe.gz
+          curl -fsSL --retry 3 "$WEBP-$WEBP_ARCH.tar.gz" -o webp.tar.gz
+          curl -fsSL --retry 3 "$MEDIATE" -o mediate.pyz
+          shasum -a 256 -c - <<EOF
+          $PROBE_SHA256  ffprobe.gz
+          $WEBP_SHA256  webp.tar.gz
+          $MEDIATE_SHA256  mediate.pyz
+          EOF
+          gunzip -c ffprobe.gz > "$RUNNER_TEMP/bin/ffprobe"
+          tar -xzOf webp.tar.gz "libwebp-1.6.0-mac-$WEBP_ARCH/bin/cwebp" > "$RUNNER_TEMP/bin/cwebp"
+          printf '#!/bin/bash\nexec python3 "%s/mediate.pyz" "$@"\n' "$PWD" > mediate
+          chmod +x "$RUNNER_TEMP/bin/ffprobe" "$RUNNER_TEMP/bin/cwebp" mediate
+          ./mediate --version
+          echo "PHOTO_SLAP_REAL_MEDIATE=$PWD/mediate" >> "$GITHUB_ENV"
       - run: npx tsc && npx vite build
       - run: npm run test:smoke
       - name: npm run test:e2e

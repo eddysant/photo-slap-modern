@@ -2361,6 +2361,22 @@
   fill: #ff004c;
 }
 
+/* The slide on screen is an enlarged one. Beside the heart when there is one. */
+.upscale-indicator {
+  position: absolute;
+  top: 50px;
+  left: 20px;
+  color: #fff;
+  opacity: 0.75;
+  z-index: 40;
+  filter: drop-shadow(2px 2px 0 rgba(0, 0, 0, 0.6));
+  font-size: 22px;
+}
+
+.fav-indicator + .upscale-indicator {
+  left: 50px;
+}
+
 /* Grid toolbar (filename filter) */
 .grid-toolbar {
   position: sticky;

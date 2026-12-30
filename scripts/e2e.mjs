@@ -446,6 +446,7 @@ let autoplayFixture = null;
 let jumpFixture = null;
 let shotsFixture = null;
 let mediateFixture = null;
+let realFixture = null;
 let dropoutBase = null;
 let blankVideoFixture = null;
 let lateBase = null;
@@ -3724,6 +3725,162 @@ mv "$here/part" "$here/seen"
         }
     }
 
+    if (process.env.CI && process.env.PHOTO_SLAP_REAL_MEDIATE) {
+        console.log('and with the real mediate');
+        /*
+         * No stand-in: the released mediate converts and renames a library
+         * marked in this app, and this app opens the result. Each file is one
+         * colour, which no conversion or rename changes, so the marks can be
+         * read off the screen before and after and compared by it. The Trip
+         * photos close a gap: the second takes the name the first one had, and
+         * must not take its heart as well.
+         *
+         * PHOTO_SLAP_REAL_MEDIATE is the mediate to run. It changes files, so
+         * it is only ever given the library made here. Only in CI, because it
+         * closes Terminal.
+         */
+        cdp.close();
+        await shutdownApp(child);
+        realFixture = await fs.mkdtemp(path.join(FIXTURE_ROOT, 'photo-slap-e2e-real-'));
+        const album = path.join(realFixture, 'library');
+        await fs.mkdir(album);
+        const swatches = {
+            'holiday (1).png': '#ff0000', 'holiday (3).png': '#00c000', 'holiday (4).png': '#0000ff',
+            'Trip [2].webp': '#ffff00', 'Trip [3].webp': '#a000a0', 'no_thanks.png': '#ff8000',
+        };
+        for (const [name, background] of Object.entries(swatches)) {
+            const picture = sharp({ create: { width: 640, height: 480, channels: 3, background } });
+            await (name.endsWith('.webp') ? picture.webp({ lossless: true }) : picture.png()).toFile(path.join(album, name));
+        }
+        const film = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x00ffff:size=640x480:rate=10:duration=2',
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', path.join(album, 'lovely_night.mkv')], { encoding: 'utf8' });
+        if (film.status !== 0) throw new Error(`no test video: ${film.stderr}`);
+        await fs.writeFile(cfg, JSON.stringify({
+            shortcutsHintSeen: true, transitionStyle: 'fade', transitionSpeed: 'instant', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
+            isKenBurns: false, isExifEnabled: false, isSmart: false, isAmbientColor: false, slideDuration: 600000, isStretch: true,
+            remoteEnabled: false, metadataStorage: 'sidecar', autoPlayOnOpen: false, cullingMode: true, onThisDay: false, isThingSearch: false,
+        }));
+        const key = k => cdp.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', bubbles: true }))`);
+        const named = { red: [255, 0, 0], green: [0, 192, 0], blue: [0, 0, 255], yellow: [255, 255, 0], purple: [160, 0, 160], orange: [255, 128, 0], cyan: [0, 255, 255] };
+        /** What is on screen: its colour, its name, and every mark the app shows on it. */
+        const readSlide = async () => {
+            await key('t');
+            await sleep(250);
+            const slide = await cdp.evaluate(`JSON.stringify({
+                name: document.title,
+                heart: [...document.querySelectorAll('.culling-action')].find(b => b.textContent.includes('Favorite')).classList.contains('active'),
+                stars: [...document.querySelectorAll('.culling-rating button')].findIndex(b => b.classList.contains('active')) + 1,
+                reject: !!document.querySelector('.culling-action.reject.active'),
+                tags: [...document.querySelectorAll('.tag-chip.on')].map(c => c.textContent).sort(),
+                w: innerWidth, h: innerHeight, dpr: devicePixelRatio,
+            })`).then(JSON.parse);
+            await key('t');
+            await sleep(150);
+            const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+            const { data, info } = await sharp(Buffer.from(shot.data, 'base64')).raw().toBuffer({ resolveWithObject: true });
+            const px = (Math.round(slide.h * 0.6 * slide.dpr) * info.width + Math.round(slide.w / 2 * slide.dpr)) * info.channels;
+            const far = c => Math.hypot(...c.map((v, i) => v - data[px + i]));
+            const [colour] = Object.keys(named).sort((x, y) => far(named[x]) - far(named[y]));
+            const { name, heart, stars, reject, tags } = slide;
+            return { colour, name, marks: JSON.stringify({ heart, stars, reject, tags }) };
+        };
+        const openAlbum = async () => {
+            child = launchApp(album, { PATH: `${path.dirname(process.env.PHOTO_SLAP_REAL_MEDIATE)}:${process.env.PATH}` });
+            cdp = await attach();
+            const shown = await waitForShow(cdp, '/ 7');
+            await sleep(1500);
+            return shown;
+        };
+        const readAll = async () => {
+            const slides = {};
+            for (let i = 0; i < 7; i++) {
+                const { colour, name, marks } = await readSlide();
+                slides[colour] = { name, marks };
+                await key('ArrowRight');
+                await sleep(1000);
+            }
+            return slides;
+        };
+        const tag = async word => {
+            await key('t');
+            await sleep(250);
+            await cdp.evaluate(`(() => {
+                const input = document.querySelector('.tag-add-form input');
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '${word}');
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            })()`);
+            await sleep(100);
+            await cdp.evaluate(`document.querySelector('.tag-add-form button').click()`);
+            await sleep(100);
+            await key('t');
+            await sleep(150);
+        };
+        const wanted = {
+            red: () => cdp.evaluate(`document.querySelector('[aria-label="5 star rating"]').click()`),
+            green: () => key('h'),
+            blue: () => tag('beach'),
+            yellow: () => key('h'),
+            orange: () => key('x'),
+            cyan: async () => { await key('h'); await tag('dance'); },
+        };
+        const albumBefore = await openAlbum();
+        check('the library to clean up is open', albumBefore.endsWith('/ 7'), albumBefore);
+        for (let i = 0; i < 7; i++) {
+            const { colour } = await readSlide();
+            await wanted[colour]?.();
+            if (colour !== 'orange') await key('ArrowRight'); // a reject moves on by itself
+            await sleep(1000);
+        }
+        const before = await readAll();
+        const marked = Object.values(before).filter(s => /true|[1-5],|"\w+"\]/.test(s.marks)).length;
+        check('six of its seven files are marked', Object.keys(before).length === 7 && marked === 6, JSON.stringify(before));
+
+        await cdp.evaluate(`(async () => {
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const button = async text => {
+                for (let i = 0; i < 200; i++) {
+                    const found = [...document.querySelectorAll('button')].find(b => b.textContent.includes(text));
+                    if (found) return found;
+                    await sleep(50);
+                }
+                throw new Error('no button: ' + text);
+            };
+            document.querySelector('button[title="Settings"]').click();
+            (await button('Clean Up with mediate')).click();
+            (await button('Open Terminal')).click();
+        })()`);
+        // Run here rather than answered in Terminal, which nothing can type
+        // into without being allowed to on every Mac it runs on. Taken before
+        // Terminal is up, because the script deletes itself first.
+        const handed = path.join(userData.dir, 'clean-up-with-mediate.command');
+        const kept = path.join(realFixture, 'clean-up.command');
+        let script = '';
+        for (let i = 0; i < 3000 && !script.endsWith('main; exit\n'); i++) {
+            script = await fs.readFile(handed, 'utf8').catch(() => '');
+            await sleep(10);
+        }
+        await fs.writeFile(kept, script);
+        spawnSync('pkill', ['-x', 'Terminal']);
+        const cleaned = spawnSync('bash', [kept], {
+            input: 'y\n', encoding: 'utf8', timeout: 240_000, env: { ...process.env, MEDIATE_CONFIG: '/nonexistent' },
+        });
+        const said = `${cleaned.stdout}${cleaned.stderr}`;
+        check('the real mediate ran to the end', cleaned.status === 0 && said.includes('Finished.'), said.slice(-1500));
+        cdp.close();
+        await shutdownApp(child);
+
+        const albumAfter = await openAlbum();
+        check('photo-slap opens what mediate left, all of it', albumAfter.endsWith('/ 7'), `${albumAfter}: ${(await fs.readdir(album)).join(', ')}`);
+        const after = await readAll();
+        for (const [colour, was] of Object.entries(before)) {
+            check(`${was.name} is ${after[colour]?.name}, with its own marks`, after[colour]?.marks === was.marks, `${was.marks} -> ${after[colour]?.marks}`);
+        }
+        const names = Object.fromEntries(Object.entries(after).map(([colour, s]) => [colour, s.name]));
+        check('photos became WebP and the video MP4', ['red', 'green', 'blue'].every(c => names[c]?.endsWith('.webp')) && names.cyan?.endsWith('.mp4'), JSON.stringify(names));
+        check('the reject was not converted', names.orange?.endsWith('.png'), names.orange);
+        check('and a photo took the name another one had', names.purple === before.yellow?.name, `${before.yellow?.name}, now ${names.purple}`);
+    }
+
     if (fixtureVolume) {
         console.log('what the run deleted');
         const inTrash = await countTrash(path.join(fixtureVolume.mount, '.Trashes', String(process.getuid())));
@@ -3753,6 +3910,7 @@ mv "$here/part" "$here/seen"
     if (autoplayFixture) await fs.rm(autoplayFixture, { recursive: true, force: true });
     if (jumpFixture) await fs.rm(jumpFixture, { recursive: true, force: true });
     if (shotsFixture) await fs.rm(shotsFixture, { recursive: true, force: true });
+    if (realFixture) await fs.rm(realFixture, { recursive: true, force: true });
     if (mediateFixture) await fs.rm(mediateFixture, { recursive: true, force: true });
     if (blankVideoFixture) await fs.rm(blankVideoFixture, { recursive: true, force: true });
     if (lateBase) {
