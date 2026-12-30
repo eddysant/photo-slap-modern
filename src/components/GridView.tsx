@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FiAlertTriangle, FiFilm, FiHeart, FiSearch, FiCheckSquare, FiTrash2, FiX } from 'react-icons/fi';
 import { getDisplayUrl, getFileUrl, thumbDisplayDim } from '../utils';
+import { ACTIVITY_NAMES } from '../activities';
 import { thingsAmong, type FoundThings } from '../things';
 import { filterGridFiles, type GridCullingFilter, type GridHealthFilter, type GridRatingFilter } from '../gridFilters';
 import { moveSelection, GRID_SIZES, type GridSize } from '../gridNav';
@@ -293,6 +294,9 @@ export function GridView({
                         onChange={e => { setFilter(e.target.value); e.target.blur(); }}>
                         <option value="">{things.progress === null ? 'In photos…' : `Looking… ${Math.floor(things.progress * 100)}%`}</option>
                         {thingsHere.map(t => <option key={t.name} value={t.name}>{t.name} ({t.count.toLocaleString()})</option>)}
+                        <optgroup label="People doing things">
+                            {ACTIVITY_NAMES.map(name => <option key={name} value={name}>{name}</option>)}
+                        </optgroup>
                     </select>
                 )}
                 <button

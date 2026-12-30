@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AVERAGE_LOOK, createTokenizer, described, DESCRIBED, isLook, measureLook, packLook, toDescribe, unpackLook } from '../src/describe';
+import { AVERAGE_LOOK, createTokenizer, described, DESCRIBED, isLook, measureLook, packLook, readLook, toDescribe, unpackLook } from '../src/describe';
 
 const tokenize = createTokenizer(fs.readFileSync(path.join(__dirname, '../src/assets/tinyclip_words.txt'), 'utf8'));
 /** 512 numbers, some of them set. */
@@ -44,7 +44,7 @@ describe('a look', () => {
 
 describe('what a description finds', () => {
     const ordinary = [numbers({ 0: 1 }), numbers({ 1: 1 }), numbers({ 2: 1 })];
-    const look = (set: Record<number, number>) => measureLook(packLook(numbers(set)), ordinary);
+    const look = (set: Record<number, number>) => measureLook(readLook(packLook(numbers(set))), ordinary);
 
     it('is what it fits much better than ordinary words do, best first', () => {
         const looks = new Map([

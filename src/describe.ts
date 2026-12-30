@@ -1,3 +1,4 @@
+import { activityFit, activityIn, type LearnedActivity } from './activities';
 import { thingsNamed } from './things';
 
 /**
@@ -114,14 +115,19 @@ const dot = (a: Int8Array, b: Float32Array) => {
     return sum;
 };
 
-export interface KnownLook { numbers: Int8Array; ordinary: number; spread: number }
+export interface KnownLook { numbers: Int8Array; length: number; ordinary: number; spread: number }
+
+/** What an activity is measured against, which needs no words. */
+export function readLook(look: Look): Pick<KnownLook, 'numbers' | 'length'> {
+    const numbers = unpackLook(look);
+    return { numbers, length: Math.hypot(...numbers) || 1 };
+}
 
 /** A photo's look with how well the ordinary descriptions fit it, which does not depend on what is searched for. */
-export function measureLook(look: Look, ordinary: readonly Float32Array[]): KnownLook {
-    const numbers = unpackLook(look);
+export function measureLook({ numbers, length }: ReturnType<typeof readLook>, ordinary: readonly Float32Array[]): KnownLook {
     const fits = ordinary.map(words => dot(numbers, words));
     const mean = fits.reduce((a, b) => a + b, 0) / fits.length;
-    return { numbers, ordinary: mean, spread: Math.sqrt(fits.reduce((a, b) => a + (b - mean) ** 2, 0) / fits.length) || 1 };
+    return { numbers, length, ordinary: mean, spread: Math.sqrt(fits.reduce((a, b) => a + (b - mean) ** 2, 0) / fits.length) || 1 };
 }
 
 /**
@@ -147,7 +153,7 @@ export const AVERAGE_LOOK: Look = [
 ].join('');
 
 /** How much better the words fit a photo than the ordinary ones do. */
-const fitOf = (words: Float32Array, { numbers, ordinary, spread }: KnownLook) => (dot(numbers, words) - ordinary) / spread;
+export const fitOf = (words: Float32Array, { numbers, ordinary, spread }: KnownLook) => (dot(numbers, words) - ordinary) / spread;
 
 /** The photos these words describe, likeliest first. `average` is `AVERAGE_LOOK`, measured. */
 export function described(words: Float32Array, looks: ReadonlyMap<string, KnownLook>, average: KnownLook): string[] {
@@ -156,6 +162,20 @@ export function described(words: Float32Array, looks: ReadonlyMap<string, KnownL
     for (const [path, look] of looks) {
         const fit = fitOf(words, look);
         if (fit >= DESCRIBED) fits.push([path, fit]);
+    }
+    return fits.sort((a, b) => b[1] - a[1]).map(([path]) => path);
+}
+
+/**
+ * The photos of an activity, likeliest first. What was learned says which;
+ * where the search also says who, all of its words say in what order.
+ * Women cooking were 7 in 20 of the first by the one, and 17 by the other.
+ */
+export function doing<T extends Pick<KnownLook, 'numbers' | 'length'>>(activity: LearnedActivity, looks: ReadonlyMap<string, T>, order?: (look: T) => number): string[] {
+    const fits: [string, number][] = [];
+    for (const [path, look] of looks) {
+        const fit = activityFit(activity, look);
+        if (fit >= 0) fits.push([path, order ? order(look) : fit]);
     }
     return fits.sort((a, b) => b[1] - a[1]).map(([path]) => path);
 }
@@ -169,6 +189,7 @@ export function toDescribe(query: string): string | null {
     const said = query.trim().toLowerCase().replace(/\s+/g, ' ');
     if (said.length < 3 || /[\d_.\\/]/.test(said)) return null;
     const words = said.split(' ');
+    if (activityIn(said)) return said;
     if (thingsNamed(said) || words.every(w => thingsNamed(w)) || words.every(w => ABOUT_FILES.has(w))) return null;
     return said;
 }

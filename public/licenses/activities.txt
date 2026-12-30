@@ -1,0 +1,10 @@
+src/assets/activities.json: what people doing things look like, learned from
+two sets of labelled photos. No photo from either is included.
+
+Open Images V7, image labels by Google LLC, CC BY 4.0
+https://storage.googleapis.com/openimages/web/index.html
+
+COCO 2017, captions by the COCO Consortium, CC BY 4.0
+https://cocodataset.org
+
+https://creativecommons.org/licenses/by/4.0/

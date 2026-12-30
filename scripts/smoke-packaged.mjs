@@ -405,13 +405,15 @@ try {
         };
         const sign = await describe('a red octagon sign');
         const cake = await describe('a birthday cake with candles');
+        const swimming = await describe('swimming');
         const listed = options();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         await sleep(500);
-        return JSON.stringify({ listed, found, sign, cake, closed: !document.querySelector('.grid-overlay') });
+        return JSON.stringify({ listed, found, sign, cake, swimming, closed: !document.querySelector('.grid-overlay') });
     })()`).then(JSON.parse);
-    check('a photo is found by what is in it', search.found.includes('smoke.jpg') && !search.found.includes('turned.mp4'), JSON.stringify(search));
+    check('a photo is found by what is in it', search.found.includes('smoke.jpg') && !search.found.includes('turned.mp4'), JSON.stringify({ ...search, listed: search.listed.slice(0, 3) }));
     check('and by a description of it, which does not fit everything', search.sign[0] === 'smoke.jpg' && search.cake.length === 0, JSON.stringify([search.sign, search.cake]));
+    check('people doing things are listed, and not found where there are none', search.listed.includes('swimming') && search.listed.includes('sports') && search.swimming.length === 0, JSON.stringify(search.swimming));
 
     console.log('bad shots');
     const shots = await cdp.evaluate(`(async () => {
