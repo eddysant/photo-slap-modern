@@ -78,6 +78,11 @@ export const JOIN_AT = 0.55;
 export const MERGE_AT = 0.52;
 /** And a group, to somebody's named faces. */
 export const KNOWN_AT = 0.5;
+/**
+ * And to be one face in one photo. A photo converted to WebP is read a little
+ * differently: 0.998 and up, where two photos of a person taken minutes apart gave 0.96.
+ */
+export const SAME_AT = 0.99;
 
 const alike = (a: Float32Array, i: number, b: Float32Array, j: number): number => {
     let sum = 0;
@@ -232,16 +237,17 @@ function fitOf(from: Float32Array, at: number, theirs: Float32Array): number {
  * Puts the names to the groups. A group goes to whoever it has a named face
  * of, or else to whoever it is most like; one with named faces of two people
  * is shared out between them. A face that was said not to be somebody never
- * goes to them again.
+ * goes to them again, also when its photo has been converted since.
  */
 export function whoIsWho(faces: readonly FaceLook[], looks: Float32Array, groupOf: ArrayLike<number>, people: readonly Person[]): FoundPeople<number> {
     const theirs = people.map(p => unpackFaces(p.looks));
     const saidOf = new Map<FaceLook, number>();
-    const notOf = new Map<FaceLook, Set<number>>();
-    people.forEach((p, i) => {
-        p.looks.forEach(look => saidOf.set(look, i));
-        p.not.forEach(look => notOf.set(look, (notOf.get(look) ?? new Set()).add(i)));
-    });
+    people.forEach((p, i) => p.looks.forEach(look => saidOf.set(look, i)));
+    const nots = people.map(p => unpackFaces(p.not));
+    const isNot = (i: number, p: number) => {
+        for (let at = 0; at < nots[p].length; at += LOOK_LENGTH) if (alike(looks, i * LOOK_LENGTH, nots[p], at) >= SAME_AT) return true;
+        return false;
+    };
 
     const members: number[][] = [];
     faces.forEach((_, i) => (members[groupOf[i]] ??= []).push(i));
@@ -277,13 +283,13 @@ export function whoIsWho(faces: readonly FaceLook[], looks: Float32Array, groupO
         }
         const left: number[] = [];
         for (const i of all) {
-            const out = notOf.get(faces[i]);
             const named = saidOf.get(faces[i]);
             if (named !== undefined) known[named].push(i);
-            else if (said.length < 2 && !out?.has(best)) known[best].push(i);
+            else if (said.length < 2 && !isNot(i, best)) known[best].push(i);
             else {
-                const one = closestOf(looks, i * LOOK_LENGTH, out ? everyone : said, out);
-                if (one.best >= 0 && (!out || one.most >= KNOWN_AT)) known[one.best].push(i);
+                const out = new Set(everyone.filter(p => isNot(i, p)));
+                const one = closestOf(looks, i * LOOK_LENGTH, out.size > 0 ? everyone : said, out);
+                if (one.best >= 0 && (out.size === 0 || one.most >= KNOWN_AT)) known[one.best].push(i);
                 else left.push(i);
             }
         }

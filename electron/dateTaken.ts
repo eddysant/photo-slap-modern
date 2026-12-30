@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import ExifReader from 'exifreader'
+import { recall } from './renamedFiles';
 import { fileStamp, type StampedCache } from './stampedCache'
 
 /**
@@ -100,7 +101,7 @@ export async function fileDate(filePath: string, deps: DateLookupDeps = {}): Pro
     if (!DATED_IMAGE.test(filePath)) return stat.mtimeMs;
 
     const stamp = fileStamp(stat.size, stat.mtimeMs);
-    const known = deps.cache?.get(filePath, stamp);
+    const known = deps.cache && await recall(deps.cache, filePath, stat);
     if (known !== undefined) return known;
 
     let taken: number | null;

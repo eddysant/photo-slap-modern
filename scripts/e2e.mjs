@@ -3823,6 +3823,12 @@ mv "$here/part" "$here/seen"
             orange: () => key('x'),
             cyan: async () => { await key('h'); await tag('dance'); },
         };
+        /** What the duplicate finder would have found out about each file, made up: one letter over and over. */
+        const print = letter => `133:${letter.repeat(512)}`;
+        const printed = async () => {
+            const paths = (await fs.readdir(album)).filter(n => /\.(png|webp|mp4|mkv)$/.test(n)).map(n => path.join(album, n));
+            return cdp.evaluate(`window.api.getCachedHashes(${JSON.stringify(paths)}).then(JSON.stringify)`).then(JSON.parse);
+        };
         const albumBefore = await openAlbum();
         check('the library to clean up is open', albumBefore.endsWith('/ 7'), albumBefore);
         for (let i = 0; i < 7; i++) {
@@ -3834,6 +3840,11 @@ mv "$here/part" "$here/seen"
         const before = await readAll();
         const marked = Object.values(before).filter(s => /true|[1-5],|"\w+"\]/.test(s.marks)).length;
         check('six of its seven files are marked', Object.keys(before).length === 7 && marked === 6, JSON.stringify(before));
+        const letters = { 'Trip [2].webp': 'a', 'Trip [3].webp': 'b', 'no_thanks.png': 'c' };
+        const { stamps } = await printed();
+        await cdp.evaluate(`window.api.putCachedHashes(${JSON.stringify(Object.entries(letters).map(([name, letter]) => ({
+            path: path.join(album, name), stamp: stamps[path.join(album, name)], hash: print(letter),
+        })))})`);
 
         await cdp.evaluate(`(async () => {
             const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -3871,6 +3882,10 @@ mv "$here/part" "$here/seen"
 
         const albumAfter = await openAlbum();
         check('photo-slap opens what mediate left, all of it', albumAfter.endsWith('/ 7'), `${albumAfter}: ${(await fs.readdir(album)).join(', ')}`);
+        const { known } = await printed();
+        const letterOf = Object.fromEntries(Object.entries(known).map(([p, hash]) => [path.basename(p), hash.at(-1)]));
+        check('and still knows each photo that was only renamed', JSON.stringify(Object.entries(letterOf).sort())
+            === JSON.stringify([['No Thanks.png', 'c'], ['Trip [1].webp', 'a'], ['Trip [2].webp', 'b']]), JSON.stringify(letterOf));
         const after = await readAll();
         for (const [colour, was] of Object.entries(before)) {
             check(`${was.name} is ${after[colour]?.name}, with its own marks`, after[colour]?.marks === was.marks, `${was.marks} -> ${after[colour]?.marks}`);

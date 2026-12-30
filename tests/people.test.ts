@@ -113,6 +113,18 @@ describe('names', () => {
         expect(sort(faces, nameFaces(after, [wrong], 'Dad', 'b')).known[0].faces).toHaveLength(6);
     });
 
+    it('and still does once the photo has been converted', () => {
+        const people = nameFaces([], of(0), 'Dad', 'a');
+        const wrong = of(0)[3];
+        const after = notThem(people, 'a', [wrong.look]);
+        const read = [...unpackFaces([wrong.look])].map((n, i) => n + (i % 2 ? 0.004 : -0.004));
+        const converted = { ...wrong, path: '/converted.webp', look: packFace(read) };
+        expect(converted.look).not.toBe(wrong.look);
+        const now = faces.map(f => (f.look === wrong.look ? { ...converted, who: 0 } : f));
+        expect(sort(now, after).known[0].faces.map(i => now[i].path)).not.toContain('/converted.webp');
+        expect(sort(now, after).known[0].faces).toHaveLength(5);
+    });
+
     it('keeps the hidden apart from each other, and lets go of a name', () => {
         const people = nameFaces(nameFaces([], of(0), '', 'a'), of(1), '', 'b');
         expect(people).toHaveLength(2);
