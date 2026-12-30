@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { FiSettings, FiPlay, FiPause, FiSkipBack, FiSkipForward, FiTrash2, FiVolume2, FiVolumeX, FiGrid, FiHeart, FiCheck, FiFolder, FiX } from 'react-icons/fi'
+import { FiSettings, FiPlay, FiPause, FiSkipBack, FiSkipForward, FiTrash2, FiVolume2, FiVolumeX, FiGrid, FiHeart, FiCheck, FiFolder, FiX, FiChevronsUp } from 'react-icons/fi'
 import './App.css'
 import { DedupeModal } from './components/DedupeModal'
 import { FrameOverlay } from './components/FrameOverlay'
@@ -51,7 +51,7 @@ import {
   slideTransitions, presenceModeFor, resolveTransition, scaleSlideTransition,
   type ConcreteTransitionStyle, type TransitionStyle, type TransitionSpeed,
 } from './transitions'
-import { getFileUrl, getDisplayUrl } from './utils'
+import { getFileUrl, getDisplayUrl, isUpscaledUrl } from './utils'
 import { setMediaVersion } from './mediaVersions'
 import { folderLabel, moveFailure, moveReport } from './quickMove'
 import { canUndoMove, undoMoves, undoMoveReport, type HeldMove } from './moveUndo'
@@ -113,6 +113,7 @@ function App() {
   const [isSubjectZoom, setIsSubjectZoom] = usePersistedState('isSubjectZoom', false)
   const [isUpscale, setIsUpscale] = usePersistedState('isUpscale', false)
   const [isVideoUpscale, setIsVideoUpscale] = usePersistedState('isVideoUpscale', false)
+  const [showUpscaleIcon, setShowUpscaleIcon] = usePersistedState('showUpscaleIcon', true)
   const [isExifEnabled, setIsExifEnabled] = usePersistedState('isExifEnabled', false)
   const [transitionStyle, setTransitionStyle] = usePersistedState<TransitionStyle>('transitionStyle', 'fade')
   const [transitionSpeed, setTransitionSpeed] = usePersistedState<TransitionSpeed>('transitionSpeed', 'normal')
@@ -994,6 +995,12 @@ function App() {
   const nextPhotoReady = useImagePreloader(files, currentIndex, slideBox, upscaled.urlFor);
   const { shown: shownPhotos, onShown: onPhotoShown, onGone: onPhotoGone } = useShownPhotos();
   const isPhotoShown = currentFile !== null && shownPhotos.has(currentFile.path);
+  const { shown: enlargedVideos, onShown: onVideoEnlarged, onGone: onVideoPlain } = useShownPhotos();
+  // What is on screen, not what is switched on: most photos are large enough
+  // as they are, and a copy can take a few seconds to come.
+  const isShownUpscaled = currentFile?.type === 'video'
+    ? enlargedVideos.has(currentFile.path)
+    : isPhotoShown && isUpscaledUrl(slideSrc);
   const subject = useSubjects(files, currentIndex, isSubjectZoom, shownPhotos);
   // Ken Burns fills the window and wanders; moving in on a subject starts from
   // the whole photo. One or the other, so it waits to hear there is no subject.
@@ -1271,6 +1278,8 @@ function App() {
         onToggleUpscale={() => setIsUpscale(!isUpscale)}
         isVideoUpscale={isVideoUpscale}
         onToggleVideoUpscale={() => setIsVideoUpscale(!isVideoUpscale)}
+        showUpscaleIcon={showUpscaleIcon}
+        onToggleUpscaleIcon={() => setShowUpscaleIcon(!showUpscaleIcon)}
         isExifEnabled={isExifEnabled}
         onToggleExif={() => setIsExifEnabled(!isExifEnabled)}
         transitionStyle={transitionStyle}
@@ -1375,6 +1384,11 @@ function App() {
       {favorites.has(currentFile.path) && (
         <div className="fav-indicator" title="Favorite (H to toggle)">
           <FiHeart />
+        </div>
+      )}
+      {showUpscaleIcon && isShownUpscaled && (
+        <div className="upscale-indicator" role="img" aria-label="Upscaled" title="Upscaled">
+          <FiChevronsUp />
         </div>
       )}
 
@@ -1510,7 +1524,7 @@ function App() {
                   }}
                 />
                 {videoUpscaling.isOn && (
-                  <VideoUpscaler key={`up-${mediaReload}`} onFailed={videoUpscaling.onFailed} onKeptUp={videoUpscaling.onKeptUp} />
+                  <VideoUpscaler key={`up-${mediaReload}`} path={currentFile.path} onShown={onVideoEnlarged} onGone={onVideoPlain} onFailed={videoUpscaling.onFailed} onKeptUp={videoUpscaling.onKeptUp} />
                 )}
                 {isUserPaused && (
                   <div className="pause-overlay">

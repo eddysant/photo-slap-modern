@@ -23,6 +23,8 @@ let room = 1000;
 let ready = 4;
 const onFailed = vi.fn();
 const onKeptUp = vi.fn();
+const onShown = vi.fn();
+const onGone = vi.fn();
 const canvas = () => document.querySelector('canvas');
 
 beforeEach(() => {
@@ -31,6 +33,8 @@ beforeEach(() => {
     gpu.dispose.mockReset();
     onFailed.mockReset();
     onKeptUp.mockReset();
+    onShown.mockReset();
+    onGone.mockReset();
     onVideoFrame = null;
     room = 1000;
     ready = 4;
@@ -55,7 +59,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const mount = () => render(
-    <div><video className="media-element" /><VideoUpscaler onFailed={onFailed} onKeptUp={onKeptUp} /></div>);
+    <div><video className="media-element" /><VideoUpscaler path="/a.mp4" onShown={onShown} onGone={onGone} onFailed={onFailed} onKeptUp={onKeptUp} /></div>);
 const frame = (now: number) => act(() => onVideoFrame?.(now));
 
 describe('VideoUpscaler', () => {
@@ -93,6 +97,26 @@ describe('VideoUpscaler', () => {
         act(() => resize());
         expect(canvas()).not.toBeNull();
         expect(onFailed).not.toHaveBeenCalled();
+    });
+    it('says when the enlarged picture is up, and when it is not', () => {
+        gpu.draw.mockReturnValue(false);
+        const { unmount } = mount();
+        frame(0);
+        expect(onShown).not.toHaveBeenCalled();
+        gpu.draw.mockReturnValue(true);
+        frame(40);
+        frame(80);
+        expect(onShown.mock.calls).toEqual([['/a.mp4']]);
+        room = 400;
+        act(() => resize());
+        expect(onGone.mock.calls).toEqual([['/a.mp4']]);
+        room = 1000;
+        act(() => resize());
+        act(() => { canvas()!.dispatchEvent(new Event('webglcontextlost')); });
+        expect(onShown).toHaveBeenCalledTimes(2);
+        expect(onGone).toHaveBeenCalledTimes(2);
+        unmount(); // nothing was up any more
+        expect(onGone).toHaveBeenCalledTimes(2);
     });
     it('gives up once, leaving the video, when the GPU is taken away', () => {
         mount();

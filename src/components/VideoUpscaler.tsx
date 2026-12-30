@@ -3,6 +3,10 @@ import { createVideoScaler, type VideoScaler } from '../videoScaler';
 import { createPace, videoUpscaleSize } from '../videoUpscale';
 
 interface VideoUpscalerProps {
+    path: string;
+    /** The enlarged picture has come up over the video, or has gone. Must be stable. */
+    onShown: (path: string) => void;
+    onGone: (path: string) => void;
     /** No GPU, one that was taken away, or one that fell behind. Must be stable. */
     onFailed: () => void;
     /** A clip has been drawn for long enough to say that this machine can. Must be stable. */
@@ -16,7 +20,7 @@ interface VideoUpscalerProps {
  * played, paused, heard and clicked. So there is nothing to undo when this
  * cannot do its work: the canvas goes, and the video is there.
  */
-export function VideoUpscaler({ onFailed, onKeptUp }: VideoUpscalerProps) {
+export function VideoUpscaler({ path, onShown, onGone, onFailed, onKeptUp }: VideoUpscalerProps) {
     const hostRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -33,6 +37,7 @@ export function VideoUpscaler({ onFailed, onKeptUp }: VideoUpscalerProps) {
         const pace = createPace();
 
         const drop = () => {
+            if (canvas?.isConnected) onGone(path);
             canvas?.remove();
             canvas = null;
             scaler?.dispose();
@@ -68,7 +73,10 @@ export function VideoUpscaler({ onFailed, onKeptUp }: VideoUpscalerProps) {
                 return;
             }
             // Only once it has something on it.
-            if (!canvas.isConnected) host.append(canvas);
+            if (!canvas.isConnected) {
+                host.append(canvas);
+                onShown(path);
+            }
         };
 
         const onFrame = (now: number) => {
@@ -100,7 +108,7 @@ export function VideoUpscaler({ onFailed, onKeptUp }: VideoUpscalerProps) {
             document.removeEventListener('visibilitychange', restart);
             drop();
         };
-    }, [onFailed, onKeptUp]);
+    }, [path, onShown, onGone, onFailed, onKeptUp]);
 
     return <div ref={hostRef} className="video-upscaler" />;
 }
