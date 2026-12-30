@@ -87,6 +87,7 @@ src/                      React renderer
   onThisDay.ts            Which photos were taken around today, and how long ago
   things.ts               What the search knows, and the words for it
   describe.ts             Searching by a description: a photo's look, words, and how well they fit
+  activities.ts           Searching for people doing things, and the ways to ask for each
   photoScan.ts            Looking at every photo once, remembering it, and stopping part-way
   quality.ts              Sharpness and brightness from a photo's grey pixels
   badShots.ts             What counts as a bad shot, and a screenshot
@@ -486,6 +487,13 @@ Every handler that touches a path runs it through `assertAllowedPath` / `assertA
   - **The tokenizer is CLIP's own**, rewritten; `tests/describe.test.ts` holds it to the ids the original gives.
   - `untitled` and `img` fit a thousand photos each, so words said of files are not descriptions (`ABOUT_FILES`).
 - **What a scan saw outlives it** (`src/photoScan.ts`, `electron/photoNotes.ts`). The search and the bad shots both look at a whole library once and keep the answers in a file of their own in `userData`, by the rules of the duplicate finder's fingerprints: the stamp is taken before the look, and stored every 25. A drive that goes away is waited for, not passed over.
+- **And for people doing things** ("sports", "pool", "kids playing soccer"; `src/activities.ts`, `src/assets/activities.json`). As a plain description these depended on the wording: "sports" found 29% of the sports photos and "kids playing sports" 18%, while "eating" fitted 17% of everything. So 84 of them were learned instead. What it rests on:
+  - **512 numbers each, multiplied with the look a photo already has.** Nothing is looked at again, the file is 60KB, and a plain "swimming" does not even load the words' half.
+  - **Learned from Open Images labels and COCO captions**, about 33,000 photos: a logistic regression that starts from written descriptions of the activity, then added to those descriptions, since each alone was better at some. Half of the photos taught and the other half checked, both ways round, for 86 of them: on average it finds 89% of the right photos where the name as a description found 88, and shows 1.4% of the others where that showed 2.7. "Sports" went from 29% to 85. Two that got no better, fencing and laughing, are left to the words.
+  - **Those are averages.** Eating, phones, reading and taking photos are hard, and a library without a pool shows what is nearest to one.
+  - **`activityIn` takes a search only when nothing else is in it**: a wedding cake is not a wedding, and "swimming at night" is a description. A thing's name stays a thing's.
+  - **"Kids", "women" and the like settle the order, not which photos show.** Of the first twenty for "woman cooking", 7 were by what was learned and 17 by the words.
+  - **Putting photos with a person in them first was tried and gained nothing** (0.47 of the first twenty right before, 0.45 after).
 - **Find Bad Shots** (`components/BadShotsModal.tsx`, `src/quality.ts`, `src/badShots.ts`; Library tools). Blurry, too dark, nothing in it, and screenshots, a page of 18 at a time, likeliest first. What it rests on:
   - **Nothing is ever marked for the user.** Of the two photos in a hundred it suggests that nobody blurred, some are soft on purpose and some are simply fine. Enter trashes what is marked and remembers the rest of the page as kept (`kept-shots.json`), so the page has to fit in the window.
   - **Blur is what is left after blurring again** (Crete's measure), on 64px tiles of the photo at 1024px, going by the sharpest tenth of them: a face in focus before a soft background is a good photo.
