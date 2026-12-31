@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FACE_PHOTO_SIZE } from '../faces';
-import { NOBODY, type Face, type FaceIn, type FoundPeople, type NamedPhotos, type Person } from '../people';
-import { createLooker } from '../photoLooker';
+import { facesOfVideo, NOBODY, type Face, type FaceIn, type FoundPeople, type NamedPhotos, type Person } from '../people';
+import { createLooker, searchedIn } from '../photoLooker';
 import { useModels, type ModelState } from './useModels';
 import type { PeopleMessage, PeopleRequest } from '../workers/peopleWorker';
 
@@ -24,20 +24,25 @@ export interface PeopleSearch {
     tryAgain: () => void;
 }
 
-/** Those of one photo stand together in the list. */
+/** Those of one photo stand together in the list, and so do those of one frame of a video. */
 function packed(faces: readonly FaceIn[]) {
-    let photo = 0;
+    const numbered = (isAnother: (a: FaceIn, b: FaceIn) => boolean) => {
+        let n = 0;
+        return Int32Array.from(faces, (f, i) => (i > 0 && isAnother(f, faces[i - 1]) ? ++n : n));
+    };
     return {
         looks: faces.map(f => f.look).join(''),
-        photos: Int32Array.from(faces, (f, i) => (i > 0 && f.path !== faces[i - 1].path ? ++photo : photo)),
+        photos: numbered((a, b) => a.path !== b.path || a.t !== b.t),
+        files: numbered((a, b) => a.path !== b.path),
     };
 }
 
 /**
- * Who is in the photos of the open library (`people.ts`). With it off nothing
- * is fetched, loaded or looked at.
+ * Who is in the photos of the open library (`people.ts`), and in its videos if
+ * they are looked in. With it off nothing is fetched, loaded or looked at.
  */
-export function usePeople(files: MediaFile[], isOn: boolean): PeopleSearch | null {
+export function usePeople(allFiles: MediaFile[], isOn: boolean, withVideos: boolean): PeopleSearch | null {
+    const files = useMemo(() => searchedIn(allFiles, withVideos), [allFiles, withVideos]);
     const { state: model, tryAgain } = useModels(MODELS, isOn);
     const [progress, setProgress] = useState<number | null>(null);
     const [seen, setSeen] = useState<ReadonlyMap<string, Face[]>>(new Map());
@@ -61,6 +66,7 @@ export function usePeople(files: MediaFile[], isOn: boolean): PeopleSearch | nul
         const looker = createLooker<{ faces: Face[] }>({
             kinds: ['faces'],
             size: FACE_PHOTO_SIZE,
+            ofVideo: frames => ({ faces: facesOfVideo(frames) }),
             startWorker: () => new Worker(new URL('../workers/facesWorker.ts', import.meta.url), { type: 'module' }),
             failed: 'Photos cannot be searched by who is in them:',
             onFound: more => setSeen(prev => new Map([...prev, ...[...more].flatMap(([path, { faces }]) => (faces ? [[path, faces] as const] : []))])),

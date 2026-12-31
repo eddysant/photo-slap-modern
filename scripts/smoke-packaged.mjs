@@ -80,6 +80,8 @@ async function makeFixture() {
     // Two photos of one person, for the search by who is in them: Eileen Collins,
     // a NASA portrait in the public domain. Last by name, and large for the same reason as the first.
     for (const n of [1, 2]) await sharp(path.join(PROJECT_ROOT, `scripts/fixtures/person-${n}.jpg`)).resize(1500).jpeg().toFile(path.join(dir, `zz-${n}.jpg`));
+    // Six seconds of the stop sign, then six of her.
+    await fs.copyFile(path.join(PROJECT_ROOT, 'scripts/fixtures/scenes.mp4'), path.join(dir, 'zz-scenes.mp4'));
     return dir;
 }
 
@@ -487,6 +489,48 @@ try {
         return JSON.stringify({ cards, shown });
     })()`).then(JSON.parse);
     check('a person is found, named, and searched for', who.cards === 1 && who.shown?.join() === 'zz-1.jpg,zz-2.jpg', JSON.stringify(who));
+    console.log('searching in videos');
+    const inVideos = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const until = async (is, tries = 600) => { for (let i = 0; i < tries && !is(); i++) await sleep(100); return is(); };
+        const key = k => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+        document.querySelector('button[title="Settings"]')?.click();
+        await sleep(600);
+        const option = [...document.querySelectorAll('.settings-menu label')].find(l => /in videos too/i.test(l.textContent))?.querySelector('input');
+        const wasOn = option?.checked;
+        option?.click();
+        document.querySelector('button[title="Settings"]')?.click();
+        key('g');
+        await until(() => document.querySelector('.grid-filter'));
+        const type = text => {
+            const input = document.querySelector('.grid-filter');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        const shown = () => [...document.querySelectorAll('.grid-cell')].map(c => c.title);
+        const has = () => shown().includes('zz-scenes.mp4');
+        type('stop sign');
+        await until(has);
+        const sign = shown();
+        type('Eileen');
+        await until(has);
+        const eileen = shown();
+        type('a red octagon sign');
+        await until(has, 200);
+        const octagon = shown();
+        type('');
+        const still = () => document.querySelector('.grid-cell[title="zz-scenes.mp4"] img');
+        await until(() => still()?.naturalWidth, 100);
+        const picture = [still()?.naturalWidth, still()?.naturalHeight];
+        key('Escape');
+        await sleep(300);
+        return JSON.stringify({ wasOn, sign, eileen, octagon, picture });
+    })()`).then(JSON.parse);
+    check('a video is found by something in one part of it, and by somebody in another', inVideos.wasOn === false
+        && inVideos.sign.includes('zz-scenes.mp4') && !inVideos.sign.includes('turned.mp4')
+        && inVideos.eileen.join() === 'zz-1.jpg,zz-2.jpg,zz-scenes.mp4', JSON.stringify(inVideos));
+    check('and by a description, and shows a picture of itself', inVideos.octagon.includes('zz-scenes.mp4') && inVideos.picture[0] > 0
+        && Math.abs(inVideos.picture[0] / inVideos.picture[1] - 4 / 3) < 0.02, JSON.stringify([inVideos.octagon, inVideos.picture]));
     const about = () => ['people.json', 'faces.json', 'models/faces-1.onnx'].filter(f => existsSync(path.join(userData.dir, f)));
     const kept = about();
     await cdp.evaluate(`(async () => {

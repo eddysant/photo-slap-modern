@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AVERAGE_LOOK, createTokenizer, described, DESCRIBED, isLook, measureLook, packLook, readLook, toDescribe, unpackLook } from '../src/describe';
+import { AVERAGE_LOOK, createTokenizer, described, DESCRIBED, isLook, measureLook, packLook, readLook, toDescribe, unpackLook, looksIn, lookOfVideo } from '../src/describe';
 
 const tokenize = createTokenizer(fs.readFileSync(path.join(__dirname, '../src/assets/tinyclip_words.txt'), 'utf8'));
 /** 512 numbers, some of them set. */
@@ -37,8 +37,22 @@ describe('a look', () => {
         expect(isLook(packLook(numbers({})))).toBe(true);
     });
 
+    it('of a video is one for each scene, whatever a frame of it was like', () => {
+        const like = (...on: number[]) => ({ seen: { look: packLook(numbers(Object.fromEntries(on.map(i => [i, 0.5])))) } });
+        const one = lookOfVideo([like(1, 2, 3, 4), like(1, 2, 3, 5), like(1, 2, 3, 6)]);
+        expect(looksIn(one)).toHaveLength(1);
+        const all = unpackLook(one);
+        expect([all[1], all[2], all[4], all[5], all[6]]).toEqual([127, 127, 42, 42, 42]);
+        const cut = lookOfVideo([like(1, 2, 3, 4), like(1, 2, 3, 5), like(20, 21), { seen: {} }, like(20, 21), like(1, 2, 3, 4)]);
+        expect(looksIn(cut).map(l => unpackLook(l)[20])).toEqual([0, 127, 0]);
+        expect(isLook(cut)).toBe(true);
+        expect(lookOfVideo([])).toBe('');
+        expect(isLook('')).toBe(true);
+        expect(looksIn(like(1).seen.look)).toEqual([like(1).seen.look]);
+    });
+
     it('is checked before it is kept', () => {
-        for (const value of ['', 'abc', null, 5, `${'A'.repeat(683)}!`, 'A'.repeat(685)]) expect(isLook(value)).toBe(false);
+        for (const value of ['abc', null, 5, `${'A'.repeat(683)}!`, 'A'.repeat(685)]) expect(isLook(value)).toBe(false);
     });
 });
 

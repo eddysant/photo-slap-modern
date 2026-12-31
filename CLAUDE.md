@@ -75,7 +75,7 @@ src/                      React renderer
                           useShownPhotos, useSubjects, useUpscaled,
                           useVideoUpscaling, useThings, useToday,
                           useDescribed, usePeople, useModels, useShowSearch,
-                          useKeptSearch
+                          useKeptSearch, useVideoStill
   workers/phashWorker.ts  Fingerprinting photos off the main thread
   workers/subjectWorker.ts  Finds what a photo is of, with a small bundled model
   workers/thingsWorker.ts   Finds the things in a photo, for the grid's search
@@ -98,6 +98,7 @@ src/                      React renderer
   people.ts               Putting faces together, naming them, and names in a search
   faces.ts                Reading the face finder, and standing a face upright
   photoLooker.ts          The worker and the scan behind both of the grid's searches
+  videoFrames.ts          Frames out of a video: for the searches, the duplicate finder and stills
   searchStatus.ts         What Options says about those searches
   photoScan.ts            Looking at every photo once, remembering it, and stopping part-way
   quality.ts              Sharpness and brightness from a photo's grey pixels
@@ -105,7 +106,7 @@ src/                      React renderer
   findBadShots.ts         The scan behind the bad shots window
   quickMove.ts            What a quick-move reports, in one sentence
   moveUndo.ts             Taking a quick-move back
-  videoSample.ts          Which frame a video is compared by
+  videoSample.ts          Which frame a video is compared by, and which ones are searched
   trashBlock.ts           What a delete says when some of it cannot go to the Trash
   shuffleHistory.ts       No-repeat shuffle cycles
   delayedWrite.ts         A write that lands a set time after the first change, however many follow
@@ -517,6 +518,15 @@ Every handler that touches a path runs it through `assertAllowedPath` / `assertA
   - **Faces and names are in `userData` and nowhere else**, never in a sidecar and never in the log. "Forget everyone" deletes them and the model, and `areFacesKept` turns away what a scan it stopped still hands over.
   - **Nothing else is worked out from a face**: no age, no sex, no race.
   - **Sorting is a worker's job, and what goes to it is packed.** 75,000 faces took 18s on the four-core Linux machine this was written on. Sent as a list of faces, that many held up the window for a fifth of a second. It rests eight times as long as it took while photos are still being looked at, and a new name does not find the groups again.
+- **Search in videos too** (`isVideoSearch`, off by default, offered under the two searches; `src/videoFrames.ts`, `hooks/useVideoStill.ts`). Both searches look at frames of each video as they would at photos, after all the photos, and keep one answer for it. No model of its own. Measured on 800 ten-second clips labelled by what people do in them (Kinetics), and on made-up minutes of six clips each. What it rests on:
+  - **A frame every five seconds, three at least and twenty at most** (`lookPoints`). More of them found little more, and a two-hour film is not worth an hour. So a brief moment can be missed. One with nothing in it is passed over.
+  - **A thing counts when it is in two frames, or in one at a score of 0.6** (`thingsOfVideo`). Counting any one frame, as for a photo, gave three times as many finds in clips about something else as one frame does. Of 35 things seen once and less surely, about ten were there.
+  - **One look for each scene** (`lookOfVideo`): frames are averaged for as long as they look alike. The best single frame fits too much (14% of the other clips shown, against 9%), the average of the whole video loses anything that is only in part of it (6 in 100 found, against 81). They are stored end to end in one string, and `describeWorker` goes by the one that fits best.
+  - **Faces keep the second they were seen at** (`Face.t`), which is how People can show them. Somebody has to be in two files to be offered as a person: in one video alone they are a passer-by, however many frames they are in.
+  - **Notes, renames and Forget Everyone are the photos'**, since the kinds of note are the same. Switched off, videos leave the results; what was seen stays for the next time.
+  - **The grid shows a frame of each video** while it is on, and only then: one at a time, 150 kept in memory, none on disk. A search result that is a film icon and `MVI_2210.MOV` says nothing.
+  - **About 1.7s a ten-second clip** with both searches on, on the four-core Linux machine it was measured on. Memory stays level (290MB in the renderer over 50 clips).
+  - **Without a GPU, Chromium keeps every frame it converts**, by `drawImage`, `createImageBitmap` or a `VideoFrame`: 450MB over 90 clips, never given back. The duplicate finder has always had it. It is not so with a GPU, a software one included, and `frames read out of videos do not stay in memory` in the e2e checks that on a Mac. Measuring memory on Linux needs `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist`.
 - **Play these** (`hooks/useShowSearch.ts`, the button beside the grid's count). Whatever the grid's search and filters show becomes the show, with its name on screen beside the controls; pressing the name, or **Play everything** in the grid, goes back to the library on the photo showing. What it rests on:
   - **It is one more filter in the derive** (`search` in `usePlayableList`), under everything Options narrows by. A new search starts at its first photo; one that has grown, or gone, keeps the photo showing. It has its own shuffle history, begun again with every press.
   - **Photos that come to match later join it**, or a search played while the library is still being looked at would stay a tenth of itself, and a frame would never show a new photo of Dad. Found by running the grid's own filter again, 10s after something changed (`createDelayedWrite`: arrivals must not put it off), and a description is asked only of photos it was not asked of. The words' model is loaded for that and let go, at most every five minutes while photos are still being looked at.

@@ -8,13 +8,13 @@ import type { DescribeMessage, DescribeRequest } from '../workers/describeWorker
 export const SEARCH_AFTER_MS = 350;
 
 /**
- * The photos a description fits, likeliest first; null when the search is not
+ * The photos a description fits, and the videos when they are looked in, likeliest first; null when the search is not
  * one, or is not answered yet. The words' model is loaded by the first
  * description and goes when the grid does.
  *
  * `isLooking` is whether photos are still being looked at for the first time.
  */
-export function useDescribed(query: string, files: readonly MediaFile[], isOn: boolean, isLooking: boolean): { paths: readonly string[] | null; isSearching: boolean } {
+export function useDescribed(query: string, files: readonly MediaFile[], isOn: boolean, withVideos: boolean, isLooking: boolean): { paths: readonly string[] | null; isSearching: boolean } {
     const [answer, setAnswer] = useState<DescribeMessage | null>(null);
     const wanted = isOn ? toDescribe(query) : null;
     const workerRef = useRef<Worker | null>(null);
@@ -41,7 +41,7 @@ export function useDescribed(query: string, files: readonly MediaFile[], isOn: b
                 workerRef.current = worker;
             }
             const sent = sentRef.current;
-            const missing = files.filter(f => f.type === 'image' && sent.get(f.path) !== getFileUrl(f.path)).map(f => f.path);
+            const missing = files.filter(f => (f.type === 'image' || withVideos) && sent.get(f.path) !== getFileUrl(f.path)).map(f => f.path);
             await sendLooks(() => workerRef.current, missing, () => isStale, path => sent.set(path, getFileUrl(path)));
             if (!isStale) workerRef.current?.postMessage({ looks: [], query: wanted } satisfies DescribeRequest);
         };
@@ -50,7 +50,7 @@ export function useDescribed(query: string, files: readonly MediaFile[], isOn: b
             isStale = true;
             clearTimeout(timer);
         };
-    }, [wanted, files, isLooking]);
+    }, [wanted, files, withVideos, isLooking]);
 
     const isAnswered = wanted !== null && answer?.query === wanted;
     return { paths: isAnswered ? answer.paths : null, isSearching: wanted !== null && !isAnswered };

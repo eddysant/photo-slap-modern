@@ -54,8 +54,25 @@ export function thingsNamed(phrase: string): readonly number[] | null {
 export const THING_FOUND = 0.35;
 
 /** What was found, each thing once. */
-export const thingsIn = (detections: readonly Detection[]) =>
-    [...new Set(detections.filter(d => d.score >= THING_FOUND).map(d => d.label))].sort((a, b) => a - b);
+export const thingsIn = (detections: readonly Detection[], atLeast = THING_FOUND) =>
+    [...new Set(detections.filter(d => d.score >= atLeast).map(d => d.label))].sort((a, b) => a - b);
+
+/**
+ * A video is looked at several times, so it gets that many chances to be wrong
+ * about it: a thing counts when it was seen in two frames, or in one by a model
+ * this sure. Of 35 seen once and less surely, in clips from YouTube, about ten were there.
+ */
+const THING_SURE = 0.6;
+
+/** What was found in a frame: what the model is sure of twice, as if it were in two. */
+export const thingsInFrame = (detections: readonly Detection[]) => [...thingsIn(detections), ...thingsIn(detections, THING_SURE)];
+
+/** What is in a video, from its frames. */
+export function thingsOfVideo(frames: readonly { seen: { things?: number[] } }[]): number[] {
+    const times = new Map<number, number>();
+    for (const { seen } of frames) for (const thing of seen.things ?? []) times.set(thing, (times.get(thing) ?? 0) + 1);
+    return [...times].filter(([, n]) => n > 1).map(([thing]) => thing).sort((a, b) => a - b);
+}
 
 /** Whether this is something `thingsIn` could have said: it crosses to main and back, and is kept in a file. */
 export const isThings = (value: unknown): value is number[] =>

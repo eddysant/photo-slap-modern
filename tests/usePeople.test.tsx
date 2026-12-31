@@ -11,6 +11,8 @@ const lookOf = (who: number, k: number) => packFace(Float32Array.from({ length: 
 let faceWorkers: number;
 let sorted: unknown[];
 let kept: Person[];
+/** Looked at in an earlier session. */
+let knownFaces: Record<string, unknown>;
 let fetched: { ok: boolean; reason?: string };
 
 /** Either worker: the one that looks at photos, and the one that sorts faces, which runs the real code. */
@@ -46,14 +48,14 @@ const settle = async () => { for (let i = 0; i < 6; i++) { await pass(REGROUP_AF
 
 beforeEach(() => {
     vi.useFakeTimers();
-    faceWorkers = 0; sorted = []; kept = []; fetched = { ok: true };
+    faceWorkers = 0; sorted = []; kept = []; knownFaces = {}; fetched = { ok: true };
     vi.stubGlobal('Worker', FakeWorker);
     Object.assign(window, { api: {
         ensureModel: async () => fetched,
         onModelProgress: () => () => { },
         getPeople: async () => kept,
         putPeople: async (people: Person[]) => { kept = people; },
-        getPhotoNotes: async (_: string, paths: string[]) => ({ known: {}, stamps: Object.fromEntries(paths.map(p => [p, '1:1'])) }),
+        getPhotoNotes: async (_: string, paths: string[]) => ({ known: Object.fromEntries(paths.filter(p => p in knownFaces).map(p => [p, knownFaces[p]])), stamps: Object.fromEntries(paths.map(p => [p, '1:1'])) }),
         putPhotoNotes: async () => 0,
         fileAvailability: async () => 'present',
     } });
@@ -62,7 +64,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('who is in the photos', () => {
     it('fetches and looks at nothing while it is off', async () => {
-        const hook = renderHook(() => usePeople(files, false));
+        const hook = renderHook(() => usePeople(files, false, false));
         await settle();
         expect(hook.result.current).toBeNull();
         expect(faceWorkers).toBe(0);
@@ -70,7 +72,7 @@ describe('who is in the photos', () => {
 
     it('looks at nothing without its model, says why, and tries again when asked or back online', async () => {
         fetched = { ok: false, reason: 'the server answered 500' };
-        const hook = renderHook(() => usePeople(files, true));
+        const hook = renderHook(() => usePeople(files, true, false));
         await settle();
         expect(hook.result.current!.model).toEqual({ is: 'failed', reason: 'the server answered 500' });
         expect(faceWorkers).toBe(0);
@@ -82,7 +84,7 @@ describe('who is in the photos', () => {
     });
 
     it('finds a named person in the photos of the open folder, and keeps the name', async () => {
-        const hook = renderHook(p => usePeople(p.files, true), { initialProps: { files } });
+        const hook = renderHook(p => usePeople(p.files, true, false), { initialProps: { files } });
         await settle();
         const { groups } = hook.result.current!.found;
         expect(groups.map(g => g.map(f => f.path[1]).join(''))).toEqual(expect.arrayContaining(['000', '111']));
@@ -100,11 +102,32 @@ describe('who is in the photos', () => {
         expect(hook.result.current!.named[0].paths.size).toBe(0);
         expect(hook.result.current!.people).toHaveLength(1);
     });
+
+    it('finds them in videos while those are looked in, and shows every frame of one', async () => {
+        // The same face to the last number in both frames, as a still shot gives.
+        const frames = [1, 6].map(t => ({ at: [100, 100, 300, 300], look: lookOf(0, 9), t }));
+        knownFaces = { '/v.mp4': frames };
+        const all = [files[0], { name: 'v.mp4', path: '/v.mp4', type: 'video' } as MediaFile];
+        const said = vi.spyOn(console, 'error');
+        function Window({ withVideos }: { withVideos: boolean }) {
+            return <PeopleModal isOpen search={usePeople(all, true, withVideos)} onTurnOn={() => { }} onClose={() => { }} onSearch={() => { }} onForgetEveryone={() => { }} />;
+        }
+        const view = render(<Window withVideos />);
+        await settle();
+        expect(screen.getByText('1 photo, 1 video')).toBeTruthy();
+        fireEvent.click(document.querySelector('.person-face')!);
+        expect(document.querySelectorAll('.people-faces .person-face')).toHaveLength(3);
+        expect(said.mock.calls.filter(c => /same key/.test(String(c[0])))).toEqual([]);
+        view.rerender(<Window withVideos={false} />);
+        await settle();
+        expect(screen.queryByText(/video/)).toBeNull();
+        said.mockRestore();
+    });
 });
 
 describe('the People window', () => {
     function Window({ onSearch = () => { }, onClose = () => { }, onForget = () => { } }) {
-        const search = usePeople(files, true);
+        const search = usePeople(files, true, false);
         return <PeopleModal isOpen search={search} onTurnOn={() => { }} onClose={onClose} onSearch={onSearch} onForgetEveryone={onForget} />;
     }
 

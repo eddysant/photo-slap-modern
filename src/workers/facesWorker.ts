@@ -7,7 +7,8 @@ import { createPixels, openModel, readPhoto } from './model';
 // The faces in a photo, for finding photos of a person: where each one is, and
 // 128 numbers that come out alike for the same person.
 
-export interface FacesRequest { url: string }
+/** A photo to fetch, or a frame of a video. */
+export type FacesRequest = { url: string } | { frame: ImageBitmap };
 /** Null when the photo could not be read. */
 export interface FacesMessage { seen: { faces: Face[] } | null }
 
@@ -39,7 +40,7 @@ async function facesIn(photo: ImageBitmap): Promise<Face[]> {
 }
 
 self.onmessage = async (e: MessageEvent<FacesRequest>) => {
-    const photo = await readPhoto(e.data.url);
+    const photo = 'frame' in e.data ? e.data.frame : await readPhoto(e.data.url);
     const faces = photo && await facesIn(photo).catch(() => null);
     photo?.close();
     (self as unknown as { postMessage(m: FacesMessage): void }).postMessage({ seen: faces && { faces } });

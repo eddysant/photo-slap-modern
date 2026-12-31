@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createLooker } from '../photoLooker';
+import { lookOfVideo } from '../describe';
+import { createLooker, searchedIn } from '../photoLooker';
 import { DETECT_SIZE } from '../subject';
-import type { FoundThings } from '../things';
+import { thingsOfVideo, type FoundThings } from '../things';
 import { useModels, type ModelState } from './useModels';
 import type { Seen } from '../workers/thingsWorker';
 
@@ -10,10 +11,11 @@ const NOTHING: FoundThings = new Map();
 const MODELS = ['things', 'looks', 'words'];
 
 /**
- * What is in each photo of the open library (`things.ts`), as far as it has
- * been looked at. With it off nothing is loaded and nothing is looked at.
+ * What is in each photo of the open library (`things.ts`), and in each video
+ * if they are looked in, as far as that has got. With it off nothing is loaded
+ * and nothing is looked at.
  */
-export function useThings(files: MediaFile[], isOn: boolean): { found: FoundThings; progress: number | null; model: ModelState; tryAgain: () => void } | null {
+export function useThings(files: MediaFile[], isOn: boolean, withVideos: boolean): { found: FoundThings; progress: number | null; model: ModelState; tryAgain: () => void } | null {
     const { state: model, tryAgain } = useModels(MODELS, isOn);
     const isReady = isOn && model.is === 'ready';
     const [found, setFound] = useState(NOTHING);
@@ -25,6 +27,7 @@ export function useThings(files: MediaFile[], isOn: boolean): { found: FoundThin
         const looker = createLooker<Required<Seen>>({
             kinds: ['things', 'look'],
             size: DETECT_SIZE,
+            ofVideo: frames => ({ things: thingsOfVideo(frames), look: lookOfVideo(frames) }),
             startWorker: () => new Worker(new URL('../workers/thingsWorker.ts', import.meta.url), { type: 'module' }),
             failed: 'Photos cannot be searched by what is in them:',
             // The looks stay in main's file until the grid is searched by one (`useDescribed.ts`).
@@ -38,9 +41,9 @@ export function useThings(files: MediaFile[], isOn: boolean): { found: FoundThin
             lookerRef.current = null;
             setFound(NOTHING);
         };
-    }, [isReady]);
+    }, [isReady, withVideos]);
 
-    useEffect(() => { lookerRef.current?.want(files); }, [files, isReady]);
+    useEffect(() => { lookerRef.current?.want(searchedIn(files, withVideos)); }, [files, isReady, withVideos]);
 
     return useMemo(() => (isOn ? { found, progress, model, tryAgain } : null), [isOn, found, progress, model, tryAgain]);
 }

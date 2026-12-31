@@ -8,6 +8,7 @@ import { filterGridFiles, searchLabel, type GridCullingFilter, type GridFilterSt
 import { moveSelection, GRID_SIZES, type GridSize } from '../gridNav';
 import { useDescribed } from '../hooks/useDescribed';
 import type { ModelState } from '../hooks/useModels';
+import { useVideoStill } from '../hooks/useVideoStill';
 import { usePersistedState } from '../hooks/usePersistedState';
 import { monthJumps, byYear, monthName, monthLabel } from '../dateJump';
 
@@ -20,6 +21,8 @@ interface GridViewProps {
     ratings: Record<string, number>;
     cullingDecisions: Record<string, CullingDecision>;
     healthIssues: Record<string, LibraryHealthCategory[]> | null;
+    /** Whether the searches look in videos, which then show a frame here. */
+    withVideos: boolean;
     /** What is in each photo, and how far looking has got; null when that is off. */
     things: { found: FoundThings; progress: number | null; model: ModelState } | null;
     /** Who has been named; null when the search does not go by it. */
@@ -48,13 +51,19 @@ const TOOLBAR_ALLOWANCE = 60;
 /** `.grid-overlay`'s padding-top: where the first row starts in the scroll. */
 const OVERLAY_PAD_TOP = 48;
 
+function VideoTile({ file, size, withStill }: { file: MediaFile; size: number; withStill: boolean }) {
+    const still = useVideoStill(withStill ? file.path : null, size);
+    if (still) return <><img src={still} alt={file.name} /><FiFilm className="grid-film" size={16} /></>;
+    return <div className="grid-video-tile"><FiFilm size={28} /><span>{file.name}</span></div>;
+}
+
 /**
  * Thumbnail grid with filename/favorite/tag filters and a select mode for
  * batch operations. Rendering is windowed (spacer rows above/below the
  * visible slice) so folders with tens of thousands of photos stay smooth.
  */
 export function GridView({
-    files, currentIndex, favorites, fileTags, tagNames, ratings, cullingDecisions, healthIssues, things, people, startWith = {}, playing, quickMoveFolders,
+    files, currentIndex, favorites, fileTags, tagNames, ratings, cullingDecisions, healthIssues, withVideos, things, people, startWith = {}, playing, quickMoveFolders,
     onPlay, onPlayEverything, onSelect, onClose, onBatchFavorite, onBatchTag, onBatchRating, onBatchCulling, onBatchDelete, onBatchMove, onScanHealth,
 }: GridViewProps) {
     const [filter, setFilter] = useState(startWith.query ?? '');
@@ -95,7 +104,7 @@ export function GridView({
 
     const found = things?.found ?? null;
     const { is: isOfThem, rest: query } = useMemo(() => namesIn(filter, people ?? []), [filter, people]);
-    const { paths: described, isSearching } = useDescribed(query, files, things?.model.is === 'ready', typeof things?.progress === 'number');
+    const { paths: described, isSearching } = useDescribed(query, files, things?.model.is === 'ready', withVideos, typeof things?.progress === 'number');
     const filters = useMemo((): GridFilterState => ({
         query: filter,
         favoritesOnly: favsOnly,
@@ -304,7 +313,7 @@ export function GridView({
                     }}
                 />
                 {(things || people) && (
-                    <select className="grid-tag-select grid-things" value="" title="What is in the photos"
+                    <select className="grid-tag-select grid-things" value="" title={withVideos ? 'What is in the photos and videos' : 'What is in the photos'}
                         onChange={e => { setFilter(e.target.value); e.target.blur(); }}>
                         <option value="">{typeof things?.progress === 'number' ? `Looking… ${Math.floor(things.progress * 100)}%` : 'In photos…'}</option>
                         {people && people.length > 0 && (
@@ -455,11 +464,10 @@ export function GridView({
                                 alt={file.name}
                                 onError={() => noteThumbFailed(getFileUrl(file.path))}
                             />
+                        ) : file.type === 'video' ? (
+                            <VideoTile file={file} size={thumbDim} withStill={withVideos} />
                         ) : (
-                            <div className="grid-video-tile">
-                                {file.type === 'video' ? <FiFilm size={28} /> : <FiAlertTriangle size={28} />}
-                                <span>{file.name}</span>
-                            </div>
+                            <div className="grid-video-tile"><FiAlertTriangle size={28} /><span>{file.name}</span></div>
                         )}
                         {favorites.has(file.path) && <FiHeart className="grid-heart" />}
                         {(ratings[file.path] || cullingDecisions[file.path] || healthIssues?.[file.path]?.length) && (

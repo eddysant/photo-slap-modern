@@ -14,6 +14,8 @@ export interface Face {
     /** Left, top, width and height in thousandths of the photo. */
     at: [number, number, number, number];
     look: FaceLook;
+    /** In a video, how many seconds in. */
+    t?: number;
 }
 
 export interface Person {
@@ -37,7 +39,16 @@ const isFaceLook = (value: unknown): value is FaceLook => typeof value === 'stri
 /** Whether this is something `facesWorker` could have said: it crosses to main and back, and is kept in a file. */
 export const isFaces = (value: unknown): value is Face[] =>
     Array.isArray(value) && value.length <= MOST_FACES && value.every(face =>
-        isFaceLook(face?.look) && Array.isArray(face.at) && face.at.length === 4 && face.at.every((n: unknown) => Number.isInteger(n)));
+        isFaceLook(face?.look) && Array.isArray(face.at) && face.at.length === 4 && face.at.every((n: unknown) => Number.isInteger(n))
+        && (face.t === undefined || (typeof face.t === 'number' && face.t >= 0)));
+
+/** The faces in a video, from its frames: the largest, when there are more than can be kept. */
+export function facesOfVideo(frames: readonly { at: number; seen: { faces?: Face[] } }[]): Face[] {
+    const all = frames.flatMap(({ at, seen }) => (seen.faces ?? []).map((face): Face => ({ ...face, t: Math.round(at * 100) / 100 })));
+    if (all.length <= MOST_FACES) return all;
+    const kept = new Set([...all].sort((a, b) => b.at[2] * b.at[3] - a.at[2] * a.at[3]).slice(0, MOST_FACES));
+    return all.filter(face => kept.has(face));
+}
 
 export const isPeople = (value: unknown): value is Person[] =>
     Array.isArray(value) && value.length <= 5000 && value.every(p =>
@@ -161,7 +172,8 @@ function areSeenTogether(a: ReadonlySet<number>, b: ReadonlySet<number>): boolea
 
 /**
  * Which faces are the same person: a group number for each. `photos` says
- * which photo each face is in, faces of one photo standing together.
+ * which photo each face is in, faces of one photo standing together. Each
+ * frame of a video is a photo here.
  *
  * Each face joins the group whose average it is most like, or starts one, and
  * then groups that turn out alike are made one, largest first. An average of
@@ -205,14 +217,14 @@ export function groupFaces(looks: Float32Array, photos: ArrayLike<number>): Int3
     return groupOf;
 }
 
-/** A face and the photo it is in. */
+/** A face and the photo or video it is in. */
 export interface FaceIn extends Face { path: string }
 
 /** The faces themselves, or where each is in a list. */
 export interface FoundPeople<T = FaceIn> {
     /** Everyone in `people`, with their faces, the most like them first. */
     known: { id: string; faces: T[] }[];
-    /** Faces that are one person whom nobody has named, most photos first. */
+    /** Faces that are one person whom nobody has named, most photos and videos first. */
     groups: T[][];
 }
 
@@ -237,9 +249,12 @@ function fitOf(from: Float32Array, at: number, theirs: Float32Array): number {
  * Puts the names to the groups. A group goes to whoever it has a named face
  * of, or else to whoever it is most like; one with named faces of two people
  * is shared out between them. A face that was said not to be somebody never
- * goes to them again, also when its photo has been converted since.
+ * goes to them again, also when its photo has been converted since. `files`
+ * says which file each face is in.
  */
-export function whoIsWho(faces: readonly FaceLook[], looks: Float32Array, groupOf: ArrayLike<number>, people: readonly Person[]): FoundPeople<number> {
+export function whoIsWho(
+    faces: readonly FaceLook[], looks: Float32Array, groupOf: ArrayLike<number>, files: ArrayLike<number>, people: readonly Person[],
+): FoundPeople<number> {
     const theirs = people.map(p => unpackFaces(p.looks));
     const saidOf = new Map<FaceLook, number>();
     people.forEach((p, i) => p.looks.forEach(look => saidOf.set(look, i)));
@@ -303,8 +318,9 @@ export function whoIsWho(faces: readonly FaceLook[], looks: Float32Array, groupO
     };
     return {
         known: people.map((p, i) => ({ id: p.id, faces: typicalFirst(known[i]) })),
-        // One face by itself is a passer-by more often than not, and there are thousands of them.
-        groups: groups.filter(g => g.length > 1).sort((a, b) => b.length - a.length).map(typicalFirst),
+        // Somebody in one file only is a passer-by more often than not, and there are thousands of them.
+        groups: groups.map(of => ({ of, in: new Set(of.map(i => files[i])).size })).filter(g => g.in > 1)
+            .sort((a, b) => b.in - a.in).map(g => typicalFirst(g.of)),
     };
 }
 

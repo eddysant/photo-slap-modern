@@ -1,11 +1,11 @@
 import learned from '../assets/activities.json';
 import wordsUrl from '../assets/tinyclip_words.txt?url';
 import { activityIn } from '../activities';
-import { AVERAGE_LOOK, createTokenizer, described, doing, fitOf, measureLook, ORDINARY, phrasings, readLook, unpackLook, type KnownLook, type Look } from '../describe';
+import { AVERAGE_LOOK, createTokenizer, described, doing, fitOf, looksIn, measureLook, ORDINARY, phrasings, readLook, unpackLook, type KnownLook, type Look } from '../describe';
 import { modelUrl } from '../utils';
 import { openModel } from './model';
 
-// Holds the looks of the photos on show, and finds the ones some words describe.
+// Holds the looks of the photos and videos on show, and finds the ones some words describe.
 
 export interface DescribeRequest {
     /** Looks learned since the last one. */
@@ -27,11 +27,14 @@ const words = async (texts: readonly string[]) => {
 };
 let ordinary: Promise<Float32Array[]> | null = null;
 
+// A video has one for each scene, and goes by the one that fits best.
+const placeOf = (path: string, scene: number) => `${path}\0${scene}`;
+const pathsOf = (places: readonly string[]) => [...new Set(places.map(p => p.slice(0, p.indexOf('\0'))))];
 const looks = new Map<string, ReturnType<typeof readLook>>();
 const measured = new Map<string, KnownLook>();
 async function measureAll() {
     const against = await (ordinary ??= words(ORDINARY));
-    for (const [path, look] of looks) if (!measured.has(path)) measured.set(path, measureLook(look, against));
+    for (const [place, look] of looks) if (!measured.has(place)) measured.set(place, measureLook(look, against));
     return against;
 }
 async function meaning(query: string) {
@@ -58,10 +61,10 @@ self.onmessage = (e: MessageEvent<DescribeRequest>) => {
     const { looks: more, query } = e.data;
     queue = queue.then(async () => {
         for (const [path, look] of more) {
-            looks.set(path, readLook(look));
-            measured.delete(path);
+            for (let i = 0; looks.delete(placeOf(path, i)); i++) measured.delete(placeOf(path, i));
+            looksIn(look).forEach((one, i) => looks.set(placeOf(path, i), readLook(one)));
         }
         if (query === null) return;
-        (self as unknown as { postMessage(m: DescribeMessage): void }).postMessage({ query, paths: await find(query) });
+        (self as unknown as { postMessage(m: DescribeMessage): void }).postMessage({ query, paths: pathsOf(await find(query)) });
     });
 };

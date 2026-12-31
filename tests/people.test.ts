@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-    coverOf, forgetPerson, groupFaces, isFaces, isPeople, LOOK_LENGTH, nameFaces, namesIn, notThem, packFace, renamePerson,
-    unpackFaces, whoIsWho, type FaceIn, type Person,
+    coverOf, facesOfVideo, forgetPerson, groupFaces, isFaces, isPeople, LOOK_LENGTH, nameFaces, namesIn, notThem, packFace, renamePerson,
+    MOST_FACES, unpackFaces, whoIsWho, type FaceIn, type Person,
 } from '../src/people';
 
 /** Made-up people: a direction each, and faces that stray from it. */
@@ -22,7 +22,7 @@ function crowd(people: number, facesEach: number, stray: number) {
 const looksOf = (faces: FaceIn[]) => faces.map(f => f.look);
 const sort = (faces: FaceIn[], people: Person[]) => {
     const looks = unpackFaces(looksOf(faces));
-    return whoIsWho(looksOf(faces), looks, groupFaces(looks, faces.map((_, i) => i)), people);
+    return whoIsWho(looksOf(faces), looks, groupFaces(looks, faces.map((_, i) => i)), faces.map((_, i) => i), people);
 };
 
 describe('a face as text', () => {
@@ -43,6 +43,30 @@ describe('a face as text', () => {
 });
 
 describe('putting faces together', () => {
+    it('takes the frames of a video for photos, and a stranger in one video for a passer-by', () => {
+        const faces = crowd(3, 6, 0.7);
+        // Person 0 in one clip's six frames; person 1 in a clip and a photo; person 2 in six photos.
+        const filed = faces.map((f, i) => ({ ...f, file: f.who === 0 ? 0 : f.who === 1 ? (i > 14 ? 2 : 1) : 10 + i }));
+        const looks = unpackFaces(looksOf(faces));
+        const { groups } = whoIsWho(looksOf(faces), looks, groupFaces(looks, faces.map((_, i) => i)), filed.map(f => f.file), []);
+        expect(groups.map(g => [...new Set(g.map(i => faces[i].who))])).toEqual([[2], [1]]);
+        expect(groups[1]).toHaveLength(6);
+    });
+
+    it('keeps when each face of a video was, and the largest when there are too many', () => {
+        const [a, b] = crowd(2, 1, 0).map(({ look }) => look);
+        const face = (look: string, size: number) => ({ look, at: [0, 0, size, size] as [number, number, number, number] });
+        const few = facesOfVideo([{ at: 1.23456, seen: { faces: [face(a, 9)] } }, { at: 4, seen: {} }, { at: 7, seen: { faces: [face(b, 9)] } }]);
+        expect(few.map(f => [f.t, f.look])).toEqual([[1.23, a], [7, b]]);
+        expect(isFaces(few)).toBe(true);
+        expect(isFaces([{ ...few[0], t: 'x' }])).toBe(false);
+        const many = facesOfVideo([1, 2, 3].map(at => ({ at, seen: { faces: Array.from({ length: 50 }, (_, i) => face(a, i + at)) } })));
+        expect(many).toHaveLength(MOST_FACES);
+        expect(isFaces(many)).toBe(true);
+        expect(Math.min(...many.map(f => f.at[2]))).toBeGreaterThan(17);
+        expect(many.map(f => f.t)).toEqual(many.map(f => f.t).sort());
+    });
+
     it('makes one group of each person', () => {
         const faces = crowd(12, 9, 0.7);
         const { groups, known } = sort(faces, []);

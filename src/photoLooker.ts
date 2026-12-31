@@ -1,18 +1,27 @@
-import { isHeic } from './formats';
+import { isHeic, isVideo } from './formats';
 import { scanPhotos, type NoteKind } from './photoScan';
 import { getFileUrl, getPassingUrl } from './utils';
+import { eachFrame } from './videoFrames';
+
+/** The files the searches look at. */
+export const searchedIn = (files: MediaFile[], withVideos: boolean) => (withVideos ? files : files.filter(f => f.type === 'image'));
 
 /** Out of the way of the folder opening and its first slides. */
 export const START_AFTER_MS = 3000;
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+/** What was seen that many seconds into a video. */
+export interface FrameSeen<T> { at: number; seen: Partial<T> }
+
 interface LookerOptions<T extends Partial<Record<NoteKind, unknown>>> {
     /** What is asked about each photo, and kept in main. */
     kinds: readonly (keyof T & NoteKind)[];
     /** What a photo is fetched at. */
     size: number;
-    /** Takes `{ url, kinds }`, and answers `{ seen }`: null when the photo could not be read. */
+    /** What the frames of a video come to. There are none when it has no picture, or nothing in it. */
+    ofVideo: (frames: readonly FrameSeen<T>[]) => T;
+    /** Takes `{ url, kinds }` or `{ frame, kinds }`, and answers `{ seen }`: null when the photo could not be read. */
     startWorker: () => Worker;
     onFound: (found: Map<string, Partial<T>>) => void;
     /** Null when there is nothing left to look at. */
@@ -22,10 +31,10 @@ interface LookerOptions<T extends Partial<Record<NoteKind, unknown>>> {
 }
 
 /**
- * Looks at what it is given, one photo after another, for as long as there is
+ * Looks at what it is given, one photo or video after another, for as long as there is
  * something left. The worker and its model are there only while there is.
  */
-export function createLooker<T extends Partial<Record<NoteKind, unknown>>>({ kinds: allKinds, size, startWorker, onFound, onProgress, failed }: LookerOptions<T>) {
+export function createLooker<T extends Partial<Record<NoteKind, unknown>>>({ kinds: allKinds, size, ofVideo, startWorker, onFound, onProgress, failed }: LookerOptions<T>) {
     type Seen = Partial<T>;
     type Kinds = readonly (keyof T & NoteKind)[];
     /** What has been asked about, as it was then: an edited photo is asked about again. */
@@ -37,7 +46,7 @@ export function createLooker<T extends Partial<Record<NoteKind, unknown>>>({ kin
     let worker: Worker | null = null;
     let answer: ((seen: Seen | null) => void) | null = null;
 
-    const ask = (path: string, kinds: Kinds) => new Promise<Seen | null>(resolve => {
+    const ask = (what: { url: string } | { frame: ImageBitmap }, kinds: Kinds) => new Promise<Seen | null>(resolve => {
         if (!worker) {
             worker = startWorker();
             worker.onmessage = (e: MessageEvent<{ seen: Seen | null }>) => answer?.(e.data.seen);
@@ -47,12 +56,24 @@ export function createLooker<T extends Partial<Record<NoteKind, unknown>>>({ kin
             };
         }
         answer = resolve;
-        worker.postMessage({ url: getPassingUrl(path, size), kinds });
+        worker.postMessage({ ...what, kinds }, 'frame' in what ? [what.frame] : []);
     });
 
+    const lookThrough = async (path: string, missing: Kinds): Promise<Seen | null> => {
+        const frames: FrameSeen<T>[] = [];
+        const isRead = await eachFrame(path, size, () => !isStopped && wanted.has(path), async (frame, at) => {
+            const seen = await ask({ frame }, missing);
+            if (seen) frames.push({ at, seen });
+        });
+        if (!isRead) return null;
+        const all = ofVideo(frames);
+        return Object.fromEntries(missing.map(kind => [kind, all[kind]])) as Seen;
+    };
+
     const look = async (path: string, missing: Kinds) => {
+        if (isVideo(path)) return lookThrough(path, missing);
         const started = Date.now();
-        const seen = await ask(path, missing);
+        const seen = await ask({ url: getPassingUrl(path, size) }, missing);
         // Main decodes a HEIC on the thread everything else it does is on, so
         // it is left alone for longer than it was kept busy.
         if (isHeic(path)) await wait(2 * (Date.now() - started));
@@ -96,9 +117,9 @@ export function createLooker<T extends Partial<Record<NoteKind, unknown>>>({ kin
 
     return {
         want(files: readonly MediaFile[]) {
-            const photos = files.filter(f => f.type === 'image');
-            wanted = new Set(photos.map(f => f.path));
-            for (const { path } of photos) {
+            wanted = new Set(files.map(f => f.path));
+            // The videos last: each takes as long as a dozen photos.
+            for (const { path } of [...files.filter(f => f.type === 'image'), ...files.filter(f => f.type === 'video')]) {
                 const photo = getFileUrl(path);
                 if (asked.get(path) === photo) continue;
                 asked.set(path, photo);

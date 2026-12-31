@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { FiArrowLeft, FiX } from 'react-icons/fi';
 import type { PeopleSearch } from '../hooks/usePeople';
+import { useVideoStill } from '../hooks/useVideoStill';
+import { isVideo } from '../formats';
 import {
     coverOf, forgetPerson, nameFaces, notThem, renamePerson, type FaceIn, type FoundPeople, type Person,
 } from '../people';
@@ -30,10 +32,15 @@ const FACE_PHOTO = 1024;
 /** Of the face's own size, around it. */
 const ROOM = 0.35;
 
-const photosOf = (faces: readonly FaceIn[]) => new Set(faces.map(f => f.path)).size;
-const photos = (n: number) => `${n.toLocaleString()} photo${n === 1 ? '' : 's'}`;
+/** "12 photos", or "10 photos, 2 videos". */
+function howMany(faces: readonly FaceIn[]): string {
+    const files = [...new Set(faces.map(f => f.path))];
+    const videos = files.filter(isVideo).length;
+    const count = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`;
+    return [videos < files.length || videos === 0 ? count(files.length - videos, 'photo') : '', videos > 0 ? count(videos, 'video') : ''].filter(Boolean).join(', ');
+}
 
-/** A square of the photo around the face. */
+/** A square of the photo, or the frame, around the face. */
 function FaceTile({ face }: { face: FaceIn }) {
     const [shape, setShape] = useState<{ w: number; h: number } | null>(null);
     const [x, y, w, h] = face.at;
@@ -46,9 +53,10 @@ function FaceTile({ face }: { face: FaceIn }) {
         const pc = (n: number, of: number) => `${(100 * n / of).toFixed(2)}%`;
         view = `inset(${pc(top, shape.h)} ${pc(shape.w - left - side, shape.w)} ${pc(shape.h - top - side, shape.h)} ${pc(left, shape.w)})`;
     }
+    const still = useVideoStill(face.t === undefined ? null : face.path, FACE_PHOTO, face.t);
     return (
         <img
-            src={getDisplayUrl(face.path, FACE_PHOTO)} alt="" loading="lazy"
+            src={face.t === undefined ? getDisplayUrl(face.path, FACE_PHOTO) : still ?? undefined} alt="" loading="lazy"
             style={{ objectViewBox: view, visibility: shape ? 'visible' : 'hidden' } as React.CSSProperties}
             onLoad={e => setShape({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
         />
@@ -158,7 +166,7 @@ export function PeopleModal({ isOpen, search, onTurnOn, onClose, onSearch, onFor
                 ? <NameBox value={person.name} names={names} placeholder="Name" onTyping={onTyping} onName={name => search?.change(all => renamePerson(all, person.id, name))} />
                 : <button className="text-btn" onClick={() => search?.change(all => forgetPerson(all, person.id))}>Show again</button>}
             <div className="person-count">
-                {photos(photosOf(faces))}
+                {howMany(faces)}
                 {person.name && faces.length > 0 && <button className="text-btn" onClick={() => onSearch(person.name)}>Show</button>}
             </div>
         </div>
@@ -191,7 +199,7 @@ export function PeopleModal({ isOpen, search, onTurnOn, onClose, onSearch, onFor
                             <div className="people-open">
                                 <button className="text-btn" onClick={escape}><FiArrowLeft /> Everyone</button>
                                 {openPerson?.person.name && <h3>{openPerson.person.name}</h3>}
-                                <span className="person-count">{photos(photosOf(openFaces))}, the least alike first</span>
+                                <span className="person-count">{howMany(openFaces)}, the least alike first</span>
                                 {openPerson && (
                                     <button className="text-btn" onClick={() => { search.change(all => forgetPerson(all, openPerson.person.id)); escape(); }}>Forget this name</button>
                                 )}
@@ -200,7 +208,7 @@ export function PeopleModal({ isOpen, search, onTurnOn, onClose, onSearch, onFor
                             <div className="people-faces">
                                 {[...openFaces].reverse().slice(0, FACES_AT_ONCE).map(face => (
                                     <button
-                                        key={face.look + face.path} title={face.path.split(/[/\\]/).pop()}
+                                        key={`${face.look}${face.t ?? ''}${face.path}`} title={face.path.split(/[/\\]/).pop()}
                                         className={`person-face ${marked.has(face.look) ? 'marked' : ''}`}
                                         disabled={!openPerson}
                                         onClick={() => setMarked(prev => {
@@ -236,7 +244,7 @@ export function PeopleModal({ isOpen, search, onTurnOn, onClose, onSearch, onFor
                                                 </button>
                                                 <NameBox value="" names={names} placeholder="Name…" onTyping={onTyping} onName={name => settle(group, name)} />
                                                 <div className="person-count">
-                                                    {photos(photosOf(group))}
+                                                    {howMany(group)}
                                                     <button className="text-btn" title="Don't show this person here" onClick={() => settle(group, '')}>Hide</button>
                                                 </div>
                                             </div>
