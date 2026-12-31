@@ -30,6 +30,7 @@ import { useSlideNavigation } from './hooks/useSlideNavigation'
 import { useVideoElement } from './hooks/useVideoElement'
 import { usePlayableList } from './hooks/usePlayableList'
 import { useShowSearch } from './hooks/useShowSearch'
+import { useKeptSearch } from './hooks/useKeptSearch'
 import { useSlideDecorations } from './hooks/useSlideDecorations'
 import { useShownPhotos } from './hooks/useShownPhotos'
 import { useSlideBox, useSlideSource } from './hooks/useSlideSource'
@@ -72,6 +73,9 @@ const uniqueByPath = (files: MediaFile[]): MediaFile[] => {
   const seen = new Set<string>();
   return files.filter(f => !seen.has(f.path) && seen.add(f.path));
 };
+
+/** Where a folder set was left off, and where the search played in it was. */
+const resumeKey = (dirs: string[], isSearch: boolean) => dirs.join('|') + (isSearch ? '::search' : '');
 
 const mergeScans = (results: ScanResult[]): ScanResult => ({
   paths: results.flatMap(r => r.paths),
@@ -141,6 +145,7 @@ function App() {
   const [frameMode, setFrameMode] = usePersistedState('frameMode', false)
   const [autoPlayOnOpen, setAutoPlayOnOpen] = usePersistedState('autoPlayOnOpen', false)
   const [reopenOnLaunch, setReopenOnLaunch] = usePersistedState('reopenOnLaunch', false)
+  const [resumeSearch, setResumeSearch] = usePersistedState('resumeSearch', false)
   const [remoteEnabled, setRemoteEnabled] = usePersistedState('remoteEnabled', false)
   const [cullingMode, setCullingMode] = usePersistedState('cullingMode', false)
   const [metadataStorage, setMetadataStorage] = usePersistedState<MetadataStorage>('metadataStorage', 'sidecar')
@@ -210,9 +215,10 @@ function App() {
   const searchMetadata = useMemo(() => ({
     favorites, tags: fileTags, ratings, culling: cullingDecisions, healthIssues: healthReport ? healthIssues : null,
   }), [favorites, fileTags, ratings, cullingDecisions, healthReport, healthIssues]);
-  const { playing: playingSearch, play: playSearch, stop: stopSearch } = useShowSearch({
+  const { playing: playingSearch, play: playSearch, resume: playAgain, stop: stopSearch } = useShowSearch({
     allFiles, currentDirs, metadata: searchMetadata, things, people: peopleSearch?.named ?? null,
   });
+  useKeptSearch(resumeSearch, currentDirs, playingSearch);
 
   const { files, position, dayDates, unsearched, replaceFiles, resetDateCache } = usePlayableList({
     allFiles, currentDirs, mediaFilter, sortOrder, isShuffle,
@@ -303,12 +309,13 @@ function App() {
   }, [showToast, resetDateCache, setIsPlaying, cancelFolderWait]);
 
   // Remember the current position per folder set (written at most once a minute)
+  const isPlayingSearch = playingSearch !== null;
   const { record: recordResume, positionFor: resumePositionFor } = useResumePositions();
   useEffect(() => {
     // A place among a search's photos is no place in the library.
-    if (files.length === 0 || lastDirs.length === 0 || playingSearch) return;
-    recordResume(lastDirs.join('|'), currentIndex);
-  }, [currentIndex, lastDirs, files.length, playingSearch, recordResume]);
+    if (files.length === 0 || lastDirs.length === 0) return;
+    recordResume(resumeKey(lastDirs, isPlayingSearch), currentIndex);
+  }, [currentIndex, lastDirs, files.length, isPlayingSearch, recordResume]);
 
 
 
@@ -352,8 +359,11 @@ function App() {
   }, [ingestScanResult, showToast]);
 
   // Open folders by path once they are there, waiting for a drive that is
-  // not connected yet. `resume` returns to the slide last left off on.
-  const openFolders = useCallback((dirs: string[], resume: boolean) => {
+  // not connected yet. At launch and from Resume the search that was playing
+  // comes back, if that is wanted; Resume, and reopening at launch, also
+  // return to the slide last left off on. The settings are read from the
+  // store, since this can run before they have hydrated.
+  const openFolders = useCallback((dirs: string[], how: 'fresh' | 'launch' | 'resume') => {
     const gone = () => showToast(dirs.length > 1 ? "Those folders don't exist anymore" : "That folder doesn't exist anymore");
     openWhenReady(dirs, async present => {
       try {
@@ -361,20 +371,26 @@ function App() {
         const results = await Promise.all(present.map(d => window.api.scanPath(d)));
         const valid = results.filter((r): r is ScanResult => r !== null);
         if (valid.length === 0) return gone();
-        if (resume) {
-          const saved = await resumePositionFor(dirs.join('|'));
+        const found = mergeScans(valid);
+        const kept = how !== 'fresh' && await window.api.getStore('resumeSearch') === true ? await window.api.getPlayedSearch() : null;
+        const search = kept?.dirs.join('|') === found.paths.join('|') ? kept : null;
+        // Shuffle begins a launch with what has not been seen, so a place in
+        // the last order would skip those and show what has been.
+        if (how === 'resume' && await window.api.getStore('isShuffle') !== true) {
+          const saved = await resumePositionFor(resumeKey(dirs, search !== null));
           if (saved !== undefined) pinIndex(saved);
         }
-        ingestScanResult(mergeScans(valid));
+        if (search) playAgain(search);
+        ingestScanResult(found);
       } finally {
         setIsLoading(false);
       }
     }, gone);
-  }, [openWhenReady, ingestScanResult, pinIndex, showToast, resumePositionFor]);
+  }, [openWhenReady, ingestScanResult, pinIndex, showToast, resumePositionFor, playAgain]);
 
   // Resume the folder(s) from the previous session, at the slide left off on
   const handleResume = useCallback(() => {
-    if (lastDirs.length > 0) openFolders(lastDirs, true);
+    if (lastDirs.length > 0) openFolders(lastDirs, 'resume');
   }, [lastDirs, openFolders]);
 
   /*
@@ -390,16 +406,16 @@ function App() {
     autoOpenedRef.current = true;
     (async () => {
       const launchDir = await window.api.getLaunchDir();
-      if (launchDir) return openFolders([launchDir], false);
+      if (launchDir) return openFolders([launchDir], 'launch');
       if (await window.api.getStore('reopenOnLaunch') !== true) return;
       const dirs = await window.api.getStore('lastDirs');
-      if (Array.isArray(dirs) && dirs.length > 0) openFolders(dirs, true);
+      if (Array.isArray(dirs) && dirs.length > 0) openFolders(dirs, 'resume');
     })().catch(e => console.error('Auto-open failed:', e));
   }, [openFolders]);
 
   // A second app launch with a folder argument opens it here
   useEffect(() => {
-    return window.api.on('app:openDir', (_event, dir: string) => openFolders([dir], false));
+    return window.api.on('app:openDir', (_event, dir: string) => openFolders([dir], 'fresh'));
   }, [openFolders]);
 
   // Drag-and-drop folders onto the window to open them
@@ -1345,6 +1361,8 @@ function App() {
         onToggleAutoPlayOnOpen={() => setAutoPlayOnOpen(!autoPlayOnOpen)}
         reopenOnLaunch={reopenOnLaunch}
         onToggleReopenOnLaunch={() => setReopenOnLaunch(!reopenOnLaunch)}
+        resumeSearch={resumeSearch}
+        onToggleResumeSearch={() => setResumeSearch(!resumeSearch)}
         remoteEnabled={remoteEnabled}
         onToggleRemote={() => setRemoteEnabled(!remoteEnabled)}
         remoteUrl={remoteUrl}
@@ -1784,6 +1802,8 @@ function App() {
         onForgetEveryone={() => {
           setIsPeopleSearch(false);
           setIsPeopleOpen(false);
+          // One kept for the next launch may be of somebody, and with no folder open nothing replaces it.
+          if (currentDirs.length === 0) void window.api.putPlayedSearch(null);
           if (playingSearch && namesIn(playingSearch.filters.query, peopleSearch?.named ?? []).is) showEverything();
           void window.api.forgetPeople().then(() => showToast('Every face and name has been deleted'));
         }}

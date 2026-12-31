@@ -49,6 +49,7 @@ import { createUpscaleStore } from './upscaled'
 import { createAppLog } from './appLog'
 import { sanitizeTrace } from '../src/slideTrace'
 import { loadSession } from '../src/dedupeSession'
+import { loadPlayedSearch } from '../src/playedSearch'
 import { diagnoseTrashFailure, redactMessage } from './trashDiagnosis'
 import { checkTrashable, unlockFile } from './trashCheck'
 import { moveFileInto } from './moveFile'
@@ -1307,6 +1308,22 @@ ipcMain.handle('dedupe:session:put', (_event, raw: unknown) => exitWork.track(in
   if (!session) return;
   assertAllowedPaths(session.roots);
   await writeCacheEntry(sessionFile(), Buffer.from(JSON.stringify(session)));
+})));
+
+// The search that was playing (src/playedSearch.ts), for the next launch. Of its
+// own for the same reason: it holds the path of every photo it found.
+const playedSearchFile = () => path.join(app.getPath('userData'), 'played-search.json');
+const inPlayedOrder = createSerialQueue();
+
+ipcMain.handle('played-search:get', () => inPlayedOrder(async () =>
+  loadPlayedSearch(await fs.readFile(playedSearchFile(), 'utf8').then(JSON.parse).catch(() => null))));
+
+ipcMain.handle('played-search:put', (_event, raw: unknown) => exitWork.track(inPlayedOrder(async () => {
+  if (raw === null) return await fs.rm(playedSearchFile(), { force: true });
+  const search = loadPlayedSearch(raw);
+  if (!search) return;
+  assertAllowedPaths(search.dirs);
+  await writeCacheEntry(playedSearchFile(), Buffer.from(JSON.stringify(search)));
 })));
 
 // --------- Library metadata (favorites & tags, stored with the photos) ---------
