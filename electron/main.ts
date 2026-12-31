@@ -34,8 +34,10 @@ import { fileStamp, openStampedCacheFile, LIBRARY_SIZED_MAX_ENTRIES, type Stampe
 import { lookupDates, DATE_CACHE_VERSION } from './dateTaken'
 import { isFingerprint } from '../src/photoMatch'
 import { lookupNotes, storeNotes } from './photoNotes'
+import { readPlace } from './placeTaken'
 import { createModelStore, isModelName, MODELS_URL } from './modelStore'
 import { isFaces, isPeople, type Person } from '../src/people'
+import { isSpot, type Spot } from '../src/places'
 import { storeHashes, HASH_CACHE_VERSION, HASH_CACHE_FLUSH_MS } from './perceptualHashCache'
 import { decodeHeicImage } from './lazyDeps'
 import { inspectBmp } from './bmpStructure'
@@ -1229,6 +1231,7 @@ const photoNotes = new Map<string, ReturnType<typeof openNotes>>([
   ['quality', openNotes('quality.json', 1, isQuality)],
   ['kept', openNotes('kept-shots.json', 1, value => typeof value === 'boolean')],
   ['faces', openNotes('faces.json', 1, isFaces, 60_000)],
+  ['where', openNotes('places.json', 1, isSpot, 60_000)],
 ]);
 
 ipcMain.handle('notes:get', (_event, kind: string, paths: string[]) =>
@@ -1554,6 +1557,16 @@ ipcMain.handle('files:getDates', async (_event, paths: string[]) => {
   const result = await lookupDates(filterAllowedPaths(paths), { cache });
   if (cache.dirty) dateCacheFile.scheduleFlush();
   return result;
+});
+
+// Where one was taken, for the grid's search. The date is in the same bytes, so it is remembered as well.
+ipcMain.handle('file:readPlace', async (_event, filePath: string): Promise<Spot | null> => {
+  if (!isAllowedPath(filePath)) return null;
+  const dates = await dateCacheFile.cache();
+  const spot = await readPlace(filePath, dates);
+  // Megabytes for a large library, which is being read one file at a time.
+  if (dates.dirty) dateCacheFile.scheduleFlush(60_000);
+  return spot;
 });
 
 ipcMain.handle('upscale:plan', (_event, filePath: string, box: { w: number; h: number }) => {

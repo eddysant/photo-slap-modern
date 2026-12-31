@@ -11,7 +11,7 @@ export interface PlayedSearch {
     filters: GridFilterState;
     /** What it had found, so that the show can start before anything has been looked up again. */
     paths: string[];
-    /** The query without the names in it, and whether things counted: what the words meant (`useShowSearch`). */
+    /** The query without the names, dates and places in it, and whether things counted: what the words meant (`useShowSearch`). */
     rest: string;
     goesByThings: boolean;
 }

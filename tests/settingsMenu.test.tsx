@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { searchStatus } from '../src/searchStatus';
 import { SettingsMenu } from '../src/components/SettingsMenu';
 import { TRANSITION_LABELS, TRANSITION_SPEED_LABELS, TRANSITION_SPEED_NAMES } from '../src/transitions';
 
@@ -21,7 +22,7 @@ const render = (overrides: Partial<Props> = {}) => {
         frameMode: false, onToggleFrameMode: noop, autoPlayOnOpen: false, onToggleAutoPlayOnOpen: noop, reopenOnLaunch: false, onToggleReopenOnLaunch: noop,
         resumeSearch: false, onToggleResumeSearch: noop,
         remoteEnabled: false, onToggleRemote: noop, remoteUrl: null, remoteQr: null,
-        favoritesOnly: false, onToggleFavoritesOnly: noop, isThingSearch: false, isPeopleSearch: false, isVideoSearch: false, onToggleVideoSearch: noop, searchStatus: [], onToggleThingSearch: noop, onTogglePeopleSearch: noop, onPeople: noop, onThisDay: false, onToggleOnThisDay: noop, tagFilter: '', onTagFilterChange: noop, tagNames: [],
+        favoritesOnly: false, onToggleFavoritesOnly: noop, isThingSearch: false, isPeopleSearch: false, isPlaceSearch: false, onTogglePlaceSearch: () => {}, isVideoSearch: false, onToggleVideoSearch: noop, searchStatus: [], onToggleThingSearch: noop, onTogglePeopleSearch: noop, onPeople: noop, onThisDay: false, onToggleOnThisDay: noop, tagFilter: '', onTagFilterChange: noop, tagNames: [],
         cullingMode: false, onToggleCullingMode: noop,
         metadataStorage: 'sidecar', onMetadataStorageChange: noop,
         onApplyPreset: noop, onShowInFinder: noop, onFindDuplicates: noop, onScanHealth: noop, onSpaceReport: () => {}, onBadShots: () => {},
@@ -46,6 +47,15 @@ describe('library tools', () => {
     it('offers mediate only where it can run', () => {
         expect(render()).not.toContain('Clean Up with mediate');
         expect(render({ onCleanUp: noop })).toContain('Clean Up with mediate');
+    });
+});
+
+describe('what the options say about the searches', () => {
+    it('says how many files know where they were taken, once they have been read', () => {
+        const said = (places: Parameters<typeof searchStatus>[2]) => searchStatus(null, null, places).map(s => s.text).join(' ');
+        expect(said(null)).not.toContain('where they were taken');
+        expect(said({ located: null, of: 2000 })).not.toContain('where they were taken');
+        expect(said({ located: 340, of: 2000 })).toContain('340 of 2,000 photos and videos say where they were taken.');
     });
 });
 

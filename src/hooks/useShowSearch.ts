@@ -3,8 +3,9 @@ import { createDelayedWrite, type DelayedWrite } from '../delayedWrite';
 import { toDescribe } from '../describe';
 import { describePhotos } from '../describePhotos';
 import { filterGridFiles, searchLabel, type GridFilterMetadata, type GridFilterState } from '../gridFilters';
-import { namesIn, type NamedPhotos } from '../people';
+import type { NamedPhotos } from '../people';
 import type { PlayedSearch } from '../playedSearch';
+import { readSearch, type WhenAndWhere } from '../readSearch';
 import type { FoundThings } from '../things';
 
 /** Between something changing and looking for photos that now belong to the show. */
@@ -18,7 +19,7 @@ export interface ShowSearch {
     label: string;
     filters: GridFilterState;
     paths: ReadonlySet<string>;
-    /** The query without the names in it. */
+    /** The query without the names, dates and places in it. */
     rest: string;
     /** Whether it was made with the search by things on. */
     goesByThings: boolean;
@@ -30,6 +31,7 @@ interface ShowSearchInputs {
     metadata: Pick<GridFilterMetadata, 'favorites' | 'tags' | 'healthIssues' | 'ratings' | 'culling'>;
     things: { found: FoundThings; progress: number | null } | null;
     people: NamedPhotos[] | null;
+    whenAndWhere: WhenAndWhere | null;
 }
 
 /**
@@ -39,7 +41,7 @@ interface ShowSearchInputs {
  * rated while "unrated" was playing.
  */
 export function useShowSearch(inputs: ShowSearchInputs) {
-    const { allFiles, currentDirs, metadata, things, people } = inputs;
+    const { allFiles, currentDirs, metadata, things, people, whenAndWhere } = inputs;
     const dirs = currentDirs.join('|');
     const [held, setHeld] = useState<(ShowSearch & { dirs: string }) | null>(null);
     // It is about the folders it was made in.
@@ -47,7 +49,7 @@ export function useShowSearch(inputs: ShowSearchInputs) {
     useEffect(() => { if (held && !playing) setHeld(null); }, [held, playing]);
 
     const latestRef = useRef({ ...inputs, dirs, playing });
-    useEffect(() => { latestRef.current = { allFiles, currentDirs, metadata, things, people, dirs, playing }; });
+    useEffect(() => { latestRef.current = { allFiles, currentDirs, metadata, things, people, whenAndWhere, dirs, playing }; });
 
     const lastIdRef = useRef(0);
     const play = useCallback((filters: GridFilterState, paths: readonly string[]) => {
@@ -56,7 +58,7 @@ export function useShowSearch(inputs: ShowSearchInputs) {
         const now = latestRef.current;
         setHeld({
             id: ++lastIdRef.current, label, filters, paths: new Set(paths), dirs: now.dirs,
-            rest: namesIn(filters.query, now.people ?? []).rest, goesByThings: now.things !== null,
+            rest: readSearch(filters.query, now.people ?? [], now.whenAndWhere).rest, goesByThings: now.things !== null,
         });
     }, []);
     /** One kept from the last launch, for the folders it was made in: called in the same go as they are opened. */
@@ -79,8 +81,8 @@ export function useShowSearch(inputs: ShowSearchInputs) {
         const join = async () => {
             const { playing: search, things: known, allFiles: files } = latestRef.current;
             if (search?.id !== id) return;
-            // Switched off, or a name given up, since: the same words would now find something else.
-            const means = () => namesIn(search.filters.query, latestRef.current.people ?? []);
+            // Switched off, or a name given up, since (or not read yet, at launch): the same words would now find something else.
+            const means = () => readSearch(search.filters.query, latestRef.current.people ?? [], latestRef.current.whenAndWhere);
             const isSame = () => means().rest === search.rest && (latestRef.current.things !== null) === search.goesByThings;
             if (!isSame()) return;
             const isDescription = known !== null && toDescribe(search.rest) !== null;
@@ -111,7 +113,7 @@ export function useShowSearch(inputs: ShowSearchInputs) {
         };
     }, [id]);
 
-    useEffect(() => { joinRef.current?.request(); }, [id, allFiles, metadata, things, people]);
+    useEffect(() => { joinRef.current?.request(); }, [id, allFiles, metadata, things, people, whenAndWhere]);
 
     return useMemo(() => ({ playing: playing as ShowSearch | null, play, resume, stop }), [playing, play, resume, stop]);
 }

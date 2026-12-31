@@ -30,7 +30,7 @@ import { fileStamp, type StampedCache } from './stampedCache'
  */
 
 const EXIF_DATE_RE = /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/;
-const DATED_IMAGE = /\.(jpe?g|jfif|png|webp|avif|heic|heif|tiff?|gif|bmp)$/i;
+export const DATED_IMAGE = /\.(jpe?g|jfif|png|webp|avif|heic|heif|tiff?|gif|bmp)$/i;
 
 /**
  * A date sort reads a window out of every file in the library, so the window
@@ -53,7 +53,7 @@ export function parseExifDate(raw: unknown): number | null {
     return !isNaN(t) && t > 0 ? t : null;
 }
 
-async function readHead(filePath: string, bytes: number): Promise<Buffer> {
+export async function readHead(filePath: string, bytes: number): Promise<Buffer> {
     const fh = await fs.open(filePath, 'r');
     try {
         const buf = Buffer.alloc(bytes);

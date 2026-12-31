@@ -66,7 +66,7 @@ describe('the search kept for the next launch', () => {
 
     it('comes back as it was, into the folder it was made in, and is what is kept again', () => {
         const inputs = {
-            allFiles: [], things: null, people: null,
+            allFiles: [], things: null, people: null, whenAndWhere: null,
             metadata: { favorites: new Set<string>(), tags: {}, healthIssues: null, ratings: {}, culling: {} },
         };
         const hook = renderHook(({ dirs }: { dirs: string[] }) => {

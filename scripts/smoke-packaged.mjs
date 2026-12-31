@@ -72,7 +72,11 @@ async function makeFixture() {
         <rect x="172" y="200" width="16" height="200" fill="#888"/>
         <polygon points="${octagon(180, 140, 95)}" fill="#fff"/><polygon points="${octagon(180, 140, 87)}" fill="#c1121f"/></svg>`;
     // Too many pixels to be worth enlarging, so the upscaler has only the small one to do.
-    await sharp(Buffer.from(svg), { density: 200 }).resize(1500).jpeg().toFile(path.join(dir, 'smoke.jpg'));
+    // Taken in Toronto on 4 July 2019, it says, for the search by when and where.
+    await sharp(Buffer.from(svg), { density: 200 }).resize(1500).jpeg().withExif({
+        IFD2: { DateTimeOriginal: '2019:07:04 12:00:00' },
+        IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '43/1 38/1 3336/100', GPSLongitudeRef: 'W', GPSLongitude: '79/1 23/1 1356/100' },
+    }).toFile(path.join(dir, 'smoke.jpg'));
     // Tiny, because the GPU here may be a software one: about 15 seconds for this.
     await sharp(Buffer.from(svg)).resize(SMALL.w, SMALL.h, { fit: 'fill' }).jpeg({ quality: 95 }).toFile(path.join(dir, 'tiny.jpg'));
     // Four plain colours, stored on their side as a phone does; last by name.
@@ -459,6 +463,39 @@ try {
     check('what a search found can be played, and only that', held.show.join() === 'stop sign,1,smoke.jpg' && held.isPlaying && held.all > 1, JSON.stringify(held));
     check('with the whole library in the grid, and everything again after', held.started === 'stop sign' && held.inGrid === `${held.all} / ${held.all}`
         && held.after.join() === `${held.all},smoke.jpg` && held.back, JSON.stringify(held));
+
+    // The town list is another thing that is only there if it was packaged.
+    console.log('search by place and date');
+    const placed = await cdp.evaluate(`(async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const flip = async () => {
+            document.querySelector('button[title="Settings"]')?.click();
+            await sleep(600);
+            [...document.querySelectorAll('.settings-menu label')].find(l => /place and date/i.test(l.textContent))?.querySelector('input')?.click();
+            document.querySelector('button[title="Settings"]')?.click();
+        };
+        await flip();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+        const listed = () => [...document.querySelectorAll('.grid-things optgroup')].map(g => [g.label, ...[...g.querySelectorAll('option')].map(o => o.textContent)].join(': '));
+        for (let i = 0; i < 300 && !/^Countries/.test(listed()[0]); i++) await sleep(100);
+        const find = async text => {
+            const input = document.querySelector('.grid-filter');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            await sleep(500);
+            return [...document.querySelectorAll('.grid-cell')].map(c => c.title).join();
+        };
+        const found = [];
+        for (const text of ['Toronto', 'july 2019', 'stop sign in canada 2019', 'Toronto 2018']) found.push(await find(text));
+        const places = listed();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await sleep(500);
+        await flip();
+        await sleep(300);
+        return JSON.stringify({ places, found });
+    })()`).then(JSON.parse);
+    check('a photo is found by where it was taken, and when, and what is in it', placed.found.join('|') === 'smoke.jpg|smoke.jpg|smoke.jpg|'
+        && placed.places[0] === 'Countries: Canada (1)', JSON.stringify(placed));
 
     // The model for this comes from models/ in the checkout, by the same road as a download.
     console.log('people');

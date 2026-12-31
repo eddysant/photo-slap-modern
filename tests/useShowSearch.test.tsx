@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { addPlaces, NOWHERE, type Place } from '../src/places';
 import { NO_GRID_FILTERS, searchLabel, type GridFilterState } from '../src/gridFilters';
 import { DESCRIBE_AGAIN_MS, JOIN_AFTER_MS, useShowSearch } from '../src/hooks/useShowSearch';
 
@@ -27,7 +28,7 @@ const looksFor = (more: Partial<GridFilterState>): GridFilterState => ({ ...NO_G
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 type Inputs = Parameters<typeof useShowSearch>[0];
-const base: Inputs = { allFiles: [photo('a'), photo('b')], currentDirs: ['/'], metadata, things: null, people: null };
+const base: Inputs = { allFiles: [photo('a'), photo('b')], currentDirs: ['/'], metadata, things: null, people: null, whenAndWhere: null };
 const mount = (more: Partial<Inputs> = {}) => renderHook((p: Inputs) => useShowSearch(p), { initialProps: { ...base, ...more } });
 const playing = (hook: ReturnType<typeof mount>) => (hook.result.current.playing ? [...hook.result.current.playing.paths] : null);
 
@@ -65,6 +66,23 @@ describe('a search being played', () => {
         act(() => hook.result.current.play(looksFor({ query: 'zebra' }), []));
         act(() => hook.result.current.play(NO_GRID_FILTERS, ['/a.jpg']));
         expect(playing(hook)).toBeNull();
+    });
+
+    it('takes in a photo from the same place and year, and no other', async () => {
+        const mexico: Place = { id: 1, kind: 'country', name: 'Mexico', also: [], isWord: false };
+        const known = (paths: string[]) => ({
+            dates: new Map(paths.map(p => [p, new Date(p === '/old.jpg' ? 2012 : 2019, 3, 2).getTime()])),
+            places: addPlaces(NOWHERE, paths.map(p => [p, p === '/b.jpg' ? [] : [mexico]] as const)),
+        });
+        const hook = mount({ whenAndWhere: known(['/a.jpg', '/b.jpg']) });
+        act(() => hook.result.current.play(looksFor({ query: 'Mexico 2019' }), ['/a.jpg']));
+        hook.rerender({ ...base, allFiles: ['a', 'b', 'c', 'old'].map(photo), whenAndWhere: known(['/a.jpg', '/b.jpg', '/c.jpg', '/old.jpg']) });
+        await act(() => vi.advanceTimersByTimeAsync(30_000));
+        expect(playing(hook)).toEqual(['/a.jpg', '/c.jpg']);
+        // Switched off, the same words are looked for in file names.
+        hook.rerender({ ...base, allFiles: ['a', 'b', 'c', 'mexico 2019'].map(photo), whenAndWhere: null });
+        await act(() => vi.advanceTimersByTimeAsync(30_000));
+        expect(playing(hook)).toEqual(['/a.jpg', '/c.jpg']);
     });
 
     it('goes with its folder, and does not come back with it', () => {
