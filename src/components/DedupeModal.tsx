@@ -10,6 +10,7 @@ import {
     bulkKeyAction,
 } from '../bulkReview';
 import { scanEta } from '../scanEta';
+import { openVideo } from '../videoFrames';
 import { samplePoints, isFlatFrame } from '../videoSample';
 import { fingerprintOf, SIDE } from '../photoMatch';
 import { closenessAt, groupsAt, settleLevel, lookAsFarAs, LEVEL_STEP, LOOSEST, type Matches } from '../similarity';
@@ -746,51 +747,31 @@ export function DedupeModal({ isOpen, onClose, rootPaths, onFilesDeleted }: Dedu
     // Fingerprint of a sampled video frame: about a second in, and later
     // if that frame is flat (videoSample.ts). Runs on the main thread — video
     // decoding isn't worker-friendly. Null when there is nothing to compare.
-    const hashVideoFrame = (src: string): Promise<string | null> => new Promise(resolve => {
-        const video = document.createElement('video');
-        let settled = false;
-        let points: number[] = [];
-        let attempt = 0;
-        const finish = (hash: string | null) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            video.removeAttribute('src');
-            video.load();
-            resolve(hash);
-        };
-        const timer = setTimeout(() => finish(null), 15000);
-        video.muted = true;
-        video.preload = 'auto';
-        // media:// is a different origin than the app; without CORS mode the
-        // canvas is tainted and getImageData throws
-        video.crossOrigin = 'anonymous';
-        video.onloadeddata = () => {
+    const hashVideoFrame = async (src: string): Promise<string | null> => {
+        const clip = await openVideo(src);
+        if (!clip) return null;
+        const { video } = clip;
+        try {
+            const canvas = document.createElement('canvas');
+            canvas.width = SIDE;
+            canvas.height = SIDE;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
             // No picture at all (an audio-only file): nothing to compare.
-            if (video.videoWidth === 0) return finish(null);
-            points = samplePoints(video.duration);
-            video.currentTime = points[0];
-        };
-        video.onseeked = () => {
-            try {
-                const canvas = document.createElement('canvas');
-                canvas.width = SIDE;
-                canvas.height = SIDE;
-                const ctx = canvas.getContext('2d', { willReadFrequently: true });
-                if (!ctx) return finish(null);
-                ctx.imageSmoothingQuality = 'high';
+            if (!ctx || video.videoWidth === 0) return null;
+            ctx.imageSmoothingQuality = 'high';
+            for (const at of samplePoints(video.duration)) {
+                if (!await clip.seek(at)) return null;
                 ctx.drawImage(video, 0, 0, SIDE, SIDE);
-                const frame = ctx.getImageData(0, 0, SIDE, SIDE);
-                if (!isFlatFrame(frame.data)) return finish(fingerprintOf(frame.data, video.videoWidth / video.videoHeight));
-                if (++attempt < points.length) video.currentTime = points[attempt];
-                else finish(null); // flat everywhere it was looked at
-            } catch {
-                finish(null);
+                const { data } = ctx.getImageData(0, 0, SIDE, SIDE);
+                if (!isFlatFrame(data)) return fingerprintOf(data, video.videoWidth / video.videoHeight);
             }
-        };
-        video.onerror = () => finish(null);
-        video.src = getFileUrl(src);
-    });
+            return null; // flat everywhere it was looked at
+        } catch {
+            return null;
+        } finally {
+            clip.close();
+        }
+    };
 
     const startScan = async () => {
         const scanId = ++scanIdRef.current;

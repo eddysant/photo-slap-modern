@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eachFrame } from '../src/videoFrames';
+import { packLook } from '../src/describe';
 import { useThings } from '../src/hooks/useThings';
 import { START_AFTER_MS } from '../src/photoLooker';
 import { DRIVE_RETRY_MS } from '../src/photoScan';
 import { setMediaVersion } from '../src/mediaVersions';
+
+vi.mock('../src/videoFrames', () => ({ eachFrame: vi.fn() }));
 
 class FakeWorker {
     static all: FakeWorker[] = [];
@@ -15,18 +19,20 @@ class FakeWorker {
     onmessage: ((e: { data: unknown }) => void) | null = null;
     onerror: ((e: { message: string }) => void) | null = null;
     constructor() { FakeWorker.all.push(this); }
-    postMessage({ url, kinds }: { url: string; kinds: string[] }) {
-        const name = /([^/]+)\.(jpg|heic)/.exec(url)![1];
+    postMessage({ url, frame, kinds }: { url?: string; frame?: { name: string }; kinds: string[] }) {
+        const name = frame?.name ?? /([^/]+)\.(jpg|heic)/.exec(url!)![1];
         FakeWorker.asked.push(name);
         FakeWorker.kinds.push(kinds.join('+'));
         const things = FakeWorker.read(name);
-        const all: Record<string, unknown> = { things, look: `look of ${name}` };
+        const all: Record<string, unknown> = { things, look: frame ? lookLike(name) : `look of ${name}` };
         const seen = things && Object.fromEntries(kinds.map(k => [k, all[k]]));
         setTimeout(() => { if (!this.terminated) this.onmessage?.({ data: { seen } }); }, 100);
     }
     terminate() { this.terminated = true; }
 }
 
+/** Frames whose names start with the same letter look the same. */
+const lookLike = (name: string) => packLook(Float32Array.from({ length: 512 }, (_, i) => (i % 5 === name.charCodeAt(0) % 5 ? 1 : 0)));
 const photo = (name: string): MediaFile => ({ name: `${name}.jpg`, path: `/${name}.jpg`, type: 'image' });
 const pass = async (ms: number) => {
     // The model turns out to be here first, and only then does anything start.
@@ -58,8 +64,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-const mount = (files: MediaFile[], isOn = true) =>
-    renderHook((p: { files: MediaFile[]; isOn: boolean }) => useThings(p.files, p.isOn), { initialProps: { files, isOn } });
+const mount = (files: MediaFile[], isOn = true, withVideos = false) =>
+    renderHook((p: { files: MediaFile[]; isOn: boolean; withVideos?: boolean }) => useThings(p.files, p.isOn, p.withVideos ?? false), { initialProps: { files, isOn, withVideos } as { files: MediaFile[]; isOn: boolean; withVideos?: boolean } });
 
 describe('looking at the library', () => {
     it('looks at nothing while it is off', async () => {
@@ -169,5 +175,79 @@ describe('looking at the library', () => {
         await pass(START_AFTER_MS + 5000);
         expect(hook.result.current?.progress).toBeNull();
         expect(FakeWorker.all).toHaveLength(1);
+    });
+});
+
+describe('looking in videos', () => {
+    const clip = { name: 'v.mp4', path: '/v.mp4', type: 'video' } as MediaFile;
+    /** Hands over these frames, for as long as the video is wanted. */
+    const holds = (...names: string[]) => vi.mocked(eachFrame).mockImplementation(async (_path, _size, isWanted, look) => {
+        for (const [at, name] of names.entries()) {
+            if (!isWanted()) return false;
+            await look({ name } as unknown as ImageBitmap, at);
+        }
+        return true;
+    });
+    const storedFor = (kind: string) => stored.filter(e => e.kind === kind && e.path === '/v.mp4').map(e => e.value);
+    beforeEach(() => { vi.mocked(eachFrame).mockReset(); });
+
+    it('is after the photos, and one answer for the whole video', async () => {
+        holds('a1', 'a2', 'b1');
+        FakeWorker.read = name => ({ a1: [2, 16], a2: [16], b1: [0, 0] })[name] ?? [7];
+        const hook = mount([clip, photo('p')], true, true);
+        await pass(START_AFTER_MS + 5000);
+        expect(FakeWorker.asked).toEqual(['p', 'a1', 'a2', 'b1']);
+        // The dog of two frames and the person seen for certain in one; not what was seen once.
+        expect(hook.result.current?.found.get('/v.mp4')).toEqual([0, 16]);
+        expect(storedFor('things')).toEqual([[0, 16]]);
+        expect(storedFor('look')).toEqual([lookLike('a') + lookLike('b')]);
+        expect(hook.result.current?.progress).toBeNull();
+    });
+
+    it('asks a video only for what is not known about it', async () => {
+        holds('a1', 'a2');
+        known = { '/v.mp4': [2] };
+        const hook = mount([clip], true, true);
+        await pass(START_AFTER_MS + 5000);
+        expect(FakeWorker.kinds).toEqual(['look', 'look']);
+        expect(storedFor('things')).toEqual([]);
+        expect(hook.result.current?.found.get('/v.mp4')).toEqual([2]);
+    });
+
+    it('remembers one with nothing to see in it, and not one it could not read', async () => {
+        holds();
+        const hook = mount([clip], true, true);
+        await pass(START_AFTER_MS + 1000);
+        expect(storedFor('things')).toEqual([[]]);
+        expect(storedFor('look')).toEqual(['']);
+        hook.unmount();
+        stored = [];
+        vi.mocked(eachFrame).mockResolvedValue(false);
+        mount([clip], true, true);
+        await pass(START_AFTER_MS + 1000);
+        expect(stored).toEqual([]);
+    });
+
+    it('stops part-way when it is switched off, and starts no worker after', async () => {
+        holds(...Array.from({ length: 20 }, (_, i) => `a${i}`));
+        const hook = mount([clip], true, true);
+        await pass(START_AFTER_MS + 250);
+        hook.rerender({ files: [clip], isOn: false, withVideos: true });
+        await pass(5000);
+        expect(FakeWorker.asked.length).toBeLessThan(5);
+        expect(FakeWorker.all).toHaveLength(1);
+        expect(stored).toEqual([]);
+    });
+
+    it('finds nothing in them once they are not looked in any more', async () => {
+        holds('a1', 'a2');
+        known = { '/p.jpg': [3] };
+        knownLooks = ['/p.jpg'];
+        const hook = mount([clip, photo('p')], true, true);
+        await pass(START_AFTER_MS + 5000);
+        expect(hook.result.current?.found.has('/v.mp4')).toBe(true);
+        hook.rerender({ files: [clip, photo('p')], isOn: true, withVideos: false });
+        await pass(START_AFTER_MS + 5000);
+        expect([...hook.result.current!.found.keys()]).toEqual(['/p.jpg']);
     });
 });

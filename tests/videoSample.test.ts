@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { samplePoints, isFlatFrame } from '../src/videoSample';
+import { samplePoints, isFlatFrame, lookPoints } from '../src/videoSample';
 
 /** A 16x16 RGBA frame from a brightness per pixel. */
 const frame = (luma: (i: number) => number, alpha = 255) => {
@@ -34,11 +34,20 @@ describe('choosing the frame a video is compared by', () => {
         expect(isFlatFrame(frame(() => 0, 0).data)).toBe(true);
     });
 
+    it('has the searches look evenly through one, and not for ever', () => {
+        expect(lookPoints(6)).toEqual([1, 3, 5]);
+        expect(lookPoints(60)).toHaveLength(12);
+        const film = lookPoints(7200);
+        expect(film).toHaveLength(20);
+        expect([film[0], film[19]]).toEqual([180, 7020]);
+        for (const unknown of [NaN, Infinity, 0]) expect(lookPoints(unknown)).toEqual([0]);
+    });
+
     it('is what the scan uses', () => {
         const modal = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'DedupeModal.tsx'), 'utf8');
         const sampler = modal.slice(modal.indexOf('const hashVideoFrame'), modal.indexOf('const startScan'));
-        expect(sampler).toMatch(/videoWidth === 0\) return finish\(null\)/);
+        expect(sampler).toMatch(/videoWidth === 0\) return null/);
         expect(sampler).toMatch(/samplePoints\(video\.duration\)/);
-        expect(sampler).toMatch(/if \(!isFlatFrame\(frame\.data\)\) return finish\(fingerprintOf\(frame\.data, /);
+        expect(sampler).toMatch(/if \(!isFlatFrame\(data\)\) return fingerprintOf\(data, /);
     });
 });

@@ -1,5 +1,5 @@
 import { DESCRIBE_SIZE, packLook, toDescribeInput, type Look } from '../describe';
-import { THING_FOUND, thingsIn } from '../things';
+import { THING_FOUND, thingsIn, thingsInFrame } from '../things';
 import { modelUrl } from '../utils';
 import { createDetector } from './detector';
 import { createPixels, openModel, readPhoto } from './model';
@@ -10,7 +10,8 @@ import { createPixels, openModel, readPhoto } from './model';
 // that one finds 75. A search is only looked at once.
 
 export interface Seen { things?: number[]; look?: Look }
-export interface ThingsRequest { url: string; kinds: readonly (keyof Seen)[] }
+/** A photo to fetch, or a frame of a video. */
+export type ThingsRequest = { kinds: readonly (keyof Seen)[] } & ({ url: string } | { frame: ImageBitmap });
 /** Null when the photo could not be read. */
 export interface ThingsMessage { seen: Seen | null }
 
@@ -25,11 +26,11 @@ async function lookOf(photo: ImageBitmap): Promise<Look> {
     return packLook(await describe(toDescribeInput(pixels.read()), [1, 3, DESCRIBE_SIZE, DESCRIBE_SIZE]));
 }
 
-async function see({ url, kinds }: ThingsRequest): Promise<Seen | null> {
-    const photo = await readPhoto(url);
+async function see({ kinds, ...what }: ThingsRequest): Promise<Seen | null> {
+    const photo = 'frame' in what ? what.frame : await readPhoto(what.url);
     if (!photo) return null;
     const seen: Seen = {};
-    if (kinds.includes('things')) seen.things = thingsIn((await detect(photo)).detections);
+    if (kinds.includes('things')) seen.things = ('frame' in what ? thingsInFrame : thingsIn)((await detect(photo)).detections);
     if (kinds.includes('look')) seen.look = await lookOf(photo);
     photo.close();
     return seen;

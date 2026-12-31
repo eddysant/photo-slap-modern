@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isThings, searchFor, thingsAmong, thingsIn, thingsNamed } from '../src/things';
+import { isThings, searchFor, thingsAmong, thingsIn, thingsNamed, thingsInFrame, thingsOfVideo } from '../src/things';
 
 const DOG = 16, CAT = 15, CAR = 2, PERSON = 0, HOT_DOG = 52;
 const names = (query: string, on = true) => {
@@ -64,5 +64,14 @@ describe('what was found', () => {
     it('is counted among the files there are', () => {
         const found = new Map([['/a', [0, 16]], ['/b', [16]], ['/gone', [2]]]);
         expect(thingsAmong([{ path: '/a' }, { path: '/b' }, { path: '/c' }], found)).toEqual([{ name: 'dog', count: 2 }, { name: 'person', count: 1 }]);
+    });
+});
+
+describe('what is in a video', () => {
+    it('was in two frames, or in one for certain', () => {
+        const box = { x: 0, y: 0, w: 1, h: 1 };
+        const frame = (...found: [number, number][]) => ({ seen: { things: thingsInFrame(found.map(([label, score]) => ({ ...box, label, score }))) } });
+        expect(thingsOfVideo([frame([16, 0.4], [16, 0.5]), frame([0, 0.9], [2, 0.5]), frame([2, 0.36]), { seen: {} }])).toEqual([0, 2]);
+        expect(thingsOfVideo([])).toEqual([]);
     });
 });

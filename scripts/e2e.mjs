@@ -3592,7 +3592,7 @@ try {
     await fs.writeFile(cfg, JSON.stringify({
         shortcutsHintSeen: true, transitionStyle: 'fade', transitionSpeed: 'fastest', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
         isKenBurns: false, isExifEnabled: false, isSmart: false, isAmbientColor: false, slideDuration: 600000,
-        remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: false, onThisDay: false, isThingSearch: false, isPeopleSearch: false,
+        remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: false, onThisDay: false, isThingSearch: false, isPeopleSearch: false, isVideoSearch: false,
     }));
     child = launchApp(shotsFixture);
     cdp = await attach();
@@ -3664,6 +3664,54 @@ try {
         await waitForShow(cdp));
     const shotsAgain = await openShots();
     check('and one that was kept is not suggested again', shotsAgain.kinds[1] === 'Too dark (0)' && shotsAgain.tiles.join() === 'Screenshot 1.png', JSON.stringify(shotsAgain));
+    /*
+     * Reading frames out of videos, as the searches and the duplicate finder
+     * do. Where Chromium has no GPU, every frame it converts stays in memory
+     * for good: 90 of these would be 700MB. Hidden, so that it does not join
+     * the show.
+     */
+    const frames = shotPath('.frames.mp4');
+    if (process.platform === 'darwin' && spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=3:size=1920x1080:rate=10', '-pix_fmt', 'yuv420p', frames]).status === 0) {
+        const memory = () => {
+            const pids = spawnSync('pgrep', ['-g', String(child.pid), '-f', 'Electron'], { encoding: 'utf8' }).stdout.trim().split('\n');
+            const footprints = spawnSync('footprint', pids, { encoding: 'utf8' }).stdout ?? '';
+            const sizes = [...footprints.matchAll(/phys_footprint: ([\d.]+) ([KMG])B/g)].map(m => m[1] * { K: 1 / 1024, M: 1, G: 1024 }[m[2]]);
+            const resident = spawnSync('ps', ['-o', 'rss=', '-p', pids.join()], { encoding: 'utf8' }).stdout.trim().split('\n').map(Number);
+            const sum = list => Math.round(list.reduce((a, b) => a + b, 0));
+            return { footprint: sum(sizes), resident: sum(resident) >> 10 };
+        };
+        const readFrames = times => cdp.evaluate(`(async () => {
+            let read = 0;
+            for (let i = 0; i < ${times}; i++) {
+                const video = document.createElement('video');
+                video.muted = true;
+                video.crossOrigin = 'anonymous';
+                const step = (done, start) => new Promise((resolve, reject) => {
+                    video.addEventListener(done, resolve, { once: true });
+                    setTimeout(() => reject(new Error(done + ' never came')), 15000);
+                    start();
+                });
+                await step('loadeddata', () => { video.src = 'media://local${encodeURI(frames)}'; });
+                for (const at of [0.5, 1.5, 2.5]) {
+                    await step('seeked', () => { video.currentTime = at; });
+                    const frame = await createImageBitmap(video, { resizeWidth: 416, resizeHeight: 234, resizeQuality: 'medium' });
+                    if (frame.width === 416) read++;
+                    frame.close();
+                }
+                video.removeAttribute('src');
+                video.load();
+            }
+            return read;
+        })()`);
+        await readFrames(5);
+        await sleep(2000);
+        const before = memory();
+        const read = await readFrames(30);
+        await sleep(3000);
+        const after = memory();
+        check('frames read out of videos do not stay in memory', read === 90 && after.resident > 0
+            && after.resident - before.resident < 250 && after.footprint - before.footprint < 250, JSON.stringify({ read, before, after }));
+    }
     // --- end of newer features ---
 
     if (process.platform === 'darwin') {

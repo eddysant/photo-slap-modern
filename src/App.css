@@ -2490,6 +2490,8 @@
   filter: drop-shadow(1px 1px 0 rgba(0, 0, 0, 0.8));
 }
 
+.grid-film { position: absolute; right: 6px; bottom: 6px; padding: 3px; color: #fff; background: rgba(0, 0, 0, 0.7); border-radius: 2px; }
+
 .grid-meta-badges { position: absolute; left: 6px; bottom: 6px; display: flex; align-items: center; gap: 5px; max-width: calc(100% - 12px); }
 .grid-rating, .grid-decision { padding: 3px 5px; color: #fff; background: rgba(0, 0, 0, 0.82); font: 0.48rem 'Silkscreen', cursive; }
 .grid-rating { color: #ffd43b; }

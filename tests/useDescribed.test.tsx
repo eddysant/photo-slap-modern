@@ -40,8 +40,9 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const mount = (query: string, isOn = true) => renderHook(
-    (p: { query: string; files: MediaFile[]; isOn: boolean; isLooking: boolean }) => useDescribed(p.query, p.files, p.isOn, p.isLooking),
-    { initialProps: { query, files, isOn, isLooking: false } });
+    (p: { query: string; files: MediaFile[]; isOn: boolean; isLooking: boolean; withVideos?: boolean }) =>
+        useDescribed(p.query, p.files, p.isOn, p.withVideos ?? false, p.isLooking),
+    { initialProps: { query, files, isOn, isLooking: false } as { query: string; files: MediaFile[]; isOn: boolean; isLooking: boolean; withVideos?: boolean } });
 const props = { files, isOn: true, isLooking: false };
 
 describe('searching by description', () => {
@@ -66,6 +67,17 @@ describe('searching by description', () => {
         expect(FakeWorker.all).toHaveLength(1);
         expect(FakeWorker.all[0].queries).toEqual(['beach', 'snow']);
         expect(FakeWorker.all[0].looks).toEqual(['/a.jpg', '/b.jpg']);
+    });
+
+    it('looks in videos when they are looked in, and takes them up when that is switched on', async () => {
+        looked = ['/a.jpg', '/v.mp4', '/b.jpg'];
+        const hook = mount('beach');
+        await pass(1000);
+        expect(hook.result.current.paths).toEqual(['/b.jpg', '/a.jpg']);
+        hook.rerender({ ...props, query: 'beach', withVideos: true });
+        await pass(1000);
+        expect(FakeWorker.all[0].looks).toEqual(['/a.jpg', '/b.jpg', '/v.mp4']);
+        expect(hook.result.current.paths).toContain('/v.mp4');
     });
 
     it('never shows the answer to an earlier search', async () => {

@@ -24,6 +24,17 @@ export function samplePoints(duration: number): number[] {
     return points.filter((t, i) => points.findIndex(u => Math.abs(u - t) < 0.05) === i);
 }
 
+const LOOK_EVERY = 5;
+const FEWEST_LOOKS = 3;
+const MOST_LOOKS = 20;
+
+/** Seconds at which the searches look at a video: evenly through it, every five for the first hundred. */
+export function lookPoints(duration: number): number[] {
+    if (!Number.isFinite(duration) || duration <= 0) return [0];
+    const looks = Math.min(MOST_LOOKS, Math.max(FEWEST_LOOKS, Math.round(duration / LOOK_EVERY)));
+    return Array.from({ length: looks }, (_, i) => (i + 0.5) / looks * duration);
+}
+
 /**
  * Whether a frame, read back as RGBA, holds nothing to compare: every pixel
  * transparent (nothing was drawn), or every pixel within a few levels of the

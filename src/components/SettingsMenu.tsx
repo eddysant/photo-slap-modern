@@ -77,6 +77,9 @@ interface SettingsMenuProps {
     onToggleThingSearch: () => void;
     isPeopleSearch: boolean;
     onTogglePeopleSearch: () => void;
+    /** Whether those two look in videos as well. */
+    isVideoSearch: boolean;
+    onToggleVideoSearch: () => void;
     /** What there is to say about searching by what, and by who, is in photos. */
     searchStatus: { text: string; tryAgain?: () => void }[];
     onThisDay: boolean;
@@ -157,6 +160,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
                             <Toggle checked={props.onThisDay} onChange={props.onToggleOnThisDay}>On this day</Toggle>
                             <Toggle checked={props.isThingSearch} onChange={props.onToggleThingSearch}>Search by what's in photos</Toggle>
                             <Toggle checked={props.isPeopleSearch} onChange={props.onTogglePeopleSearch}>Search by who's in photos</Toggle>
+                            {(props.isThingSearch || props.isPeopleSearch) && <Toggle checked={props.isVideoSearch} onChange={props.onToggleVideoSearch}>Search in videos too</Toggle>}
                         </div>
                         {props.searchStatus.map(({ text, tryAgain }) => (
                             <p key={text} className="settings-help search-status">{text}{tryAgain && <> <button className="text-btn" onClick={tryAgain}>Try again</button></>}</p>

@@ -85,7 +85,7 @@ export function useShowSearch(inputs: ShowSearchInputs) {
             if (!isSame()) return;
             const isDescription = known !== null && toDescribe(search.rest) !== null;
             if (isDescription && (known.progress === null || Date.now() - askedAt >= DESCRIBE_AGAIN_MS)) {
-                const more = files.filter(f => f.type === 'image' && known.found.has(f.path) && !asked.has(f.path)).map(f => f.path);
+                const more = files.filter(f => known.found.has(f.path) && !asked.has(f.path)).map(f => f.path);
                 const answer = await describePhotos(search.rest, more, () => isGone);
                 askedAt = Date.now();
                 answer.known.forEach(p => asked.add(p));

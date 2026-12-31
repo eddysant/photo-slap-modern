@@ -21,7 +21,7 @@ const render = (overrides: Partial<Props> = {}) => {
         frameMode: false, onToggleFrameMode: noop, autoPlayOnOpen: false, onToggleAutoPlayOnOpen: noop, reopenOnLaunch: false, onToggleReopenOnLaunch: noop,
         resumeSearch: false, onToggleResumeSearch: noop,
         remoteEnabled: false, onToggleRemote: noop, remoteUrl: null, remoteQr: null,
-        favoritesOnly: false, onToggleFavoritesOnly: noop, isThingSearch: false, isPeopleSearch: false, searchStatus: [], onToggleThingSearch: noop, onTogglePeopleSearch: noop, onPeople: noop, onThisDay: false, onToggleOnThisDay: noop, tagFilter: '', onTagFilterChange: noop, tagNames: [],
+        favoritesOnly: false, onToggleFavoritesOnly: noop, isThingSearch: false, isPeopleSearch: false, isVideoSearch: false, onToggleVideoSearch: noop, searchStatus: [], onToggleThingSearch: noop, onTogglePeopleSearch: noop, onPeople: noop, onThisDay: false, onToggleOnThisDay: noop, tagFilter: '', onTagFilterChange: noop, tagNames: [],
         cullingMode: false, onToggleCullingMode: noop,
         metadataStorage: 'sidecar', onMetadataStorageChange: noop,
         onApplyPreset: noop, onShowInFinder: noop, onFindDuplicates: noop, onScanHealth: noop, onSpaceReport: () => {}, onBadShots: () => {},
