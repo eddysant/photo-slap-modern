@@ -3475,6 +3475,8 @@ try {
         await shutdownApp(child);
         child = launchApp(null);
         cdp = await connect(await waitForPage());
+        // As above: what is asked of a page still loading is lost.
+        for (let i = 0; i < 80 && !(await cdp.evaluate(`!!document.querySelector('.playing-search')`).catch(() => false)); i++) await sleep(250);
         const again = await names(2, true);
         check('a search being played comes back with the next launch', played.label === 'late-' && again.label === 'late-' && again.seen.length === 2,
             JSON.stringify({ played, again }));
