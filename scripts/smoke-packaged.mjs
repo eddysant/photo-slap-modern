@@ -202,13 +202,20 @@ try {
     await cdp.send('Log.enable');
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
-    // Without frames a slide change waits on its transition for ever.
-    const isDrawn = () => cdp.evaluate(`new Promise(resolve => {
-        let frames = 0;
-        const count = () => { if (++frames === 10) resolve(true); else requestAnimationFrame(count); };
-        requestAnimationFrame(count);
-        setTimeout(() => resolve(false), 1000);
-    })`);
+    // Without frames a slide change waits on its transition for ever. Ten in
+    // one second, and any second of ten will do: a hosted Mac can stop for one.
+    const isDrawn = () => cdp.evaluate(`(async () => {
+        const seconds = [];
+        while (seconds.length < 10 && !(seconds.at(-1) >= 10)) {
+            let frames = 0, counting = true;
+            const count = () => { if (!counting) return; if (++frames < 10) requestAnimationFrame(count); };
+            requestAnimationFrame(count);
+            await new Promise(r => setTimeout(r, 1000));
+            counting = false;
+            seconds.push(frames);
+        }
+        return seconds;
+    })()`);
     // Notices come and go; keep what they said.
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `
         window.__said = '';
@@ -232,7 +239,8 @@ try {
 
     check('renderer loads over file://, not a dev server', info.protocol === 'file:', info.url.slice(0, 72));
     check('React mounted and rendered', info.rendered);
-    check('the window is being drawn', await isDrawn());
+    const frames = await isDrawn();
+    check('the window is being drawn', frames.at(-1) >= 10, `frames counted each second, up to 10: ${frames.join(', ')}`);
     check('stylesheets applied', info.styleSheets > 0 && info.cssRules > 50, `${info.styleSheets} sheets / ${info.cssRules} rules`);
 
     console.log('bundled assets');
