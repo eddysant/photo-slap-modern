@@ -629,16 +629,26 @@ try {
     // fastest setting, driving the same <select> a user would.
     const speed = await cdp.evaluate(`(async () => {
         const sleep = ms => new Promise(r => setTimeout(r, ms));
-        const wipeMs = async () => {
+        const wipeMs = async (key = 'ArrowRight') => {
             const t0 = performance.now();
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+            window.dispatchEvent(new KeyboardEvent('keydown', { key }));
             // Wait for the second slide to appear, then for it to go again.
+            let both = false;
             for (let i = 0; i < 400; i++) {
                 await sleep(10);
-                if (document.querySelectorAll('.viewer-container > div').length === 1
-                    && performance.now() - t0 > 30) break;
+                const slides = document.querySelectorAll('.viewer-container > div').length;
+                if (slides > 1) both = true;
+                else if (both) break;
             }
             return performance.now() - t0;
+        };
+        // The quickest of three: a hosted Mac can stop for half a second, which
+        // makes a fast wipe look slow, and nothing makes a slow one look fast.
+        // Forward, back and forward, to end up one slide on.
+        const quickest = async () => {
+            const takes = [];
+            for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowRight']) takes.push(Math.round(await wipeMs(key)));
+            return { ms: Math.min(...takes), takes };
         };
         const setSpeed = async (value) => {
             document.querySelector('button[title="Settings"]').click();
@@ -655,18 +665,18 @@ try {
         };
         const found = await setSpeed('normal');
         await wipeMs();                       // warm up
-        const normal = await wipeMs();
+        const normal = await quickest();
         if (!await setSpeed('instant')) return JSON.stringify({ found: false });
         await wipeMs();
-        const instant = await wipeMs();
+        const instant = await quickest();
         await setSpeed('normal');             // leave the show as later checks expect
         return JSON.stringify({ found, normal, instant });
     })()`).then(JSON.parse);
     check('the options panel offers a transition speed', speed.found);
     check(
         'the fastest setting really does run the wipe faster',
-        speed.instant < speed.normal * 0.6,
-        `normal ${Math.round(speed.normal)}ms -> instant ${Math.round(speed.instant)}ms`,
+        speed.instant?.ms < speed.normal?.ms * 0.6,
+        `normal ${speed.normal?.takes.join('/')}ms -> instant ${speed.instant?.takes.join('/')}ms`,
     );
 
     console.log('directional slide transition');
@@ -3592,7 +3602,7 @@ try {
     await fs.writeFile(cfg, JSON.stringify({
         shortcutsHintSeen: true, transitionStyle: 'fade', transitionSpeed: 'fastest', isShuffle: false, mediaFilter: 'both', sortOrder: 'name',
         isKenBurns: false, isExifEnabled: false, isSmart: false, isAmbientColor: false, slideDuration: 600000,
-        remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: false, onThisDay: false, isThingSearch: false, isPeopleSearch: false, isVideoSearch: false,
+        remoteEnabled: false, metadataStorage: 'memory', autoPlayOnOpen: false, onThisDay: false, isThingSearch: false, isPeopleSearch: false, isPlaceSearch: false, isVideoSearch: false,
     }));
     child = launchApp(shotsFixture);
     cdp = await attach();

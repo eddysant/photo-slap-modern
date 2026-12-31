@@ -1,0 +1,9 @@
+The names and places in places.json, used by Photo Slap to search by where a
+photo was taken, are from GeoNames (https://www.geonames.org), under the
+Creative Commons Attribution 4.0 License:
+https://creativecommons.org/licenses/by/4.0/
+
+They were changed: towns of a thousand people or more only, positions rounded
+to within 300 metres, some names shortened and some other names added. They come
+without any warranty, "as is", and without any claim to being right, up to date
+or complete.

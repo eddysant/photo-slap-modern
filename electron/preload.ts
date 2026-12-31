@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('api', {
   // Dropped File objects no longer carry .path; this resolves it
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   getDates: (paths: string[]) => ipcRenderer.invoke('files:getDates', paths),
+  readPlace: (path: string) => ipcRenderer.invoke('file:readPlace', path),
   deleteFile: (path: string) => ipcRenderer.invoke('file:delete', path),
   checkTrash: (paths: string[]) => ipcRenderer.invoke('file:checkTrash', paths),
   unlockFile: (path: string) => ipcRenderer.invoke('file:unlock', path),

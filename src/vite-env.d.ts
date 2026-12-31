@@ -133,6 +133,8 @@ interface Window {
         watchDirs: (dirs: string[]) => Promise<void>;
         getPathForFile: (file: File) => string;
         getDates: (paths: string[]) => Promise<Record<string, number>>;
+        /** Latitude and longitude; empty when the file does not say, null when it could not be read. */
+        readPlace: (path: string) => Promise<readonly [number, number] | readonly [] | null>;
         deleteFile: (path: string) => Promise<TrashOutcome>;
         checkTrash: (paths: string[]) => Promise<{ path: string; block: TrashBlock | null }[]>;
         unlockFile: (path: string) => Promise<{ ok: boolean; reason?: string }>;

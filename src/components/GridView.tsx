@@ -3,12 +3,15 @@ import { FiAlertTriangle, FiFilm, FiHeart, FiPlay, FiSearch, FiCheckSquare, FiTr
 import { getDisplayUrl, getFileUrl, thumbDisplayDim } from '../utils';
 import { ACTIVITY_NAMES } from '../activities';
 import { thingsAmong, type FoundThings } from '../things';
-import { namesIn, type NamedPhotos } from '../people';
+import type { NamedPhotos } from '../people';
+import { placesAmong } from '../places';
+import { readSearch } from '../readSearch';
 import { filterGridFiles, searchLabel, type GridCullingFilter, type GridFilterState, type GridHealthFilter, type GridRatingFilter } from '../gridFilters';
 import { moveSelection, GRID_SIZES, type GridSize } from '../gridNav';
 import { useDescribed } from '../hooks/useDescribed';
 import type { ModelState } from '../hooks/useModels';
 import { useVideoStill } from '../hooks/useVideoStill';
+import type { WhenAndWhereSearch } from '../hooks/useWhenAndWhere';
 import { usePersistedState } from '../hooks/usePersistedState';
 import { monthJumps, byYear, monthName, monthLabel } from '../dateJump';
 
@@ -27,6 +30,8 @@ interface GridViewProps {
     things: { found: FoundThings; progress: number | null; model: ModelState } | null;
     /** Who has been named; null when the search does not go by it. */
     people: NamedPhotos[] | null;
+    /** When and where each photo was taken; null when the search does not go by it. */
+    whenAndWhere: WhenAndWhereSearch | null;
     /** What the search box and the filters start with. */
     startWith?: Partial<GridFilterState>;
     /** The search being played, in words. */
@@ -44,6 +49,9 @@ interface GridViewProps {
     onBatchMove: (paths: string[], slot: number) => void;
     onScanHealth: () => void;
 }
+
+/** Of each kind of place, those with the most photos. */
+const PLACES_LISTED = 25;
 
 const GAP = 8;
 const OVERLAY_PAD_X = 16;
@@ -63,7 +71,7 @@ function VideoTile({ file, size, withStill }: { file: MediaFile; size: number; w
  * visible slice) so folders with tens of thousands of photos stay smooth.
  */
 export function GridView({
-    files, currentIndex, favorites, fileTags, tagNames, ratings, cullingDecisions, healthIssues, withVideos, things, people, startWith = {}, playing, quickMoveFolders,
+    files, currentIndex, favorites, fileTags, tagNames, ratings, cullingDecisions, healthIssues, withVideos, things, people, whenAndWhere, startWith = {}, playing, quickMoveFolders,
     onPlay, onPlayEverything, onSelect, onClose, onBatchFavorite, onBatchTag, onBatchRating, onBatchCulling, onBatchDelete, onBatchMove, onScanHealth,
 }: GridViewProps) {
     const [filter, setFilter] = useState(startWith.query ?? '');
@@ -103,7 +111,7 @@ export function GridView({
     }, []);
 
     const found = things?.found ?? null;
-    const { is: isOfThem, rest: query } = useMemo(() => namesIn(filter, people ?? []), [filter, people]);
+    const { is: isOfThem, rest: query } = useMemo(() => readSearch(filter, people ?? [], whenAndWhere), [filter, people, whenAndWhere]);
     const { paths: described, isSearching } = useDescribed(query, files, things?.model.is === 'ready', withVideos, typeof things?.progress === 'number');
     const filters = useMemo((): GridFilterState => ({
         query: filter,
@@ -125,6 +133,8 @@ export function GridView({
         isOfThem,
     }), [files, filters, query, isOfThem, favorites, fileTags, healthIssues, ratings, cullingDecisions, found, described]);
     const thingsHere = useMemo(() => (found ? thingsAmong(files, found) : []), [files, found]);
+    const places = whenAndWhere?.places;
+    const placesHere = useMemo(() => (places ? placesAmong(files, places) : []), [files, places]);
 
     /**
      * The keyboard's place in the grid, as a position in the filtered list.
@@ -300,7 +310,7 @@ export function GridView({
                 <FiSearch size={16} />
                 <input
                     className="grid-filter"
-                    placeholder={things ? 'Dog, birthday cake, name…' : 'Filter by filename…'}
+                    placeholder={things ? (whenAndWhere ? 'Dog, Paris 2019, name…' : 'Dog, birthday cake, name…') : whenAndWhere ? 'Paris, July 2019, name…' : 'Filter by filename…'}
                     value={filter}
                     autoFocus
                     onChange={e => setFilter(e.target.value)}
@@ -312,15 +322,26 @@ export function GridView({
                         }
                     }}
                 />
-                {(things || people) && (
+                {(things || people || whenAndWhere) && (
                     <select className="grid-tag-select grid-things" value="" title={withVideos ? 'What is in the photos and videos' : 'What is in the photos'}
                         onChange={e => { setFilter(e.target.value); e.target.blur(); }}>
-                        <option value="">{typeof things?.progress === 'number' ? `Looking… ${Math.floor(things.progress * 100)}%` : 'In photos…'}</option>
+                        <option value="">{typeof things?.progress === 'number' ? `Looking… ${Math.floor(things.progress * 100)}%`
+                            : typeof whenAndWhere?.progress === 'number' ? `Reading… ${Math.floor(whenAndWhere.progress * 100)}%` : 'In photos…'}</option>
                         {people && people.length > 0 && (
                             <optgroup label="People">
                                 {people.map(p => <option key={p.name} value={p.name}>{p.name} ({p.paths.size.toLocaleString()})</option>)}
                             </optgroup>
                         )}
+                        {(['country', 'region', 'town'] as const).map(kind => {
+                            const some = placesHere.filter(p => p.place.kind === kind).slice(0, PLACES_LISTED);
+                            return some.length > 0 && (
+                                <optgroup key={kind} label={{ country: 'Countries', region: 'Regions', town: 'Towns' }[kind]}>
+                                    {some.map(({ place, count }) => (
+                                        <option key={place.id} value={place.isWord ? `in ${place.name}` : place.name}>{place.name} ({count.toLocaleString()})</option>
+                                    ))}
+                                </optgroup>
+                            );
+                        })}
                         {thingsHere.map(t => <option key={t.name} value={t.name}>{t.name} ({t.count.toLocaleString()})</option>)}
                         {things && <optgroup label="People doing things">
                             {ACTIVITY_NAMES.map(name => <option key={name} value={name}>{name}</option>)}

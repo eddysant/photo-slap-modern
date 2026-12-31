@@ -202,8 +202,8 @@ export function serializeStamped<T>(record: StampedRecord<T>, version: number): 
  */
 export interface StampedCacheFile<T> {
     cache(): Promise<StampedCache<T>>;
-    /** Ask for a write soon; many calls make one write. */
-    scheduleFlush(): void;
+    /** Ask for a write soon, or by then; many calls make one write. */
+    scheduleFlush(withinMs?: number): void;
     /** Write now if anything changed. Safe to call when nothing was loaded. */
     flush(): Promise<void>;
     /** Forget everything, file and all. */
@@ -250,9 +250,9 @@ export function openStampedCacheFile<T>(
 
     return {
         cache,
-        scheduleFlush() {
+        scheduleFlush(withinMs = flushDelayMs) {
             if (timer) return;
-            timer = setTimeout(() => { timer = null; void flush(); }, flushDelayMs);
+            timer = setTimeout(() => { timer = null; void flush(); }, withinMs);
         },
         flush,
         clear() {

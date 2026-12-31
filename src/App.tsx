@@ -36,6 +36,7 @@ import { useShownPhotos } from './hooks/useShownPhotos'
 import { useSlideBox, useSlideSource } from './hooks/useSlideSource'
 import { useThings } from './hooks/useThings'
 import { usePeople } from './hooks/usePeople'
+import { useWhenAndWhere } from './hooks/useWhenAndWhere'
 import { PeopleModal } from './components/PeopleModal'
 import { searchStatus } from './searchStatus'
 import { useSubjects } from './hooks/useSubjects'
@@ -137,6 +138,7 @@ function App() {
   const [showSlideTimer, setShowSlideTimer] = usePersistedState('showSlideTimer', true)
   const [isThingSearch, setIsThingSearch] = usePersistedState('isThingSearch', false)
   const [isPeopleSearch, setIsPeopleSearch] = usePersistedState('isPeopleSearch', false)
+  const [isPlaceSearch, setIsPlaceSearch] = usePersistedState('isPlaceSearch', false)
   const [isVideoSearch, setIsVideoSearch] = usePersistedState('isVideoSearch', false)
   const [isPeopleOpen, setIsPeopleOpen] = useState(false)
   /** What the grid opens searching for, when it is opened for that. */
@@ -208,6 +210,7 @@ function App() {
 
   const things = useThings(allFiles, isThingSearch, isVideoSearch);
   const peopleSearch = usePeople(allFiles, isPeopleSearch, isVideoSearch);
+  const whenAndWhere = useWhenAndWhere(allFiles, isPlaceSearch);
   useEffect(() => { if (!isGridOpen) setGridSearch(''); }, [isGridOpen]);
 
   // The playable list: everything the open folders hold, narrowed by the
@@ -217,7 +220,7 @@ function App() {
     favorites, tags: fileTags, ratings, culling: cullingDecisions, healthIssues: healthReport ? healthIssues : null,
   }), [favorites, fileTags, ratings, cullingDecisions, healthReport, healthIssues]);
   const { playing: playingSearch, play: playSearch, resume: playAgain, stop: stopSearch } = useShowSearch({
-    allFiles, currentDirs, metadata: searchMetadata, things, people: peopleSearch?.named ?? null,
+    allFiles, currentDirs, metadata: searchMetadata, things, people: peopleSearch?.named ?? null, whenAndWhere,
   });
   useKeptSearch(resumeSearch, currentDirs, playingSearch);
 
@@ -1374,9 +1377,11 @@ function App() {
         onToggleThingSearch={() => setIsThingSearch(!isThingSearch)}
         isPeopleSearch={isPeopleSearch}
         onTogglePeopleSearch={() => setIsPeopleSearch(!isPeopleSearch)}
+        isPlaceSearch={isPlaceSearch}
+        onTogglePlaceSearch={() => setIsPlaceSearch(!isPlaceSearch)}
         isVideoSearch={isVideoSearch}
         onToggleVideoSearch={() => setIsVideoSearch(!isVideoSearch)}
-        searchStatus={searchStatus(things, peopleSearch)}
+        searchStatus={searchStatus(things, peopleSearch, whenAndWhere && allFiles.length > 0 ? { located: whenAndWhere.located, of: allFiles.length } : null)}
         onThisDay={onThisDay}
         onToggleOnThisDay={() => setOnThisDay(!onThisDay)}
         tagFilter={tagFilter}
@@ -1728,6 +1733,7 @@ function App() {
           withVideos={isVideoSearch && (isThingSearch || isPeopleSearch)}
           things={things}
           people={peopleSearch?.named ?? null}
+          whenAndWhere={whenAndWhere}
           startWith={gridSearch ? { query: gridSearch } : playingSearch?.filters}
           playing={playingSearch?.label ?? null}
           onPlay={showSearch}
